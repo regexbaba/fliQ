@@ -1,0 +1,97 @@
+use std::process::Command;
+
+#[test]
+fn help_and_version_succeed() {
+    let help = Command::new(env!("CARGO_BIN_EXE_fliq"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    let text = String::from_utf8(help.stdout).unwrap();
+    for option in ["convert", "register", "unregister", "--version"] {
+        assert!(text.contains(option));
+    }
+    let version = Command::new(env!("CARGO_BIN_EXE_fliq"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(version.status.success());
+    assert_eq!(
+        String::from_utf8(version.stdout).unwrap().trim(),
+        concat!("fliq ", env!("CARGO_PKG_VERSION"))
+    );
+}
+
+#[test]
+
+fn both_front_ends_skip_without_writing() {
+    for exe in [env!("CARGO_BIN_EXE_fliq"), env!("CARGO_BIN_EXE_fliqw")] {
+        let result = Command::new(exe)
+            .args(["convert", "tests/fixtures/sample.png", "--to", "png"])
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        assert_eq!(
+            String::from_utf8(result.stdout).unwrap().trim(),
+            "✓ tests/fixtures/sample.png: already PNG"
+        );
+    }
+}
+
+#[test]
+fn mixed_batch_continues_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy("tests/fixtures/sample.gif", dir.path().join("iki kare.gif")).unwrap();
+    std::fs::write(dir.path().join("bad.txt"), b"not an image").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
+        .current_dir(dir.path())
+        .args([
+            "convert",
+            "bad.txt",
+            "iki kare.gif",
+            "iki kare.gif",
+            "--to",
+            "png",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    let errors = String::from_utf8(result.stderr).unwrap();
+    assert!(errors.contains("✗ bad.txt: unsupported format"));
+    assert!(errors.contains("only the first GIF frame"));
+    assert_eq!(
+        String::from_utf8(result.stdout)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            "✓ iki kare.gif → iki kare.png",
+            "✓ iki kare.gif → iki kare (1).png"
+        ]
+    );
+    let first = image::open(dir.path().join("iki kare.png"))
+        .unwrap()
+        .into_rgba8();
+    assert_eq!(first.get_pixel(24, 8).0, [225, 30, 0, 255]);
+}
+
+#[test]
+fn windowed_errors_go_to_local_app_data() {
+    let dir = tempfile::tempdir().unwrap();
+    for (args, code) in [
+        (vec!["convert", "missing.png", "--to", "jpg"], 1),
+        (vec!["convert", "missing.png"], 2),
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_fliqw"))
+            .env("LOCALAPPDATA", dir.path())
+            .current_dir(dir.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(code));
+        assert!(result.stderr.is_empty());
+    }
+    let text = std::fs::read_to_string(dir.path().join("fliQ/logs/fliq.log")).unwrap();
+    assert!(text.contains("missing.png"));
+    assert!(text.contains("--to"));
+}

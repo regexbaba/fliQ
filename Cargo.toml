@@ -1,0 +1,37 @@
+[package]
+name = "fliq"
+version = "0.0.1-preview"
+edition = "2021"
+license = "MIT"
+default-run = "fliq"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
+infer = { version = "0.22", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "2"
+webp = { version = "0.3", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = ["Win32_UI_Shell"] }
+winreg = "0.56"
+
+[build-dependencies]
+winresource = { version = "0.1.34", default-features = false }
+
+[dev-dependencies]
+ico = "0.6"
+
+[[example]]
+name = "make-icon"
+path = "scripts/make-icon.rs"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

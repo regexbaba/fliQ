@@ -1,0 +1,48 @@
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+
+#[derive(Parser)]
+#[command(
+    name = "fliq",
+    bin_name = "fliq",
+    version,
+    about = "Convert files with fliQ"
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Subcommand)]
+pub enum Command {
+    /// Convert one or more files to a target format.
+    Convert {
+        #[arg(required = true, num_args = 1..)]
+        files: Vec<PathBuf>,
+        /// Target format (png, jpg, jpeg, webp, gif, bmp, tif, tiff, ico).
+        #[arg(long, value_name = "FORMAT")]
+        to: String,
+    },
+    /// Add fliQ to the Explorer context menu.
+    Register,
+    /// Remove fliQ from the Explorer context menu.
+    Unregister,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn convert_requires_files_and_target() {
+        assert!(Cli::try_parse_from(["fliq", "convert", "--to", "png"]).is_err());
+        assert!(Cli::try_parse_from(["fliq", "convert", "a.jpg"]).is_err());
+        let cli =
+            Cli::try_parse_from(["fliq", "convert", "a.jpg", "b c.jpg", "--to", "png"]).unwrap();
+        let Command::Convert { files, to } = cli.command else {
+            panic!("expected convert")
+        };
+        assert_eq!(files, [PathBuf::from("a.jpg"), PathBuf::from("b c.jpg")]);
+        assert_eq!(to, "png");
+    }
+}

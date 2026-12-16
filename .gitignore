@@ -1,0 +1,7 @@
+/target/
+/dist/
+/icon.png
+*.pdb
+Thumbs.db
+Desktop.ini
+.env

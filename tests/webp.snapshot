@@ -1,0 +1,15 @@
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ|MUIVerb|fliQ
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ|Icon|C:\Test App\fliqw.exe,0
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ|SubCommands|
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\01_png|MUIVerb|Convert to PNG
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\01_png|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\01_png\command||"C:\Test App\fliqw.exe" convert "%1" --to png
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\02_jpg|MUIVerb|Convert to JPG
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\02_jpg|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\02_jpg\command||"C:\Test App\fliqw.exe" convert "%1" --to jpg
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\03_gif|MUIVerb|Convert to GIF
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\03_gif|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\03_gif\command||"C:\Test App\fliqw.exe" convert "%1" --to gif
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\04_ico|MUIVerb|Convert to ICO
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\04_ico|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\04_ico\command||"C:\Test App\fliqw.exe" convert "%1" --to ico

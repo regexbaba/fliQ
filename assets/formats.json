@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "map": {
+    "webp": ["png", "jpg", "gif", "ico"],
+    "png": ["jpg", "webp", "ico"],
+    "jpg": ["png", "webp", "ico"],
+    "gif": ["png", "jpg", "webp"],
+    "bmp": ["png", "jpg", "webp"],
+    "tiff": ["png", "jpg", "webp"],
+    "ico": ["png"]
+  },
+  "aliases": { "jpeg": "jpg", "tif": "tiff", "jfif": "jpg" }
+}

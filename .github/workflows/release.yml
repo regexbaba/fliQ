@@ -1,0 +1,53 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked --all-targets
+      - run: cargo test --locked --doc
+      - run: cargo build --locked --release
+      - name: Install Inno Setup 6
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          choco install innosetup -y --version=6.7.4 --allow-downgrade --no-progress
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) {
+            # Use the pinned upstream compiler if the Chocolatey mirror lags.
+            $setup = "$env:RUNNER_TEMP\inno.exe"
+            Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe -OutFile $setup
+            if ((Get-FileHash $setup).Hash -ne 'A549929319F9120716677C685535CA4671E4B937B5FDC87E2585F32D8EB30E8C') { throw 'Unexpected compiler download' }
+            $dir = "$env:RUNNER_TEMP\inno6"
+            $process = Start-Process $setup -WindowStyle Hidden -ArgumentList "/PORTABLE=1 /CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=$dir" -Wait -PassThru
+            if ($process.ExitCode) { throw 'Inno Setup installation failed' }
+            $compiler = "$dir\ISCC.exe"
+          }
+          "ISCC=$compiler" >> $env:GITHUB_ENV
+          exit 0
+      - name: Package and hash
+        run: .\scripts\package.ps1 -Tag $env:GITHUB_REF_NAME -Compiler $env:ISCC
+      - name: Verify fresh install, upgrade and uninstall
+        env:
+          TEST_RUNNER: ${{ runner.environment }}
+        run: .\scripts\test-installer.ps1
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $prefix = "dist/fliq-$($tag.Substring(1))"
+          $options = @('--verify-tag','--title',"fliQ $tag",'--notes-file','dist/release-notes.md')
+          if ($tag.Contains('-preview')) { $options += '--prerelease' }
+          gh release create $tag "$prefix-setup-x64.exe" "$prefix-portable-x64.zip" dist/SHA256SUMS.txt @options
