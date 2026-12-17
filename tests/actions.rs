@@ -1,0 +1,229 @@
+use img_parts::{
+    jpeg::{markers, JpegSegment},
+    png::PngChunk,
+    riff::{RiffChunk, RiffContent},
+    webp::WebP,
+    Bytes, DynImage, ImageEXIF, ImageICC,
+};
+use std::{fs, path::Path, process::Command};
+
+fn cli(dir: &Path, args: &[&str]) -> String {
+    let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
+        .current_dir(dir)
+        .env("APPDATA", dir)
+        .env("LOCALAPPDATA", dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    String::from_utf8(result.stdout).unwrap()
+}
+
+fn metadata_fixture(ext: &str) -> Bytes {
+    let data = fs::read(format!("tests/fixtures/sample.{ext}")).unwrap();
+    let mut img = DynImage::from_bytes(data.into()).unwrap().unwrap();
+    // Little-endian TIFF. Orientation 6 and a GPS IFD pointer at offset 38.
+    let mut exif=b"II\x2a\0\x08\0\0\0\x02\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\x25\x88\x04\0\x01\0\0\0\x26\0\0\0\0\0\0\0".to_vec();
+    exif.extend_from_slice(b"\x01\0\0\0\x01\0\x04\0\0\0\x02\x03\0\0\0\0\0\0");
+    img.set_exif(Some(exif.into()));
+    img.set_icc_profile(Some(Bytes::from_static(b"profile-preservation-check")));
+    let mut xmp = b"http://ns.adobe.com/xap/1.0/\0private-location".to_vec();
+    xmp.resize(4096, b' ');
+    match &mut img {
+        DynImage::Jpeg(jpeg) => {
+            jpeg.segments_mut()
+                .insert(1, JpegSegment::new_with_contents(markers::APP1, xmp.into()));
+            jpeg.segments_mut().insert(
+                1,
+                JpegSegment::new_with_contents(
+                    markers::APP13,
+                    Bytes::from_static(b"Photoshop 3.0\0private-location"),
+                ),
+            );
+        }
+        DynImage::Png(png) => {
+            let mut text = b"XML:com.adobe.xmp\0\0\0\0\0".to_vec();
+            text.extend_from_slice(&xmp);
+            png.chunks_mut()
+                .insert(1, PngChunk::new(*b"iTXt", text.into()));
+        }
+        DynImage::WebP(webp) => {
+            webp.chunks_mut()
+                .push(RiffChunk::new(*b"XMP ", RiffContent::Data(xmp.into())));
+            let header = webp
+                .chunks_mut()
+                .iter_mut()
+                .find(|chunk| chunk.id() == *b"VP8X")
+                .unwrap();
+            let mut data = header.content().data().unwrap().to_vec();
+            data[0] |= 0x04;
+            *header.content_mut() = RiffContent::Data(data.into());
+        }
+    }
+    img.encoder().bytes()
+}
+
+#[test]
+fn strip_removes_gps_xmp_iptc_preserves_pixels_and_icc() {
+    let dir = tempfile::tempdir().unwrap();
+    for ext in ["jpg", "png", "webp"] {
+        let bytes = metadata_fixture(ext);
+        let input = format!("photo.{ext}");
+        fs::write(dir.path().join(&input), &bytes).unwrap();
+        let before = DynImage::from_bytes(bytes.clone()).unwrap().unwrap();
+        assert!(before.exif().unwrap().windows(2).any(|w| w == b"\x25\x88"));
+        cli(dir.path(), &["strip", &input]);
+        let clean = fs::read(dir.path().join(format!("photo-clean.{ext}"))).unwrap();
+        assert_eq!(fs::read(dir.path().join(input)).unwrap(), bytes);
+        assert!(!clean.windows(16).any(|w| w == b"private-location"));
+        assert_eq!(
+            image::load_from_memory(&bytes).unwrap().into_rgba8(),
+            image::load_from_memory(&clean).unwrap().into_rgba8()
+        );
+        let after = DynImage::from_bytes(clean.into()).unwrap().unwrap();
+        assert!(after.exif().is_none());
+        assert_eq!(after.icc_profile().unwrap(), before.icc_profile().unwrap());
+        if let DynImage::WebP(w) = after {
+            let flags = w.chunk_by_id(*b"VP8X").unwrap().content().data().unwrap()[0];
+            assert_eq!(flags & 0x2c, 0x20);
+        }
+    }
+    let log = fs::read_to_string(dir.path().join("fliQ/logs/fliq.log")).unwrap();
+    assert!(log.contains("may appear rotated"));
+}
+
+#[test]
+fn compression_is_smaller_or_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    for ext in ["jpg", "png", "webp"] {
+        let bytes = metadata_fixture(ext);
+        let input = format!("photo.{ext}");
+        fs::write(dir.path().join(&input), &bytes).unwrap();
+        cli(dir.path(), &["compress", &input]);
+        let output = fs::read(dir.path().join(format!("photo-compressed.{ext}"))).unwrap();
+        assert!(output.len() * 100 <= bytes.len() * 97);
+        assert_eq!(fs::read(dir.path().join(input)).unwrap(), bytes);
+        let decoded = image::load_from_memory(&output).unwrap();
+        match ext {
+            "jpg" => assert_eq!((decoded.width(), decoded.height()), (16, 32)),
+            "png" => assert_eq!(
+                decoded.into_rgba8(),
+                image::load_from_memory(&bytes).unwrap().into_rgba8()
+            ),
+            "webp" => assert!(WebP::from_bytes(output.into()).unwrap().has_chunk(*b"VP8L")),
+            _ => unreachable!(),
+        }
+    }
+    let mut current = "photo-compressed.png".to_string();
+    for _ in 0..4 {
+        let result = cli(dir.path(), &["compress", &current]);
+        let next = current.replace(".png", "-compressed.png");
+        if result.contains("already optimised") {
+            assert!(!dir.path().join(next).exists());
+            return;
+        }
+        current = next;
+    }
+    panic!("expected PNG optimisation to converge");
+}
+
+#[test]
+fn icon_has_four_frames_and_preserves_padding() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::copy("tests/fixtures/sample.png", dir.path().join("input.png")).unwrap();
+    cli(dir.path(), &["convert", "input.png", "--to", "ico"]);
+    let icon = ico::IconDir::read(fs::File::open(dir.path().join("input.ico")).unwrap()).unwrap();
+    assert_eq!(icon.entries().len(), 4);
+    for (entry, size) in icon.entries().iter().zip([16, 32, 48, 256]) {
+        assert_eq!((entry.width(), entry.height()), (size, size));
+        assert_eq!(entry.decode().unwrap().rgba_data()[3], 0);
+        if size == 256 {
+            assert!(entry.is_png());
+        }
+    }
+}
+
+#[test]
+fn settings_apply_to_cli_and_collisions() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    fs::create_dir(folder.join("fliQ")).unwrap();
+    fs::write(
+        folder.join("fliQ/config.toml"),
+        "webp_lossless=true\njpeg_quality=-7\nmax_threads=1",
+    )
+    .unwrap();
+    fs::copy("tests/fixtures/sample.png", folder.join("my file.png")).unwrap();
+    cli(folder, &["convert", "my file.png", "--to", "webp"]);
+    assert!(
+        WebP::from_bytes(fs::read(folder.join("my file.webp")).unwrap().into())
+            .unwrap()
+            .has_chunk(*b"VP8L")
+    );
+    assert!(fs::read_to_string(folder.join("fliQ/logs/fliq.log"))
+        .unwrap()
+        .contains("invalid jpeg_quality"));
+    fs::write(folder.join("my file-clean.png"), b"keep").unwrap();
+    cli(folder, &["strip", "my file.png"]);
+    assert!(folder.join("my file-clean (1).png").exists());
+    assert_eq!(fs::read(folder.join("my file-clean.png")).unwrap(), b"keep");
+}
+
+#[test]
+fn windowed_actions_share_the_queue_and_respect_disabled_notifications() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    fs::create_dir(folder.join("fliQ")).unwrap();
+    fs::write(
+        folder.join("fliQ/config.toml"),
+        "notifications = false\nmax_threads = 1",
+    )
+    .unwrap();
+    fs::write(folder.join("a.png"), metadata_fixture("png")).unwrap();
+    let session = format!("actions-{}", std::process::id());
+    let spawn = |verb: &str| {
+        Command::new(env!("CARGO_BIN_EXE_fliqw"))
+            .current_dir(folder)
+            .env("APPDATA", folder)
+            .env("LOCALAPPDATA", folder)
+            .env("FLIQ_TEST_SESSION", &session)
+            .args([verb, "a.png"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let workers = [spawn("compress"), spawn("strip")];
+    let mut reporting = 0;
+    for worker in workers {
+        let result = worker.wait_with_output().unwrap();
+        assert!(result.status.success());
+        reporting += usize::from(!result.stdout.is_empty());
+    }
+    assert_eq!(reporting, 1);
+    assert!(folder.join("a-clean.png").exists());
+    assert!(folder.join("a-compressed.png").exists());
+    assert!(!folder.join("fliQ/logs/fliq.log").exists());
+}
+
+#[test]
+fn lossy_webp_stays_lossy_and_repeated_compression_does_not_overwrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("a.webp");
+    let rgba = image::open("tests/fixtures/sample.png")
+        .unwrap()
+        .into_rgba8();
+    let lossy = webp::Encoder::from_rgba(&rgba, rgba.width(), rgba.height())
+        .encode_simple(false, 95.0)
+        .unwrap();
+    let mut webp = WebP::from_bytes(lossy.to_vec().into()).unwrap();
+    webp.set_exif(Some(vec![1; 4096].into()));
+    fs::write(&input, webp.encoder().bytes()).unwrap();
+    fs::write(dir.path().join("a-compressed.webp"), b"old").unwrap();
+    cli(dir.path(), &["compress", "a.webp"]);
+    let bytes = fs::read(dir.path().join("a-compressed (1).webp")).unwrap();
+    assert!(WebP::from_bytes(bytes.into()).unwrap().has_chunk(*b"VP8 "));
+    assert_eq!(
+        fs::read(dir.path().join("a-compressed.webp")).unwrap(),
+        b"old"
+    );
+}

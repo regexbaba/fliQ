@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest a change to an image workflow.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: "What are you trying to do?"
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: "How should fliQ behave?"
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "What have you tried?"
+    validations:
+      required: true

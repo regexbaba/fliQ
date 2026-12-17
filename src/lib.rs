@@ -1,33 +1,39 @@
 pub mod cli;
+mod config;
 pub mod convert;
 pub mod error;
 pub mod formats;
+#[cfg(windows)]
+mod ipc;
 mod log;
+#[cfg(windows)]
+mod notify;
 pub mod output;
+#[cfg(any(windows, test))]
+mod queue;
 #[cfg(any(windows, test))]
 mod shell;
 
 use clap::Parser;
 use cli::{Cli, Command};
-use convert::image::{convert, ImageOptions};
+use config::Config;
+use convert::{Action, Operation};
 use error::{FliqError, Result};
 use formats::Format;
-use std::{ffi::OsString, io::Write, process::ExitCode};
+use rayon::prelude::*;
+use std::{ffi::OsString, io::Write, path::PathBuf, process::ExitCode};
 
-/// Run the console front end. The first argument is the program name.
+/// Run the console front end, including the program name in args.
 pub fn run(args: impl IntoIterator<Item = impl Into<OsString> + Clone>) -> Result<ExitCode> {
     dispatch(args, false)
 }
 
-/// Run the Explorer front end with file-based error reporting.
+/// Run Explorer commands with file-based error reporting.
 pub fn run_windowed(args: impl IntoIterator<Item = impl Into<OsString> + Clone>) -> ExitCode {
-    match dispatch(args, true) {
-        Ok(code) => code,
-        Err(error) => {
-            log::report(&error.to_string());
-            ExitCode::FAILURE
-        }
-    }
+    dispatch(args, true).unwrap_or_else(|err| {
+        log::report(&err.to_string());
+        ExitCode::FAILURE
+    })
 }
 
 fn dispatch(
@@ -45,41 +51,22 @@ fn dispatch(
             return Ok(ExitCode::from(error.exit_code() as u8));
         }
     };
-
     match cli.command {
-        Command::Convert { files, to } => {
-            let target = Format::from_extension_str(&to);
-            let opts = ImageOptions::default();
-            let mut status = ExitCode::SUCCESS;
-            for input in files {
-                let result = target
-                    .ok_or(FliqError::UnsupportedFormat)
-                    .and_then(|format| convert(&input, format, &opts).map(|out| (out, format)));
-                match result {
-                    Ok((out, format)) if out == input => writeln!(
-                        std::io::stdout(),
-                        "✓ {}: already {}",
-                        input.display(),
-                        format.display_name()
-                    )?,
-                    Ok((out, _)) => writeln!(
-                        std::io::stdout(),
-                        "✓ {} → {}",
-                        input.display(),
-                        out.display()
-                    )?,
-                    Err(err) => {
-                        status = ExitCode::FAILURE;
-                        let message = format!("✗ {}: {}", input.display(), err);
-                        if windowed {
-                            log::report(&message);
-                        } else {
-                            writeln!(std::io::stderr(), "{message}")?;
-                        }
-                    }
-                }
-            }
-            Ok(status)
+        Command::Convert { files, to } => process(
+            files,
+            Format::from_extension_str(&to).map(Operation::Convert),
+            windowed,
+        ),
+        Command::Compress { files } => {
+            process(files, Some(Operation::Action(Action::Compress)), windowed)
+        }
+        Command::Strip { files } => {
+            process(files, Some(Operation::Action(Action::Strip)), windowed)
+        }
+        #[cfg(windows)]
+        Command::Reveal { uri } => {
+            notify::reveal(&uri)?;
+            Ok(ExitCode::SUCCESS)
         }
         #[cfg(windows)]
         command @ (Command::Register | Command::Unregister) => {
@@ -98,22 +85,84 @@ fn dispatch(
     }
 }
 
+fn process(files: Vec<PathBuf>, target: Option<Operation>, windowed: bool) -> Result<ExitCode> {
+    let config = Config::load();
+    #[cfg(windows)]
+    if windowed {
+        let to = target.ok_or(FliqError::UnsupportedFormat)?;
+        return ipc::submit(
+            queue::Job {
+                files: files
+                    .into_iter()
+                    .map(std::path::absolute)
+                    .collect::<std::io::Result<_>>()?,
+                to,
+                opts: to.options(config),
+            },
+            config,
+        );
+    }
+    console(files, target, config)
+}
+
+fn pool(config: Config) -> Result<rayon::ThreadPool> {
+    Ok(rayon::ThreadPoolBuilder::new()
+        .num_threads(config.threads(std::thread::available_parallelism()?.get()))
+        .build()?)
+}
+
+fn console(files: Vec<PathBuf>, target: Option<Operation>, config: Config) -> Result<ExitCode> {
+    use std::collections::HashMap;
+    // Repeated inputs still produce numbered outputs in argument order.
+    let mut groups = HashMap::new();
+    for (index, file) in files.iter().enumerate() {
+        groups.entry(file).or_insert_with(Vec::new).push(index);
+    }
+    let mut results: Vec<_> = pool(config)?.install(|| {
+        groups
+            .into_par_iter()
+            .flat_map_iter(|(file, indices)| {
+                indices.into_iter().map(move |index| {
+                    let result = target
+                        .ok_or(FliqError::UnsupportedFormat)
+                        .and_then(|to| to.run(file, &to.options(config)).map(|out| (out, to)));
+                    (index, result)
+                })
+            })
+            .collect()
+    });
+    results.sort_unstable_by_key(|entry| entry.0);
+    let mut status = ExitCode::SUCCESS;
+    for (index, result) in results {
+        let input = &files[index];
+        match result {
+            Ok((out, to)) if &out == input => writeln!(
+                std::io::stdout(),
+                "✓ {}: {}",
+                input.display(),
+                to.skip_reason()
+            )?,
+            Ok((out, _)) => writeln!(
+                std::io::stdout(),
+                "✓ {} → {}",
+                input.display(),
+                out.display()
+            )?,
+            Err(error) => {
+                status = ExitCode::FAILURE;
+                writeln!(std::io::stderr(), "✗ {}: {}", input.display(), error)?;
+            }
+        }
+    }
+    Ok(status)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn windowed_skip_succeeds() {
-        assert_eq!(
-            run_windowed([
-                "fliqw",
-                "convert",
-                "tests/fixtures/sample.png",
-                "--to",
-                "png"
-            ]),
-            ExitCode::SUCCESS
-        );
+    fn windowed_help_does_not_start_the_queue() {
+        assert_eq!(run_windowed(["fliqw", "--help"]), ExitCode::SUCCESS);
     }
 
     #[test]

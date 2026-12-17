@@ -1,13 +1,16 @@
 use crate::error::{FliqError, Result};
 use std::{fs::File, io::Read, path::Path};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Format {
     Png,
+    #[serde(rename = "jpg", alias = "jpeg", alias = "jfif")]
     Jpeg,
     Webp,
     Gif,
     Bmp,
+    #[serde(alias = "tif")]
     Tiff,
     Ico,
 }

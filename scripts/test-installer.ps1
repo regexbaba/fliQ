@@ -23,6 +23,8 @@ function Assert-Installation([string]$Expected) {
 Invoke-SilentSetup "$PWD\dist\fliq-$version-setup-x64.exe"
 try {
     Assert-Installation $version
+    $protocol = (Get-Item 'HKCU:\Software\Classes\fliq-open\shell\open\command').GetValue('')
+    if ($protocol -cne ('"' + $app + '\fliqw.exe" reveal "%1"')) { throw 'Unexpected folder action handler' }
     $command = (Get-Item "$classes\.webp\shell\fliQ\shell\01_png\command").GetValue('')
     if ($command -cne ('"' + $app + '\fliqw.exe" convert "%1" --to png')) { throw 'Unexpected WebP command' }
     $sample = "$env:RUNNER_TEMP\test image.webp"
@@ -30,16 +32,39 @@ try {
     $result = Start-Process "$app\fliqw.exe" -WindowStyle Hidden -ArgumentList ('convert "' + $sample + '" --to png') -Wait -PassThru
     if ($result.ExitCode -or !(Test-Path "$env:RUNNER_TEMP\test image.png")) { throw 'Conversion failed' }
 
-    # Only the installation version changes. Never publish this test package.
-    if ($version -eq '0.0.1-preview') {
-        & $env:ISCC '/DAppVersion=0.0.2-preview' installer\fliq.iss
-        if ($LASTEXITCODE) { throw 'Upgrade test compilation failed' }
-        Invoke-SilentSetup "$PWD\dist\fliq-0.0.2-preview-setup-x64.exe"
-        Assert-Installation '0.0.2-preview'
+    foreach ($file in 'README.md','THIRD_PARTY_LICENSES.md','assets\logo.png','assets\right-click.gif') {
+        if (!(Test-Path "$app\$file")) { throw "Missing installed file $file" }
     }
+    $config = "$env:APPDATA\fliQ\config.toml"
+    $logs = "$env:LOCALAPPDATA\fliQ\logs\fliq.log"
+    $settings = (Get-FileHash $config).Hash
+    if (!(Test-Path $logs)) {
+        New-Item -ItemType Directory -Force (Split-Path $logs) | Out-Null
+        Set-Content -LiteralPath $logs -Value 'Silent uninstall retention test'
+    }
+    $logHash = (Get-FileHash $logs).Hash
 } finally {
     Invoke-SilentSetup "$app\unins000.exe"
 }
+if ((Get-FileHash $config).Hash -ne $settings -or (Get-FileHash $logs).Hash -ne $logHash) {
+    throw 'Silent uninstall changed settings or logs'
+}
+
+$preview = "$env:RUNNER_TEMP\preview.exe"
+Invoke-WebRequest https://github.com/regexbaba/fliQ/releases/download/v0.0.1-preview/fliq-0.0.1-preview-setup-x64.exe -OutFile $preview
+if ((Get-FileHash $preview).Hash -ne '7A25051D4EA3CFE7EE183B4FD72CF8A5EDC4B2332237A1A8BA5E6588D0E1E98B') {
+    throw 'Unexpected preview checksum'
+}
+Invoke-SilentSetup $preview
+try {
+    Assert-Installation '0.0.1-preview'
+    Invoke-SilentSetup "$PWD\dist\fliq-$version-setup-x64.exe"
+    Assert-Installation $version
+    if ((Get-FileHash $config).Hash -ne $settings) { throw 'Upgrade changed settings' }
+} finally {
+    Invoke-SilentSetup "$app\unins000.exe"
+}
+if (Test-Path 'HKCU:\Software\Classes\fliq-open') { throw 'Folder action handler left behind' }
 foreach ($ext in $extensions) {
     if (Test-Path "$classes\.$ext\shell\fliQ") { throw "Menu left behind for .$ext" }
 }

@@ -1,5 +1,32 @@
 use std::process::Command;
 
+#[cfg(windows)]
+#[test]
+fn long_unicode_path_with_read_only_input() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let deep = dir.path().join("a".repeat(120)).join("b".repeat(120));
+    fs::create_dir_all(&deep).unwrap();
+    let input = deep.join("İğdır Çeşme şü ö.webp");
+    let original = include_bytes!("fixtures/sample.webp");
+    fs::write(&input, original).unwrap();
+    let permissions = fs::metadata(&input).unwrap().permissions();
+    let mut read_only = permissions.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(&input, read_only).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
+        .env("APPDATA", dir.path())
+        .arg("convert")
+        .arg(&input)
+        .args(["--to", "png"])
+        .output()
+        .unwrap();
+    fs::set_permissions(&input, permissions).unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(fs::read(input.clone()).unwrap(), original);
+    image::open(input.with_extension("png")).unwrap();
+}
+
 #[test]
 fn help_and_version_succeed() {
     let help = Command::new(env!("CARGO_BIN_EXE_fliq"))
@@ -23,17 +50,23 @@ fn help_and_version_succeed() {
 }
 
 #[test]
-
 fn both_front_ends_skip_without_writing() {
+    let dir = tempfile::tempdir().unwrap();
     for exe in [env!("CARGO_BIN_EXE_fliq"), env!("CARGO_BIN_EXE_fliqw")] {
         let result = Command::new(exe)
+            .env("APPDATA", dir.path())
+            .env("LOCALAPPDATA", dir.path())
+            .env("FLIQ_TEST_SESSION", format!("skip-{}", std::process::id()))
             .args(["convert", "tests/fixtures/sample.png", "--to", "png"])
             .output()
             .unwrap();
         assert!(result.status.success());
-        assert_eq!(
-            String::from_utf8(result.stdout).unwrap().trim(),
-            "✓ tests/fixtures/sample.png: already PNG"
+        let line = String::from_utf8(result.stdout).unwrap().replace('\\', "/");
+        assert!(
+            line.starts_with("✓ ")
+                && line
+                    .trim()
+                    .ends_with("tests/fixtures/sample.png: already PNG")
         );
     }
 }
@@ -83,6 +116,8 @@ fn windowed_errors_go_to_local_app_data() {
         (vec!["convert", "missing.png"], 2),
     ] {
         let result = Command::new(env!("CARGO_BIN_EXE_fliqw"))
+            .env("FLIQ_TEST_SESSION", format!("error-{}", std::process::id()))
+            .env("APPDATA", dir.path())
             .env("LOCALAPPDATA", dir.path())
             .current_dir(dir.path())
             .args(args)

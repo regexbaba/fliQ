@@ -10,13 +10,22 @@ use std::{
 use tempfile::NamedTempFile;
 
 fn candidates(input: &Path, to: Format) -> impl Iterator<Item = PathBuf> + '_ {
+    names(input, "", std::ffi::OsStr::new(to.extension()))
+}
+
+fn names<'a>(
+    input: &'a Path,
+    suffix: &'a str,
+    ext: &'a std::ffi::OsStr,
+) -> impl Iterator<Item = PathBuf> + 'a {
     (0..=999).map(move |index| {
         let mut name = input.file_stem().unwrap_or_default().to_owned();
+        name.push(suffix);
         if index != 0 {
             name.push(format!(" ({index})"));
         }
         name.push(".");
-        name.push(to.extension());
+        name.push(ext);
         input.with_file_name(name)
     })
 }
@@ -34,19 +43,51 @@ pub(crate) fn write_atomic(
     to: Format,
     encode: impl FnOnce(&mut File) -> Result<()>,
 ) -> Result<PathBuf> {
+    publish(input, candidates(input, to), encode)
+}
+
+pub(crate) fn write_variant(
+    input: &Path,
+    source: Format,
+    suffix: &str,
+    bytes: &[u8],
+) -> Result<PathBuf> {
+    use std::io::Write;
+    let ext = input
+        .extension()
+        .filter(|e| e.to_str().and_then(Format::from_extension_str) == Some(source))
+        .unwrap_or_else(|| std::ffi::OsStr::new(source.extension()));
+    publish(input, names(input, suffix, ext), |file| {
+        Ok(file.write_all(bytes)?)
+    })
+}
+
+fn publish(
+    input: &Path,
+    paths: impl Iterator<Item = PathBuf>,
+    encode: impl FnOnce(&mut File) -> Result<()>,
+) -> Result<PathBuf> {
     let dir = input
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let mut temp = NamedTempFile::new_in(dir)?;
+    // tempfile passes both names directly to Win32. Canonicalizing the
+    // directory supplies the extended path prefix even for a new destination.
+    let directory = dir.canonicalize()?;
+    let mut temp = NamedTempFile::new_in(&directory)?;
     encode(temp.as_file_mut())?;
     temp.as_file().sync_all()?;
     // On Windows persist_noclobber uses MoveFileEx without REPLACE_EXISTING.
-    for path in candidates(input, to) {
-        if path.try_exists()? {
+    for path in paths {
+        let name = path
+            .file_name()
+            .ok_or(ErrorKind::InvalidInput)
+            .map_err(std::io::Error::from)?;
+        let destination = directory.join(name);
+        if destination.try_exists()? {
             continue;
         }
-        match temp.persist_noclobber(&path) {
+        match temp.persist_noclobber(&destination) {
             Ok(_) => return Ok(path),
             Err(err) if err.error.kind() == ErrorKind::AlreadyExists => temp = err.file,
             Err(err) => return Err(err.error.into()),

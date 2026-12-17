@@ -34,7 +34,9 @@ try {
 
     $note = 'Keep both executables together. From this folder run fliq register (PowerShell: .\fliq.exe register). Before moving or deleting this folder, run fliq unregister.'
     [IO.File]::WriteAllText("$dist\PORTABLE.txt", $note, $utf8)
-    Compress-Archive -LiteralPath @('target\release\fliq.exe','target\release\fliqw.exe','README.md','LICENSE',"$dist\PORTABLE.txt") -DestinationPath $zip -Force
+    $media = New-Item -ItemType Directory -Force -Path "$dist\portable\assets"
+    Copy-Item -LiteralPath 'assets\logo.png','assets\right-click.gif' -Destination $media -Force
+    Compress-Archive -LiteralPath @('target\release\fliq.exe','target\release\fliqw.exe','README.md','LICENSE','THIRD-PARTY-NOTICES.txt','THIRD_PARTY_LICENSES.md',"$dist\PORTABLE.txt",$media.FullName) -DestinationPath $zip -Force
     $checksums = foreach ($file in $setup, $zip) {
         $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
         "$hash  $([IO.Path]::GetFileName($file))"

@@ -15,6 +15,19 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Compress JPEG, PNG or WebP files, keeping savings of at least 3%.
+    Compress {
+        #[arg(required = true, num_args = 1..)]
+        files: Vec<PathBuf>,
+    },
+    /// Remove location and metadata without re-encoding image pixels.
+    Strip {
+        #[arg(required = true, num_args = 1..)]
+        files: Vec<PathBuf>,
+    },
+    #[cfg(windows)]
+    #[command(hide = true)]
+    Reveal { uri: String },
     /// Convert one or more files to a target format.
     Convert {
         #[arg(required = true, num_args = 1..)]

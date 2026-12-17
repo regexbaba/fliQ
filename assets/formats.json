@@ -1,13 +1,13 @@
 {
-  "version": 1,
+  "version": 2,
   "map": {
-    "webp": ["png", "jpg", "gif", "ico"],
-    "png": ["jpg", "webp", "ico"],
-    "jpg": ["png", "webp", "ico"],
-    "gif": ["png", "jpg", "webp"],
-    "bmp": ["png", "jpg", "webp"],
-    "tiff": ["png", "jpg", "webp"],
-    "ico": ["png"]
+    "webp": { "targets": ["png", "jpg", "gif", "ico"], "actions": ["compress", "strip"] },
+    "png": { "targets": ["jpg", "webp", "ico"], "actions": ["compress", "strip"] },
+    "jpg": { "targets": ["png", "webp", "ico"], "actions": ["compress", "strip"] },
+    "gif": { "targets": ["png", "jpg", "webp"], "actions": [] },
+    "bmp": { "targets": ["png", "jpg", "webp"], "actions": [] },
+    "tiff": { "targets": ["png", "jpg", "webp"], "actions": [] },
+    "ico": { "targets": ["png"], "actions": [] }
   },
   "aliases": { "jpeg": "jpg", "tif": "tiff", "jfif": "jpg" }
 }

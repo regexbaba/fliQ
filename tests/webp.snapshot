@@ -13,3 +13,10 @@ Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\03_gif\command||"
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\04_ico|MUIVerb|Convert to ICO
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\04_ico|MultiSelectModel|Player
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\04_ico\command||"C:\Test App\fliqw.exe" convert "%1" --to ico
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\05_compress|CommandFlags|DWORD:0x20
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\05_compress|MUIVerb|Compress
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\05_compress|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\05_compress\command||"C:\Test App\fliqw.exe" compress "%1"
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\06_strip|MUIVerb|Remove location & metadata
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\06_strip|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\06_strip\command||"C:\Test App\fliqw.exe" strip "%1"

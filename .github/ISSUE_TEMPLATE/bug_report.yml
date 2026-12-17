@@ -1,0 +1,41 @@
+name: Bug report
+description: Report an unexpected result in fliQ.
+body:
+  - type: textarea
+    id: windows
+    attributes:
+      label: "Windows version and build (winver)"
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: "fliQ version and installation method"
+    validations:
+      required: true
+  - type: textarea
+    id: file
+    attributes:
+      label: "Input file type, action and target format"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to reproduce"
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: "Expected and actual results"
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: "Redacted log excerpt from %LOCALAPPDATA%\\fliQ\\logs\\fliq.log or CLI output"
+      description: Remove usernames, paths and private data. Enter unavailable if no log exists.
+      render: text
+    validations:
+      required: true

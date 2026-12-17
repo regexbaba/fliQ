@@ -16,8 +16,23 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
+      - name: Check dependency licenses
+        run: .\scripts\check-licenses.ps1
+      - name: Check generated format table
+        run: cargo run --locked --example gen-docs -- --check
       - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - run: cargo test --locked --all-targets
+      - run: cargo test --locked --doc
+      - name: Detect WinGet
+        id: winget
+        run: |
+          if (!(Get-Command winget.exe -ErrorAction SilentlyContinue)) { "missing=true" >> $env:GITHUB_OUTPUT }
+      - uses: Cyberboss/install-winget@6f566e9e227561d5d31e45d65f9b777b3fa8f56f
+        if: steps.winget.outputs.missing == 'true'
+        with:
+          wget_release_id: latest
+      - name: Validate WinGet manifests
+        run: winget validate --manifest manifests/f/fliQ/fliQ/0.1.0 --disable-interactivity
       - run: cargo build --release
       - name: Verify developer installation
         shell: powershell

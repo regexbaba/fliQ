@@ -1,0 +1,214 @@
+use crate::{
+    config::Config,
+    error::{FliqError, Result},
+    log,
+    notify::Batch,
+    queue::{Job, Queue, Task},
+};
+use std::{
+    io::{self, ErrorKind},
+    path::PathBuf,
+    process::ExitCode,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions},
+    sync::mpsc,
+    task::JoinSet,
+    time::{sleep, sleep_until, timeout, Instant},
+};
+use windows::{core::PWSTR, Win32::System::WindowsProgramming::GetUserNameW};
+
+const TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_MESSAGE: usize = 1024 * 1024;
+
+fn sanitize(user: &str) -> String {
+    user.chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn pipe_name() -> Result<String> {
+    let mut buf = [0u16; 257];
+    let mut len = buf.len() as u32;
+    // SAFETY: len is the capacity in UTF-16 units and includes space for the terminator.
+    unsafe { GetUserNameW(Some(PWSTR(buf.as_mut_ptr())), &mut len) }
+        .map_err(|err| FliqError::Ipc(err.to_string()))?;
+    let user = String::from_utf16_lossy(&buf[..len.saturating_sub(1) as usize]);
+    let mut name = format!(r"\\.\pipe\fliq-{}", sanitize(&user));
+    // Keep subprocess tests independent of the developer's Explorer session.
+    if let Ok(session) = std::env::var("FLIQ_TEST_SESSION") {
+        name.push_str(&format!("-test-{}", sanitize(&session)));
+    }
+    Ok(name)
+}
+
+pub(crate) fn submit(job: Job, config: Config) -> Result<ExitCode> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()?
+        .block_on(elect(pipe_name()?, job, config))
+}
+
+fn listener(name: &str, first: bool) -> io::Result<NamedPipeServer> {
+    ServerOptions::new()
+        .first_pipe_instance(first)
+        .reject_remote_clients(true)
+        .create(name)
+}
+
+async fn elect(name: String, job: Job, config: Config) -> Result<ExitCode> {
+    let mut bytes = serde_json::to_vec(&job)?;
+    bytes.push(b'\n');
+    if bytes.len() > MAX_MESSAGE {
+        return Err(FliqError::Ipc("request exceeds 1 MiB".into()));
+    }
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        match listener(&name, true) {
+            Ok(pipe) => return serve(&name, pipe, job, config).await,
+            Err(e) if e.kind() == ErrorKind::PermissionDenied || e.raw_os_error() == Some(231) => {}
+            Err(e) => return Err(e.into()),
+        }
+        let result = tokio::time::timeout_at(deadline, async {
+            let mut client = ClientOptions::new().open(&name)?;
+            client.write_all(&bytes).await?;
+            let mut ack = [0; 2];
+            client.read_exact(&mut ack).await?;
+            Ok::<_, io::Error>(ack)
+        })
+        .await;
+        match result {
+            Ok(Ok(ack)) if ack == *b"ok" => return Ok(ExitCode::SUCCESS),
+            Ok(Ok(_)) => return Err(FliqError::Ipc("job rejected".into())),
+            Ok(Err(e))
+                if matches!(
+                    e.kind(),
+                    ErrorKind::NotFound
+                        | ErrorKind::BrokenPipe
+                        | ErrorKind::UnexpectedEof
+                        | ErrorKind::ConnectionReset
+                ) || matches!(e.raw_os_error(), Some(231..=233)) => {}
+            Ok(Err(e)) => return Err(e.into()),
+            Err(_) => break,
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        // The last server may have retired between election and opening the pipe.
+        sleep(Duration::from_millis(10)).await;
+    }
+    Err(FliqError::Ipc("no acknowledgement within 2 seconds".into()))
+}
+
+async fn receive(mut pipe: NamedPipeServer) -> Result<(NamedPipeServer, Job)> {
+    let mut data = Vec::new();
+    let mut reader = BufReader::new((&mut pipe).take(MAX_MESSAGE as u64));
+    timeout(TIMEOUT, reader.read_until(b'\n', &mut data))
+        .await
+        .map_err(|_| FliqError::Ipc("client timed out".into()))??;
+    if data.last() != Some(&b'\n') {
+        return Err(FliqError::Ipc("incomplete request".into()));
+    }
+    let job: Job = serde_json::from_slice(&data)?;
+    if job.files.is_empty() || job.files.iter().any(|path| !path.is_absolute()) {
+        return Err(FliqError::Ipc("expected absolute file paths".into()));
+    }
+    Ok((pipe, job))
+}
+
+struct Completion {
+    index: usize,
+    task: Task,
+    result: Result<PathBuf>,
+}
+
+async fn serve(
+    name: &str,
+    mut pipe: NamedPipeServer,
+    own: Job,
+    config: Config,
+) -> Result<ExitCode> {
+    let start = Instant::now();
+    let mut queue = Queue::default();
+    queue.push(own, start.elapsed());
+    let pool = crate::pool(config)?;
+    let mut clients = JoinSet::new();
+    let (tx, mut rx) = mpsc::unbounded_channel::<Completion>();
+    let mut active = None::<Batch>;
+    let mut status = ExitCode::SUCCESS;
+    loop {
+        let deadline = queue.deadline();
+        tokio::select! {
+            biased;
+            connected = pipe.connect(), if clients.len() < 64 => {
+                connected?;
+                queue.touch(start.elapsed());
+                // Keep at least one server handle alive throughout the handoff.
+                let next = listener(name, false)?;
+                clients.spawn(receive(pipe));
+                pipe = next;
+            }
+            Some(client) = clients.join_next(), if !clients.is_empty() => {
+                match client.map_err(|err| FliqError::Ipc(err.to_string()))? {
+                    Ok((mut client, job)) => {
+                        queue.push(job, start.elapsed());
+                        if let Err(e) = client.write_all(b"ok\n").await {
+                            log::report(&e.to_string());
+                        }
+                    }
+                    Err(e) => log::report(&e.to_string()),
+                }
+                queue.touch(start.elapsed());
+            }
+            Some(done) = rx.recv(), if active.is_some() => {
+                if done.result.is_err() {
+                    status = ExitCode::FAILURE;
+                }
+                if let Some(batch) = active.as_mut() {
+                    batch.record(done.index, &done.task, done.result);
+                    if batch.complete() {
+                        batch.summarize();
+                        active = None;
+                        queue.finish(start.elapsed());
+                    }
+                }
+            }
+            _ = sleep_until(start + deadline.unwrap_or_default()), if deadline.is_some() && clients.is_empty() => {
+                if queue.can_exit(start.elapsed()) {
+                    return Ok(status);
+                }
+                if let Some(tasks) = queue.start(start.elapsed()) {
+                    active = Some(Batch::new(tasks.len(),config.notifications));
+                    for (index, task) in tasks.into_iter().enumerate() {
+                        let tx = tx.clone();
+                        pool.spawn(move || {
+                            let result = task.to.run(&task.file, &task.opts);
+                            let _ = tx.send(Completion {index, task, result});
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sanitized_name_and_job_wire_format() {
+        assert_eq!(sanitize(r"Ç A\B:/"), "Ç_A_B__");
+        let job: Job = serde_json::from_str(r#"{"files":["a.jpg"],"to":"png","opts":{}}"#).unwrap();
+        assert_eq!(job.opts.jpeg_quality, 90);
+        assert_eq!(serde_json::to_value(job).unwrap()["to"], "png");
+    }
+}

@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
+
+PackageIdentifier: fliQ.fliQ
+PackageVersion: 0.1.0
+InstallerType: inno
+Scope: user
+UpgradeBehavior: install
+ProductCode: '{A079C09B-91A4-4792-A0D8-2923870D7490}_is1'
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/regexbaba/fliQ/releases/download/v0.1.0/fliq-0.1.0-setup-x64.exe
+    InstallerSha256: C54484F12AAF57D85BA31CF41D32692992B59D924C0E8DF8F1308FDE4F69A98C
+ManifestType: installer
+ManifestVersion: 1.9.0

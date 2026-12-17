@@ -14,7 +14,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct ImageOptions {
     pub jpeg_quality: u8,
     pub webp_quality: u8,
@@ -44,13 +45,18 @@ pub fn convert(input: &Path, to: Format, opts: &ImageOptions) -> Result<PathBuf>
             input.display()
         );
     }
+    let image = decode(input)?;
+    write_atomic(input, to, |file| encode(image, to, opts, file))
+}
+
+pub(super) fn decode(input: &Path) -> Result<DynamicImage> {
     let mut decoder = ImageReader::open(input)?
         .with_guessed_format()?
         .into_decoder()?;
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
-    write_atomic(input, to, |file| encode(image, to, opts, file))
+    Ok(image)
 }
 
 fn encode(image: DynamicImage, to: Format, opts: &ImageOptions, file: &mut File) -> Result<()> {
@@ -75,14 +81,7 @@ fn encode(image: DynamicImage, to: Format, opts: &ImageOptions, file: &mut File)
                 .map_err(FliqError::Webp)?;
             writer.write_all(&bytes)?;
         }
-        Format::Ico => {
-            let scaled = image.resize(256, 256, FilterType::Lanczos3).into_rgba8();
-            let mut square = RgbaImage::new(256, 256);
-            let left = (256 - scaled.width()) / 2;
-            let top = (256 - scaled.height()) / 2;
-            imageops::replace(&mut square, &scaled, left.into(), top.into());
-            square.write_to(&mut writer, ImageFormat::Ico)?;
-        }
+        Format::Ico => write_icon(image, &mut writer)?,
         Format::Png => image.write_to(&mut writer, ImageFormat::Png)?,
         Format::Gif => image.into_rgba8().write_to(&mut writer, ImageFormat::Gif)?,
         Format::Bmp => image.into_rgba8().write_to(&mut writer, ImageFormat::Bmp)?,
@@ -91,6 +90,34 @@ fn encode(image: DynamicImage, to: Format, opts: &ImageOptions, file: &mut File)
             .write_to(&mut writer, ImageFormat::Tiff)?,
     }
     writer.flush()?;
+    Ok(())
+}
+
+fn write_icon(image: DynamicImage, writer: impl Write) -> Result<()> {
+    use ico::{IconDir, IconDirEntry, IconImage, ResourceType};
+    let mut dir = IconDir::new(ResourceType::Icon);
+    for size in [16, 32, 48, 256] {
+        let mut scaled = image.resize(size, size, FilterType::Lanczos3).into_rgba8();
+        if size <= 32 {
+            let sharp = imageops::unsharpen(&scaled, 0.7, 3);
+            for (pixel, detail) in scaled.pixels_mut().zip(sharp.pixels()) {
+                for c in 0..3 {
+                    pixel[c] = ((3 * u16::from(pixel[c]) + u16::from(detail[c]) + 2) / 4) as u8;
+                }
+            }
+        }
+        let mut square = RgbaImage::new(size, size);
+        let left = (size - scaled.width()) / 2;
+        let top = (size - scaled.height()) / 2;
+        imageops::replace(&mut square, &scaled, left.into(), top.into());
+        let frame = IconImage::from_rgba_data(size, size, square.into_raw());
+        dir.add_entry(if size == 256 {
+            IconDirEntry::encode_as_png(&frame)?
+        } else {
+            IconDirEntry::encode_as_bmp(&frame)?
+        });
+    }
+    dir.write(writer)?;
     Ok(())
 }
 

@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
+
+PackageIdentifier: fliQ.fliQ
+PackageVersion: 0.1.0
+PackageLocale: en-US
+Publisher: fliQ contributors
+PublisherUrl: https://github.com/regexbaba
+PublisherSupportUrl: https://github.com/regexbaba/fliQ/issues
+PackageName: fliQ
+PackageUrl: https://github.com/regexbaba/fliQ
+License: MIT
+LicenseUrl: https://github.com/regexbaba/fliQ/blob/v0.1.0/LICENSE
+ShortDescription: Convert, compress and remove metadata from images in Windows Explorer.
+ReleaseNotesUrl: https://github.com/regexbaba/fliQ/releases/tag/v0.1.0
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0

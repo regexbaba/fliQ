@@ -1,7 +1,7 @@
-use super::{load, EMBEDDED};
+use super::{load, Menu, EMBEDDED};
 use crate::{
+    convert::Action,
     error::{FliqError, Result},
-    formats::Format,
 };
 use std::{env, io::ErrorKind};
 use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
@@ -11,29 +11,74 @@ fn root(ext: &str) -> String {
     format!(r"Software\Classes\SystemFileAssociations\.{ext}\shell\fliQ")
 }
 
-type Entry = (String, &'static str, String);
+#[derive(Debug, PartialEq, Eq)]
+enum Value {
+    Text(String),
+    Dword(u32),
+}
+type Entry = (String, &'static str, Value);
 
-fn entries(ext: &str, targets: &[Format], exe: &str) -> Vec<Entry> {
+const PROTOCOL: &str = r"Software\Classes\fliq-open";
+
+fn protocol_command(exe: &str) -> String {
+    format!(r#""{exe}" reveal "%1""#)
+}
+
+fn update_protocol(hkcu: &RegKey, exe: &str, register: bool) -> Result<()> {
+    let command = protocol_command(exe);
+    if register {
+        let key = hkcu.create_subkey(PROTOCOL)?.0;
+        key.set_value("", &"URL:fliQ output folder")?;
+        key.set_value("URL Protocol", &"")?;
+        key.create_subkey(r"shell\open\command")?
+            .0
+            .set_value("", &command)?;
+    } else {
+        let path = format!(r"{PROTOCOL}\shell\open\command");
+        match hkcu
+            .open_subkey(path)
+            .and_then(|key| key.get_value::<String, _>(""))
+        {
+            Ok(value) if value == command => hkcu.delete_subkey_all(PROTOCOL)?,
+            Ok(_) => (),
+            Err(e) if e.kind() == ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
+fn entries(ext: &str, menu: &Menu, exe: &str) -> Vec<Entry> {
+    use Value::{Dword, Text};
     let base = root(ext);
     let mut values = vec![
-        (base.clone(), "MUIVerb", "fliQ".into()),
-        (base.clone(), "Icon", format!("{exe},0")),
-        (base.clone(), "SubCommands", String::new()),
+        (base.clone(), "MUIVerb", Text("fliQ".into())),
+        (base.clone(), "Icon", Text(format!("{exe},0"))),
+        (base.clone(), "SubCommands", Text(String::new())),
     ];
-    for (index, format) in targets.iter().enumerate() {
+    let formats = menu.targets.iter().map(|format| {
         let target = format.extension();
-        let key = format!(r"{base}\shell\{:02}_{target}", index + 1);
-        values.push((
-            key.clone(),
-            "MUIVerb",
+        (
+            target,
             format!("Convert to {}", target.to_ascii_uppercase()),
-        ));
-        values.push((key.clone(), "MultiSelectModel", "Player".into()));
-        values.push((
-            format!(r"{key}\command"),
-            "",
             format!(r#""{exe}" convert "%1" --to {target}"#),
-        ));
+        )
+    });
+    let actions = menu.actions.iter().map(|action| {
+        let (verb, label) = match action {
+            Action::Compress => ("compress", "Compress"),
+            Action::Strip => ("strip", "Remove location & metadata"),
+        };
+        (verb, label.to_owned(), format!(r#""{exe}" {verb} "%1""#))
+    });
+    for (index, (name, label, command)) in formats.chain(actions).enumerate() {
+        let key = format!(r"{base}\shell\{:02}_{name}", index + 1);
+        if index == menu.targets.len() {
+            values.push((key.clone(), "CommandFlags", Dword(0x20)));
+        }
+        values.push((key.clone(), "MUIVerb", Text(label)));
+        values.push((key.clone(), "MultiSelectModel", Text("Player".into())));
+        values.push((format!(r"{key}\command"), "", Text(command)));
     }
     values
 }
@@ -56,7 +101,11 @@ pub(crate) fn update(register: bool) -> Result<usize> {
         let path = root(&ext);
         if register {
             for (key, name, value) in entries(&ext, &targets, exe) {
-                hkcu.create_subkey(key)?.0.set_value(name, &value)?;
+                let key = hkcu.create_subkey(key)?.0;
+                match value {
+                    Value::Text(text) => key.set_value(name, &text)?,
+                    Value::Dword(number) => key.set_value(name, &number)?,
+                }
             }
         } else {
             match hkcu.open_subkey(&path) {
@@ -74,6 +123,7 @@ pub(crate) fn update(register: bool) -> Result<usize> {
         }
         count += 1;
     }
+    update_protocol(&hkcu, exe, register)?;
     refresh();
     Ok(count)
 }
@@ -83,12 +133,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn folder_protocol_quotes_both_arguments() {
+        assert_eq!(
+            protocol_command(r"C:\Test App\fliqw.exe"),
+            r#""C:\Test App\fliqw.exe" reveal "%1""#
+        );
+    }
+
+    #[test]
     fn webp_registry_snapshot() {
         let menu = load(EMBEDDED).unwrap();
         let values = entries("webp", &menu["webp"], r"C:\Test App\fliqw.exe");
         let snapshot = values
             .iter()
-            .map(|(path, name, value)| format!("{path}|{name}|{value}"))
+            .map(|(path, name, value)| match value {
+                Value::Text(text) => format!("{path}|{name}|{text}"),
+                Value::Dword(number) => format!("{path}|{name}|DWORD:{number:#x}"),
+            })
             .collect::<Vec<_>>()
             .join("\n");
         assert_eq!(
