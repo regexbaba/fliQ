@@ -125,12 +125,16 @@ mod tests {
     #[test]
     fn debounce_restarts_and_deduplicates_by_target() {
         let mut q = Queue::default();
-        q.push(job(Format::Jpeg), D::ZERO);
+        let mut first = job(Format::Jpeg);
+        first.opts.jpeg_quality = 73;
+        q.push(first, D::ZERO);
         q.push(job(Format::Jpeg), D::from_millis(250));
         q.push(job(Format::Webp), D::from_millis(260));
         assert_eq!(q.deadline(), Some(D::from_millis(560)));
         assert!(q.start(D::from_millis(559)).is_none());
-        assert_eq!(q.start(D::from_millis(560)).unwrap().len(), 2);
+        let tasks = q.start(D::from_millis(560)).unwrap();
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[0].opts.jpeg_quality, 73);
         assert_eq!(q.deadline(), None);
     }
 
@@ -161,30 +165,21 @@ mod tests {
             opts: ImageOptions::default(),
         };
         let mut q = Queue::default();
-        q.push(combine(&[r"C:\a\one.png"]), D::ZERO);
-        q.push(combine(&[r"C:\a\two.jpg"]), D::from_millis(50));
-        q.push(combine(&[r"C:\a\one.png"]), D::from_millis(100));
-        q.push(combine(&[r"C:\b\three.png"]), D::from_millis(150));
-        q.push(
-            combine(&[r"C:\a\four.png", r"C:\a\five.png"]),
-            D::from_millis(200),
-        );
+        q.push(combine(&["a/one.png"]), D::ZERO);
+        q.push(combine(&["a/two.jpg"]), D::from_millis(50));
+        q.push(combine(&["a/one.png"]), D::from_millis(100));
+        q.push(combine(&["b/three.png"]), D::from_millis(150));
+        q.push(combine(&["a/four.png", "a/five.png"]), D::from_millis(200));
         let tasks = q.start(D::from_millis(500)).unwrap();
         assert_eq!(tasks.len(), 3);
         assert_eq!(
             tasks[0].group,
-            vec![
-                PathBuf::from(r"C:\a\one.png"),
-                PathBuf::from(r"C:\a\two.jpg"),
-            ]
+            vec![PathBuf::from("a/one.png"), PathBuf::from("a/two.jpg")]
         );
-        assert_eq!(tasks[1].group, vec![PathBuf::from(r"C:\b\three.png")]);
+        assert_eq!(tasks[1].group, vec![PathBuf::from("b/three.png")]);
         assert_eq!(
             tasks[2].group,
-            vec![
-                PathBuf::from(r"C:\a\four.png"),
-                PathBuf::from(r"C:\a\five.png"),
-            ]
+            vec![PathBuf::from("a/four.png"), PathBuf::from("a/five.png")]
         );
     }
 }

@@ -124,9 +124,18 @@ fn windowed_errors_go_to_local_app_data() {
             .output()
             .unwrap();
         assert_eq!(result.status.code(), Some(code));
-        assert!(result.stderr.is_empty());
+        // Only Windows routes conversions through the Explorer worker.
+        if cfg!(windows) || code == 2 {
+            assert!(result.stderr.is_empty());
+        } else {
+            assert!(String::from_utf8(result.stderr)
+                .unwrap()
+                .contains("missing.png"));
+        }
     }
     let text = std::fs::read_to_string(dir.path().join("fliQ/logs/fliq.log")).unwrap();
-    assert!(text.contains("missing.png"));
+    if cfg!(windows) {
+        assert!(text.contains("missing.png"));
+    }
     assert!(text.contains("--to"));
 }
