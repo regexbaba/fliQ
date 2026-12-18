@@ -40,6 +40,7 @@ This Windows x64 preview includes the latest conversion engine and the new Setti
 
 ### Fixed
 
+- Keep license report generation reproducible across Windows and Unix checkouts.
 - Verify queue option retention, folder grouping and platform-specific error reporting in cross-platform tests.
 - Preserve disabled targets when resetting menu order and translate the remaining Turkish settings labels.
 - Protect existing Finder workflows and Linux launchers during registration and cleanup. Pass file names as separate arguments and omit unsupported Windows-only actions on Unix.

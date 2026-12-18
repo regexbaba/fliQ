@@ -1,2 +1,6 @@
+# cargo-about groups license texts before the report is normalized.
+LICENSE text eol=lf
+about.hbs text eol=lf
+THIRD_PARTY_LICENSES.md text eol=lf
 packaging/linux/** text eol=lf
 scripts/test-linux-packaging.sh text eol=lf
