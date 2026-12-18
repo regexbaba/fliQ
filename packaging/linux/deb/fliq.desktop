@@ -1,0 +1,16 @@
+# fliQ Desktop Entry
+# The fliq CLI registers Nautilus, KDE Dolphin, and Nemo context menus via `fliq register`.
+# This launcher opens the optional fliq-settings GUI when installed.
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=fliQ
+GenericName=File Converter
+Comment=Fast right-click file converter for images and documents
+Exec=fliq-settings
+TryExec=fliq-settings
+Icon=fliq
+Terminal=false
+Categories=Utility;Graphics;
+Keywords=convert;image;pdf;compress;webp;png;jpg;
+StartupNotify=true

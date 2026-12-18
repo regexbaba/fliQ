@@ -8,6 +8,10 @@ Unit test every public function. Include fixture-based tests for conversions whe
 
 Leave the original logo and icon untouched. Derive other sizes and formats by script.
 
+Record changes in the [Unreleased section](CHANGELOG.md#unreleased) during each task. Keep existing release notes intact.
+
+Development and test profiles use reduced debug information. Set `CARGO_PROFILE_DEV_DEBUG=2` when you need full debug information for workspace code. Before archiving or moving the checkout, finish any active build, close processes running from `target/` and run `cargo clean` from the project root. The next build regenerates the build directory. Keep distributable packages in `dist/` and never store personal files under `target/`.
+
 Run `cargo fmt` before submitting. All checks must pass.
 
 ```powershell
@@ -20,7 +24,11 @@ cargo test
 
 Run `cargo run --example gen-docs` after editing assets/formats.json. The documentation task uses the crate's existing dependencies and keeps the two shipping binaries separate. Pass `-- --logo` only to derive assets/logo.png from logo.jpeg. CI runs the task with `-- --check`.
 
-Install cargo-about 0.9.3 and run `.\scripts\check-licenses.ps1` from the repository root. Commit the generated THIRD_PARTY_LICENSES.md. Review license changes before updating dependencies. See about.toml for the crate-specific IJG and Unicode notices. Keep THIRD-PARTY-NOTICES.txt with each distribution.
+Install cargo-about 0.9.3 and run `.\scripts\check-licenses.ps1` from the repository root. Commit the generated THIRD_PARTY_LICENSES.md. Review license changes before updating dependencies. CI runs `.\scripts\check-licenses.ps1 -Check` for all Windows x64 workspace members. Use `-Offline` with a populated Cargo cache. The release job stops if the report differs or a dependency requires an unapproved license. Keep THIRD-PARTY-NOTICES.txt and THIRD_PARTY_LICENSES.md with each distribution.
+
+The project stays MIT. See about.toml for the individual IJG and Unicode exceptions. The MPL-2.0 exception covers only the unchanged Tauri dependencies `option-ext`, `cssparser`, `cssparser-macros`, `dtoa-short` and `selectors`. The generated report includes their license and versioned source archive links. Verify each archive against Cargo.lock when updating these dependencies. Revisit the notices before shipping patched sources.
+
+For Windows packaging, run `cargo build --workspace --locked --release` and `.\scripts\package.ps1 -Tag v0.2.0-preview.1` with Inno Setup 6 available. Use the tag matching Cargo.toml. Pass `-OutputDirectory` to keep a local build separate from release artifacts. Packaging checks the ZIP against the built executables and license files. The hosted release test also checks the installed binaries, Start shortcut, notification identity, upgrade and removal.
 
 ## Submit to WinGet
 

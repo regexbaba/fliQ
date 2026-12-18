@@ -1,0 +1,36 @@
+#!/usr/bin/env sh
+set -eu
+
+HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+export PATH="$HERE/usr/bin:${PATH:-/usr/bin:/bin}"
+
+if [ -d "$HERE/usr/lib" ]; then
+    export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+
+INVOKED_NAME="$(basename -- "${ARGV0:-$0}")"
+
+run_settings() {
+    if [ -x "$HERE/usr/bin/fliq-settings" ]; then
+        exec "$HERE/usr/bin/fliq-settings" "$@"
+    fi
+    echo "error: fliq-settings is not bundled in this AppImage" >&2
+    exit 1
+}
+
+if [ "$INVOKED_NAME" = "fliq-settings" ]; then
+    run_settings "$@"
+fi
+
+if [ "${1:-}" = "--settings" ]; then
+    shift
+    run_settings "$@"
+fi
+
+if [ "$#" -eq 0 ]; then
+    if [ -x "$HERE/usr/bin/fliq-settings" ]; then
+        run_settings
+    fi
+    set -- --help
+fi
+exec "$HERE/usr/bin/fliq" "$@"

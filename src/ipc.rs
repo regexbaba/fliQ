@@ -1,5 +1,6 @@
 use crate::{
     config::Config,
+    convert::RunOutput,
     error::{FliqError, Result},
     log,
     notify::Batch,
@@ -7,7 +8,6 @@ use crate::{
 };
 use std::{
     io::{self, ErrorKind},
-    path::PathBuf,
     process::ExitCode,
     time::Duration,
 };
@@ -128,7 +128,7 @@ async fn receive(mut pipe: NamedPipeServer) -> Result<(NamedPipeServer, Job)> {
 struct Completion {
     index: usize,
     task: Task,
-    result: Result<PathBuf>,
+    result: Result<RunOutput>,
 }
 
 async fn serve(
@@ -140,7 +140,9 @@ async fn serve(
     let start = Instant::now();
     let mut queue = Queue::default();
     queue.push(own, start.elapsed());
-    let pool = crate::pool(config)?;
+    let pool = crate::pool(&config)?;
+    let notifications = config.notifications;
+    let mut used = Vec::new();
     let mut clients = JoinSet::new();
     let (tx, mut rx) = mpsc::unbounded_channel::<Completion>();
     let mut active = None::<Batch>;
@@ -170,15 +172,24 @@ async fn serve(
                 queue.touch(start.elapsed());
             }
             Some(done) = rx.recv(), if active.is_some() => {
-                if done.result.is_err() {
-                    status = ExitCode::FAILURE;
+                match &done.result {
+                    Err(_) => status = ExitCode::FAILURE,
+                    Ok(outcome) if done.task.group.is_empty() => {
+                        used.extend(done.task.to.usage_pair(&done.task.file, outcome, &config));
+                    }
+                    Ok(_) => {}
                 }
                 if let Some(batch) = active.as_mut() {
-                    batch.record(done.index, &done.task, done.result);
+                    let result = done
+                        .result
+                        .map(|outcome| (outcome.output, outcome.remux));
+                    batch.record(done.index, &done.task, result);
                     if batch.complete() {
                         batch.summarize();
                         active = None;
                         queue.finish(start.elapsed());
+                        // One read and atomic write per batch, from the single queue server.
+                        crate::usage::record_all(&std::mem::take(&mut used));
                     }
                 }
             }
@@ -187,12 +198,27 @@ async fn serve(
                     return Ok(status);
                 }
                 if let Some(tasks) = queue.start(start.elapsed()) {
-                    active = Some(Batch::new(tasks.len(),config.notifications));
+                    active = Some(Batch::new(tasks.len(), notifications));
                     for (index, task) in tasks.into_iter().enumerate() {
                         let tx = tx.clone();
                         pool.spawn(move || {
-                            let result = task.to.run(&task.file, &task.opts);
-                            let _ = tx.send(Completion {index, task, result});
+                            let result = if !task.group.is_empty() {
+                                crate::documents::combine(task.group.clone()).map(|output| {
+                                    RunOutput {
+                                        output,
+                                        remux: false,
+                                        source: None,
+                                    }
+                                })
+                            } else {
+                                task.to
+                                    .run(&task.file, &task.opts, Some(notifications))
+                            };
+                            let _ = tx.send(Completion {
+                                index,
+                                task,
+                                result,
+                            });
                         });
                     }
                 }

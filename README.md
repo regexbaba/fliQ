@@ -2,25 +2,27 @@
 
 # fliQ
 
-Right-click images in Windows Explorer to convert, compress or remove metadata. fliQ works locally, keeps your originals and writes each result beside its source.
+Right-click files in Windows Explorer to convert video, audio, documents, PDFs, SVG, HEIC and raster images, combine images into PDF, compress images or remove image metadata. fliQ works locally, keeps your originals and writes each result beside its source.
 
 ![Illustrated right-click flow from a WebP file through the fliQ menu to a new PNG](assets/right-click.gif)
 
 ## Install
 
+**Preview v0.2.0-preview.1** for Windows x64. Prefer the [stable v0.1.0 release](https://github.com/regexbaba/fliQ/releases/tag/v0.1.0) if you do not want to test preview features.
+
 Choose one installation method for Windows 10 or 11 x64.
 
 ### Installer
 
-Download [fliq-0.1.0-setup-x64.exe](https://github.com/regexbaba/fliQ/releases/download/v0.1.0/fliq-0.1.0-setup-x64.exe). Setup installs for your user under `%LOCALAPPDATA%\Programs\fliQ` and registers the classic Explorer menu. Run a newer installer to upgrade in place.
+Download [fliq-0.2.0-preview.1-setup-x64.exe](https://github.com/regexbaba/fliQ/releases/download/v0.2.0-preview.1/fliq-0.2.0-preview.1-setup-x64.exe). Setup installs for your user under `%LOCALAPPDATA%\Programs\fliQ` and registers the classic Explorer menu. Run a newer installer to upgrade in place.
 
 ### Portable ZIP
 
-Extract [the portable ZIP](https://github.com/regexbaba/fliQ/releases/download/v0.1.0/fliq-0.1.0-portable-x64.zip) to a permanent folder. In that folder, run `.\fliq.exe register` from PowerShell. The CLI works without registration.
+Extract [the portable ZIP](https://github.com/regexbaba/fliQ/releases/download/v0.2.0-preview.1/fliq-0.2.0-preview.1-portable-x64.zip) to a permanent folder. In that folder, run `.\fliq.exe register` from PowerShell. The CLI works without registration.
 
 ### WinGet
 
-The package is pending submission to the community repository. Once it is listed, run:
+Use the installer or ZIP above for this preview. The stable package is pending submission to the community repository. Once it is listed, run:
 
 ```powershell
 winget install --id fliQ.fliQ --exact --scope user
@@ -28,10 +30,10 @@ winget install --id fliQ.fliQ --exact --scope user
 
 ### SmartScreen and download verification
 
-Version 0.1.0 is unsigned. Microsoft Defender SmartScreen may warn about an unknown publisher. Download only from the [GitHub release](https://github.com/regexbaba/fliQ/releases/tag/v0.1.0). Compare the output below with the matching entry in [SHA256SUMS.txt](https://github.com/regexbaba/fliQ/releases/download/v0.1.0/SHA256SUMS.txt). Stop if the source or checksum differs.
+Version 0.2.0-preview.1 is unsigned. Microsoft Defender SmartScreen may warn about an unknown publisher. Download only from the [GitHub release](https://github.com/regexbaba/fliQ/releases/tag/v0.2.0-preview.1). Compare the output below with the matching entry in [SHA256SUMS.txt](https://github.com/regexbaba/fliQ/releases/download/v0.2.0-preview.1/SHA256SUMS.txt). Stop if the source or checksum differs.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\fliq-0.1.0-setup-x64.exe
+Get-FileHash -Algorithm SHA256 .\fliq-0.2.0-preview.1-setup-x64.exe
 ```
 
 ### Uninstall
@@ -41,24 +43,86 @@ For portable installations run `.\fliq.exe unregister` before deleting or moving
 
 ## Supported formats
 
-Explorer offers these common targets. The CLI accepts every pair of the seven formats. Matching formats are skipped.
+Explorer offers these common targets. The CLI accepts every pair of the seven image formats. Matching formats are skipped.
 
 <!-- formats:start -->
 | Input | Extensions | Explorer conversions | Other actions |
 | --- | --- | --- | --- |
-| BMP | .bmp | PNG, JPEG, WebP | — |
-| GIF | .gif | PNG, JPEG, WebP | — |
-| ICO | .ico | PNG | — |
-| JPEG | .jpg, .jfif, .jpeg | PNG, WebP, ICO | Compress, Remove metadata |
-| PNG | .png | JPEG, WebP, ICO | Compress, Remove metadata |
-| TIFF | .tiff, .tif | PNG, JPEG, WebP | — |
-| WebP | .webp | PNG, JPEG, GIF, ICO | Compress, Remove metadata |
+| AVI | .avi | MP4 | Extract audio |
+| BMP | .bmp | PNG, JPEG, WebP | Combine into PDF |
+| CSV | .csv | XLSX | — |
+| DOCX | .docx | PDF | — |
+| FLAC | .flac | MP3, WAV, OGG | — |
+| GIF | .gif | PNG, JPEG, WebP | Combine into PDF |
+| HEIC | .heic, .heif | JPEG, PNG | Combine into PDF |
+| ICO | .ico | PNG | Combine into PDF |
+| JPEG | .jpg, .jfif, .jpeg | PNG, WebP, ICO | Compress, Remove metadata, Combine into PDF |
+| M4A | .m4a | MP3, WAV, FLAC | — |
+| Markdown | .md | HTML, PDF, DOCX | — |
+| MKV | .mkv | MP4 | Extract audio |
+| MOV | .mov | MP4 | Extract audio |
+| MP3 | .mp3 | WAV, OGG | — |
+| MP4 | .mp4 | MP3, GIF, WebM, MOV | Extract audio |
+| ODT | .odt | PDF | — |
+| OGG | .ogg | MP3, WAV, FLAC | — |
+| PDF | .pdf | PNG, JPEG | — |
+| PNG | .png | JPEG, WebP, ICO | Compress, Remove metadata, Combine into PDF |
+| PPTX | .pptx | PDF | — |
+| SVG | .svg | PNG, JPEG, ICO, PDF | Combine into PDF |
+| TIFF | .tiff, .tif | PNG, JPEG, WebP | Combine into PDF |
+| WAV | .wav | MP3, FLAC, OGG | — |
+| WebM | .webm | MP4, MP3 | Extract audio |
+| WebP | .webp | PNG, JPEG, GIF, ICO | Compress, Remove metadata, Combine into PDF |
+| XLSX | .xlsx | PDF, CSV, JSON | — |
 <!-- formats:end -->
+
+## Video and audio (development build)
+
+Video and audio support is available in this preview. Re-register the menu after a portable upgrade. Image jobs never need FFmpeg.
+
+The first Explorer media job asks to download an optional ~80 MB [Win64 LGPL build](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45). Choose **Download** to proceed. If notifications are unavailable, run the CLI in a terminal and answer the prompt there. Declining or timing out keeps the pack uninstalled. The downloader uses Windows curl and tar. Downloads go to a staging directory in `%LOCALAPPDATA%\fliQ\ffmpeg`. The archive and runtime files must match the SHA-256 digests embedded from assets/formats.json. A changed cache is rejected. With fliQ closed, remove the affected hash directory and retry to download a clean copy.
+
+```powershell
+.\fliq.exe convert "home movie.mkv" --to mp4
+.\fliq.exe convert "home movie.mp4" --to gif
+.\fliq.exe extract-audio "home movie.mp4"
+.\fliq.exe convert recording.wav --to mp3
+```
+
+**Extract audio** creates an MP3 copy. The first video and audio streams are used. Additional tracks and subtitles are omitted. Compatible H.264 or HEVC video with AAC or no audio is copied into MP4 or MOV without re-encoding. The summary labels copied streams **remuxed (lossless)**. H.264 encoding tries NVIDIA, Intel, AMD and then OpenH264. GIF conversion creates a palette first and uses it in a second pass at up to 15 fps and 720 pixels wide.
+
+For Explorer jobs with notifications enabled, choose **Cancel** on the progress notification to stop that conversion. fliQ removes unfinished output and keeps the source. For a local end-to-end test after installing the pack, run `cargo test --test media -- --include-ignored`.
+
+## Documents, HEIC and SVG (development build)
+
+Document, PDF, spreadsheet, SVG and HEIC support is available in this preview. Re-register the menu after a portable upgrade.
+
+- **Markdown** uses [Pandoc](https://pandoc.org/installing.html) with Lua support for HTML, DOCX and PDF. PDF export also needs a PDF engine such as Typst. fliQ uses Pandoc's sandbox and replaces image references with their descriptions before export. Raw markup and YAML metadata are disabled to prevent documents from supplying renderer instructions.
+- **Office documents** use [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/) in headless mode for DOCX, ODT, PPTX and XLSX to PDF. Each conversion uses a separate profile.
+- Install external tools separately. If a tool is missing, fliQ provides its download link. External conversions run in a private temporary directory with a 120-second timeout. fliQ publishes the completed file beside the original. To exercise both tools with long paths and real files, put Pandoc on PATH, install a PDF engine and LibreOffice, then run `cargo test -p fliq --test external_documents -- --ignored`.
+- **PDF to images**: Converting `pdf` to PNG or JPEG renders pages into a `<stem>-pages\` folder beside the source using an on-demand ~4 MB hash-verified [PDFium](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8206) build cached in `%LOCALAPPDATA%\fliQ\pdfium`. For a local end-to-end test after installing the pack, run `cargo test --test documents -- --include-ignored`.
+- **Spreadsheets**: `csv` ↔ `xlsx` and `xlsx` → `json` conversions are built in. They operate on the first worksheet, preserve leading zeros in text values and avoid formula injection.
+- **SVG**: `svg` → PNG, JPEG, ICO and PDF conversions are built in and render drawings with `resvg` at 2× their default size.
+- **HEIC / HEIF**: `heic` and `heif` → JPEG and PNG decode through Windows WIC when the codec is available. If it is missing, install **HEIF Image Extensions** from the [Microsoft Store](https://apps.microsoft.com/detail/9pmmsr1cgpwg) and retry.
+- **Combine into PDF**: Multi-select images in Explorer and choose **Combine into PDF** (or run `fliq combine-pdf ...`) to write one PDF with one page per image, sorted by filename. Pages are written incrementally to a temporary file. The finished PDF appears only after every image succeeds.
+
+```powershell
+.\fliq.exe convert notes.md --to html
+.\fliq.exe convert report.docx --to pdf
+.\fliq.exe convert manual.pdf --to png
+.\fliq.exe convert data.csv --to xlsx
+.\fliq.exe convert logo.svg --to png
+.\fliq.exe convert photo.heic --to jpg
+.\fliq.exe combine-pdf page1.jpg page2.png diagram.svg
+```
 
 ## Explorer menu
 
-Keep both executables together. Run `fliq register` to enable the menu for the current user.
-Right-click an image and choose **fliQ**. On Windows 11, first choose **Show more options**.
+**Windows 11 development builds** can show fliQ directly in the modern context menu with a signed identity package. See [Windows 11 shell setup and signing](docs/windows-11-shell.md). The preview installer and the portable registration command use the classic menu.
+
+
+Keep the converter and worker together. Run `fliq register` to enable the menu for the current user.
+Right-click a supported file and choose **fliQ**. For the classic fallback on Windows 11, first choose **Show more options**.
 Run `fliq unregister` from the same directory before moving or removing the binaries.
 
 The windowless executable logs errors to `%LOCALAPPDATA%\fliQ\logs\fliq.log`.
@@ -79,7 +143,7 @@ To support clicks after the worker exits, fliQ stores the first output path unde
 fliq convert photo.jpg "second photo.webp" --to png
 ```
 
-Supported formats are PNG, JPEG (jpg or jpeg), WebP, GIF, BMP, TIFF (tif or tiff) and ICO.
+Built-in raster image formats are PNG, JPEG (jpg or jpeg), WebP, GIF, BMP, TIFF (tif or tiff) and ICO. See [Supported formats](#supported-formats) for the full list including video, audio, documents, PDFs, spreadsheets, SVG and HEIC.
 The CLI checks file signatures first and warns when it falls back to the extension.
 It skips matching formats and keeps originals. Outputs go beside each input, with suffixes from (1) through (999) when needed.
 
@@ -105,7 +169,7 @@ Removing the JPEG orientation tag can change how viewers display the image. fliQ
 
 ## Configuration
 
-The first image operation creates `%APPDATA%\fliQ\config.toml` with these defaults.
+The first operation creates `%APPDATA%\fliQ\config.toml` (or the platform configuration directory under `fliQ/config.toml`) with these defaults.
 
 ```toml
 jpeg_quality = 90
@@ -114,10 +178,50 @@ webp_lossless = false
 compress_jpeg_quality = 82
 max_threads = 0
 notifications = true
+language = "en"
+adaptive_ordering = true
 ```
 
-JPEG quality accepts 1–100 and WebP quality accepts 0–100. Set `max_threads` to zero for all available logical processors or a positive limit. Set `notifications = false` to disable progress and summary toasts.
+JPEG quality accepts 1–100 and WebP quality accepts 0–100. Set `max_threads` to zero for all available logical processors or a positive limit. Set `notifications = false` to disable progress and summary toasts. Set `language` to `"en"` (English) or `"tr"` (Turkish). Set `adaptive_ordering = false` to keep the configured format order fixed.
+
+An optional `[formats]` table customizes which conversion targets appear and in what order for each source extension (for example, `webp = ["ico", "png"]`). Omitted extensions keep all built-in targets in their default order.
+
+Conversion counts for adaptive ordering are stored locally in `usage.json` next to `config.toml` with zero telemetry — nothing ever leaves your machine.
+
 Unknown keys are ignored. Invalid settings fall back to defaults and are logged. If the TOML syntax is invalid, the entire file is ignored until corrected. Changes to worker limits and notifications take effect when the next worker starts.
+
+## Settings app, adaptive ordering and languages (development build)
+
+- **Windows preview**. After setup, open **fliQ** from Start. The developer shortcut is **fliQ (dev)**. In the portable ZIP, keep all three executables together and open `fliq-settings.exe`. The settings window needs the Microsoft Edge WebView2 Runtime. Close it before upgrading. The published v0.1.0 packages predate this window.
+- **Settings desktop UI (`fliq-settings`)**. Drag a target by its grip, use the arrow buttons or press Alt+Up/Down on a focused row. Switching between English and Turkish previews the language. **Reset usage history** clears counts immediately and keeps pending edits. **Save settings** writes the draft to `config.toml`. **Re-register menu** saves and refreshes the file manager menus.
+- Keep the settings executable next to `fliqw.exe` on Windows or `fliq` on Linux and macOS. For AppImage installations, keep the original image at the registered path. Re-register after moving it.
+- For an optional UI regression test with Node.js, Playwright and Chromium available, run `node --test tests/settings-ui.cjs`. Set `FLIQ_BROWSER_CHANNEL=msedge` to use installed Edge. The test loads the local UI with a simulated Tauri bridge and leaves the real settings and menus untouched.
+- **Adaptive ordering** counts successful conversions by detected source format and requested target. Skipped files, failed jobs and actions such as compression do not count. After five conversions from one source, the most-used enabled target moves to the front. Ties follow the configured order. Set `adaptive_ordering = false` to stop counting and use your configured order. Re-register after changing settings to apply them to static menus.
+- CLI and Explorer workers serialize updates and history resets using `usage.lock` beside `usage.json`. The empty lock file remains after a reset. Counts stay on this machine.
+- Changes in the winning target and history resets refresh existing menus from this installation. Running a conversion never registers a new menu. Classic Explorer reorders existing verbs for each extension, including aliases. The modern menu reads the counts directly. Finder and Linux share commands across extensions, so promoted targets share priority there. KDE uses the action list order. Finder, Nemo and Nautilus use numbered names for promoted commands, subject to the file manager’s sorting preferences.
+- **Localization (`fluent-bundle`)**: Menus and the Settings UI ship with English (`en`) and Turkish (`tr`) Fluent translations. Localized menu labels are applied when running `fliq register` and loaded dynamically by the Windows 11 Explorer shell extension.
+
+## macOS and Linux (development build)
+
+- **macOS**: `fliq register` generates Finder Quick Action `.workflow` bundles in `~/Library/Services` (tagged with `FliqManaged` so `fliq unregister` removes only fliQ-owned workflows) using your configured formats, adaptive ordering, and language. See [ADR 0001](docs/adr/0001-macos-finder-integration.md) for the evaluation of Finder Quick Actions versus a Finder Sync Extension.
+- **Linux**: `fliq register` installs Nautilus scripts (`~/.local/share/nautilus/scripts/fliQ/`), a KDE Plasma / Dolphin service menu (`~/.local/share/kio/servicemenus/fliq.desktop`), and Nemo actions (`~/.local/share/nemo/actions/fliq-*.nemo_action`), and `fliq unregister` removes only fliQ-managed files. Packaging scripts and manifests for `.deb`, AppImage, and Flatpak are provided under `packaging/linux/`.
+
+Unix menus omit video, audio and HEIC/HEIF operations that require Windows. Native PDF rendering requires a system PDFium library. Install Pandoc and LibreOffice separately for document conversions. Nautilus scripts use local file arguments, including names with newlines. Re-register after upgrading to refresh old launchers. If a personal file or symbolic link blocks registration, inspect the reported path before moving the conflicting item. Keep personal files outside generated workflows.
+
+### Local Linux packages
+
+Build from the repository root on Linux with stable Rust. Install dpkg-deb for Debian packages and appimagetool for AppImages.
+
+~~~sh
+cargo build --release --locked -p fliq --bin fliq
+bash scripts/test-linux-packaging.sh
+bash packaging/linux/deb/build-deb.sh
+bash packaging/linux/appimage/build-appimage.sh
+~~~
+
+Packages appear in `dist/`. The Debian and AppImage scripts default to the CLI. For local GUI testing, build `fliq-settings` separately and set `FLIQ_SETTINGS_BIN` to its absolute path when invoking either script. The GUI requires GTK 3 and WebKitGTK 4.1 on the host. The CLI AppImage shows help when launched without arguments. A GUI AppImage opens settings with no arguments or with `--settings`. Run `fliq unregister` or invoke the AppImage with `unregister` before removing a native installation.
+
+The Flatpak contains only the CLI. Install Flatpak, flatpak-builder, the Freedesktop 25.08 platform and SDK, and the matching rust-stable SDK extension. Run `bash packaging/linux/flatpak/build-flatpak.sh`. Cargo fetches locked sources on the host before the offline build. After installing the bundle, run `flatpak run io.github.regexbaba.fliQ --help`. The sandbox grants access to Pictures, Documents and Downloads by default. Use a native installation for host menus and external document tools.
 
 ## FAQ
 
@@ -141,10 +245,10 @@ cargo build --release
 cargo test
 ```
 
-The console binary is `fliq.exe`. The windowless binary is `fliqw.exe`.
+The workspace builds `fliq.exe`, `fliqw.exe` and the Windows 11 COM extension `fliq_shell.dll`.
 
 To regenerate the multi-size Windows icon from the original square mark, run `.\scripts\make-icon.ps1`.
-To package a release, build both binaries and run `.\scripts\package.ps1 -Tag v0.1.0 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'` with the tag matching Cargo.toml and CHANGELOG.md.
+To package a release, build the release workspace and run `.\scripts\package.ps1 -Tag v0.2.0-preview.1 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'` with the tag matching Cargo.toml and CHANGELOG.md.
 
 Run `.\scripts\dev-install.ps1` to install both binaries and a Start menu shortcut for the current user. Run `.\scripts\dev-uninstall.ps1` to remove them.
 

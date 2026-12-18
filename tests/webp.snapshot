@@ -20,3 +20,6 @@ Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\05_compress\comma
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\06_strip|MUIVerb|Remove location & metadata
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\06_strip|MultiSelectModel|Player
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\06_strip\command||"C:\Test App\fliqw.exe" strip "%1"
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\07_combine-pdf|MUIVerb|Combine into PDF
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\07_combine-pdf|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\07_combine-pdf\command||"C:\Test App\fliqw.exe" combine-pdf "%1"

@@ -1,11 +1,14 @@
-use super::{load, Menu, EMBEDDED};
+use super::{current_menu, load, Menu, EMBEDDED};
 use crate::{
-    convert::Action,
     error::{FliqError, Result},
+    i18n::Translator,
 };
-use std::{env, io::ErrorKind};
+use std::io::ErrorKind;
 use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
-use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+use winreg::{
+    enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE},
+    RegKey,
+};
 
 fn root(ext: &str) -> String {
     format!(r"Software\Classes\SystemFileAssociations\.{ext}\shell\fliQ")
@@ -48,7 +51,7 @@ fn update_protocol(hkcu: &RegKey, exe: &str, register: bool) -> Result<()> {
     Ok(())
 }
 
-fn entries(ext: &str, menu: &Menu, exe: &str) -> Vec<Entry> {
+fn entries(ext: &str, menu: &Menu, exe: &str, translator: &Translator) -> Vec<Entry> {
     use Value::{Dword, Text};
     let base = root(ext);
     let mut values = vec![
@@ -60,16 +63,17 @@ fn entries(ext: &str, menu: &Menu, exe: &str) -> Vec<Entry> {
         let target = format.extension();
         (
             target,
-            format!("Convert to {}", target.to_ascii_uppercase()),
+            translator.convert_to(&target.to_ascii_uppercase()),
             format!(r#""{exe}" convert "%1" --to {target}"#),
         )
     });
     let actions = menu.actions.iter().map(|action| {
-        let (verb, label) = match action {
-            Action::Compress => ("compress", "Compress"),
-            Action::Strip => ("strip", "Remove location & metadata"),
-        };
-        (verb, label.to_owned(), format!(r#""{exe}" {verb} "%1""#))
+        let verb = action.verb();
+        (
+            verb,
+            translator.action_label(*action),
+            format!(r#""{exe}" {verb} "%1""#),
+        )
     });
     for (index, (name, label, command)) in formats.chain(actions).enumerate() {
         let key = format!(r"{base}\shell\{:02}_{name}", index + 1);
@@ -83,45 +87,149 @@ fn entries(ext: &str, menu: &Menu, exe: &str) -> Vec<Entry> {
     values
 }
 
+/// Delete a fliQ menu key. With `exe`, only a key pointing at that binary is removed.
+fn remove(hkcu: &RegKey, path: &str, exe: Option<&str>) -> Result<bool> {
+    match hkcu.open_subkey(path) {
+        Ok(key) => {
+            if key.get_value::<String, _>("MUIVerb")? != "fliQ" {
+                return Ok(false);
+            }
+            if let Some(exe) = exe {
+                if key.get_value::<String, _>("Icon")? != format!("{exe},0") {
+                    return Ok(false);
+                }
+            }
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    }
+    hkcu.delete_subkey_all(path)?;
+    Ok(true)
+}
+
+// The target suffix makes the new names disjoint from all other verbs,
+// even when two targets swap positions. Actions and their separator stay put.
+fn renames(old: &Menu, new: &Menu) -> Vec<(String, String)> {
+    old.targets
+        .iter()
+        .enumerate()
+        .filter_map(|(index, target)| {
+            let position = new.targets.iter().position(|t| t == target)?;
+            let name = |n: usize| format!("{:02}_{}", n + 1, target.extension());
+            (index != position).then(|| (name(index), name(position)))
+        })
+        .collect()
+}
+
+fn reorder(root_key: &RegKey, exe: &str, old: &Menu, new: &Menu) -> Result<bool> {
+    if root_key.get_value::<String, _>("MUIVerb")? != "fliQ"
+        || root_key.get_value::<String, _>("Icon")? != format!("{exe},0")
+    {
+        return Ok(false);
+    }
+    let shell = root_key.open_subkey_with_flags("shell", KEY_READ | KEY_WRITE)?;
+    let changes = renames(old, new);
+    for (name, _) in &changes {
+        let Some((_, target)) = name.split_once('_') else {
+            return Ok(false);
+        };
+        let command: String = shell
+            .open_subkey(format!(r"{name}\command"))?
+            .get_value("")?;
+        if command != format!(r#""{exe}" convert "%1" --to {target}"#) {
+            return Ok(false);
+        }
+    }
+    for (index, (from, to)) in changes.iter().enumerate() {
+        if let Err(e) = shell.rename_subkey(from, to) {
+            for (original, moved) in changes[..index].iter().rev() {
+                if let Err(rollback) = shell.rename_subkey(moved, original) {
+                    crate::log::report(&format!("Could not restore {original}: {rollback}"));
+                }
+            }
+            return Err(e.into());
+        }
+    }
+    Ok(!changes.is_empty())
+}
+
+/// Reorder only existing verbs owned by this installation. Never create
+/// registry keys or modify the protocol handler during a conversion.
+pub(super) fn refresh_adaptive(old: &super::Menus, new: &super::Menus) -> Result<()> {
+    // A process with a redirected profile must not reorder the real user's menu.
+    let profile = directories::BaseDirs::new().map(|d| d.config_dir().join("fliQ"));
+    if profile.is_none() || profile != crate::config::config_dir() {
+        return Ok(());
+    }
+    let exe = match super::registration_program() {
+        Err(FliqError::MissingShellBinary(_)) => return Ok(()),
+        result => result?,
+    };
+    let exe = exe.to_str().ok_or(FliqError::InvalidExecutablePath)?;
+    if refresh_in(&RegKey::predef(HKEY_CURRENT_USER), exe, old, new) {
+        refresh();
+    }
+    Ok(())
+}
+
+fn refresh_in(hkcu: &RegKey, exe: &str, old: &super::Menus, new: &super::Menus) -> bool {
+    let mut changed = false;
+    for (ext, menu) in new {
+        let Some(previous) = old.get(ext).filter(|m| *m != menu) else {
+            continue;
+        };
+        match hkcu
+            .open_subkey(root(ext))
+            .map_err(FliqError::from)
+            .and_then(|key| reorder(&key, exe, previous, menu))
+        {
+            Ok(updated) => changed |= updated,
+            Err(FliqError::Io(e)) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => crate::log::report(&format!("Could not reorder .{ext}: {e}")),
+        }
+    }
+    changed
+}
+
 fn refresh() {
     // SAFETY: An association change has no item pointers.
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) }
 }
 
 pub(crate) fn update(register: bool) -> Result<usize> {
-    let menu = load(EMBEDDED)?;
-    let exe = env::current_exe()?.with_file_name("fliqw.exe");
-    if register && !exe.is_file() {
-        return Err(FliqError::MissingShellBinary(exe));
-    }
+    // Uninstall must still find owned keys after the worker has been removed.
+    let exe = if register {
+        super::registration_program()?
+    } else {
+        super::launcher_path()?
+    };
     let exe = exe.to_str().ok_or(FliqError::InvalidExecutablePath)?;
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let mut count = 0;
-    for (ext, targets) in menu {
-        let path = root(&ext);
-        if register {
-            for (key, name, value) in entries(&ext, &targets, exe) {
+    if register {
+        let (menu, translator) = current_menu()?;
+        for (ext, entry) in &menu {
+            // Rewrite from scratch so disabled or reordered targets leave no stale verbs.
+            remove(&hkcu, &root(ext), None)?;
+            if entry.targets.is_empty() && entry.actions.is_empty() {
+                continue;
+            }
+            for (key, name, value) in entries(ext, entry, exe, &translator) {
                 let key = hkcu.create_subkey(key)?.0;
                 match value {
                     Value::Text(text) => key.set_value(name, &text)?,
                     Value::Dword(number) => key.set_value(name, &number)?,
                 }
             }
-        } else {
-            match hkcu.open_subkey(&path) {
-                Ok(key) => {
-                    if key.get_value::<String, _>("MUIVerb")? != "fliQ"
-                        || key.get_value::<String, _>("Icon")? != format!("{exe},0")
-                    {
-                        continue;
-                    }
-                }
-                Err(e) if e.kind() == ErrorKind::NotFound => continue,
-                Err(e) => return Err(e.into()),
-            }
-            hkcu.delete_subkey_all(&path)?;
+            count += 1;
         }
-        count += 1;
+    } else {
+        // Every shipped extension, even ones the user disabled since registering.
+        for ext in load(EMBEDDED)?.keys() {
+            if remove(&hkcu, &root(ext), Some(exe))? {
+                count += 1;
+            }
+        }
     }
     update_protocol(&hkcu, exe, register)?;
     refresh();
@@ -132,6 +240,83 @@ pub(crate) fn update(register: bool) -> Result<usize> {
 mod tests {
     use super::*;
 
+    fn en() -> Translator {
+        Translator::new("en")
+    }
+
+    fn text(value: &Value) -> &str {
+        match value {
+            Value::Text(text) => text,
+            Value::Dword(_) => "",
+        }
+    }
+
+    #[test]
+    fn private_hive_refresh_does_not_create_or_take_over_menus() {
+        let dir = tempfile::tempdir().unwrap();
+        let hive = RegKey::load_app_key(dir.path().join("test.dat"), true).unwrap();
+        let exe = r"C:\Çalışma Masası\fliqw.exe";
+        let old = load(EMBEDDED).unwrap();
+        let mut new = old.clone();
+        for ext in ["webp", "jpg", "jpeg", "jfif"] {
+            new.get_mut(ext).unwrap().targets.rotate_right(1);
+        }
+        assert!(!refresh_in(&hive, exe, &old, &new));
+        assert_eq!(hive.enum_keys().count(), 0);
+        for (ext, bin) in [("webp", exe), ("jpeg", exe), ("jpg", "foreign.exe")] {
+            for (name, key, value) in entries(ext, &old[ext], bin, &en()) {
+                let k = hive.create_subkey(name).unwrap().0;
+                match value {
+                    Value::Text(s) => k.set_value(key, &s).unwrap(),
+                    Value::Dword(n) => k.set_value(key, &n).unwrap(),
+                }
+            }
+        }
+        let exists = |ext, verb| {
+            hive.open_subkey(format!(r"{}\shell\{verb}", root(ext)))
+                .is_ok()
+        };
+        assert!(refresh_in(&hive, exe, &old, &new));
+        assert!(exists("webp", "01_ico") && exists("webp", "05_compress"));
+        assert!(!exists("webp", "01_png"));
+        assert!(exists("jpeg", "01_ico") && exists("jpg", "01_png"));
+        assert!(hive.open_subkey(root("jfif")).is_err());
+        assert!(hive.open_subkey(PROTOCOL).is_err());
+        assert!(refresh_in(&hive, exe, &new, &old));
+        assert!(exists("webp", "01_png") && exists("jpeg", "01_png"));
+    }
+
+    #[test]
+    fn promotion_and_reset_are_inverse_and_preserve_action_keys() {
+        let menu = load(EMBEDDED).unwrap();
+        let old = &menu["webp"];
+        let mut new = old.clone();
+        new.targets[..3].rotate_right(1);
+        let moves = renames(old, &new);
+        assert_eq!(
+            moves,
+            [
+                ("01_png".into(), "02_png".into()),
+                ("02_jpg".into(), "03_jpg".into()),
+                ("03_gif".into(), "01_gif".into())
+            ]
+        );
+        let reset = renames(&new, old);
+        for (from, to) in moves {
+            assert!(reset.contains(&(to, from)));
+        }
+        assert!(renames(old, old).is_empty());
+    }
+
+    #[test]
+    fn video_actions_follow_conversion_verbs() {
+        let menu = load(EMBEDDED).unwrap();
+        let values = entries("mp4", &menu["mp4"], "fliqw.exe", &en());
+        assert!(values
+            .iter()
+            .any(|(key, _, value)| key.ends_with(r"05_extract-audio\command")
+                && value == &Value::Text(r#""fliqw.exe" extract-audio "%1""#.into())));
+    }
     #[test]
     fn folder_protocol_quotes_both_arguments() {
         assert_eq!(
@@ -143,7 +328,7 @@ mod tests {
     #[test]
     fn webp_registry_snapshot() {
         let menu = load(EMBEDDED).unwrap();
-        let values = entries("webp", &menu["webp"], r"C:\Test App\fliqw.exe");
+        let values = entries("webp", &menu["webp"], r"C:\Test App\fliqw.exe", &en());
         let snapshot = values
             .iter()
             .map(|(path, name, value)| match value {
@@ -161,12 +346,58 @@ mod tests {
     }
 
     #[test]
+    fn turkish_registry_labels() {
+        let menu = load(EMBEDDED).unwrap();
+        let exe = r"C:\Test App\fliqw.exe";
+        let values = entries("webp", &menu["webp"], exe, &Translator::new("tr"));
+        let labels: Vec<_> = values
+            .iter()
+            .filter(|(path, name, _)| *name == "MUIVerb" && path.contains(r"\shell\0"))
+            .map(|(_, _, value)| text(value))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "PNG biçimine dönüştür",
+                "JPG biçimine dönüştür",
+                "GIF biçimine dönüştür",
+                "ICO biçimine dönüştür",
+                "Sıkıştır",
+                "Konum ve meta verileri kaldır",
+                "PDF olarak birleştir",
+            ]
+        );
+        // Commands and key names stay language independent.
+        assert!(values
+            .iter()
+            .any(|(path, _, value)| path.ends_with(r"07_combine-pdf\command")
+                && text(value) == r#""C:\Test App\fliqw.exe" combine-pdf "%1""#));
+    }
+
+    #[test]
+    fn adapted_menu_changes_order_not_commands() {
+        let mut menu = load(EMBEDDED).unwrap()["webp"].clone();
+        menu.targets.retain(|t| t.extension() != "gif");
+        menu.targets.rotate_right(1);
+        let values = entries("webp", &menu, "fliqw.exe", &en());
+        assert!(values
+            .iter()
+            .any(|(path, name, value)| path.ends_with(r"\01_ico")
+                && *name == "MUIVerb"
+                && text(value) == "Convert to ICO"));
+        assert!(values
+            .iter()
+            .any(|(path, name, _)| path.ends_with(r"\04_compress") && *name == "CommandFlags"));
+        assert!(!values.iter().any(|(path, _, _)| path.contains("_gif")));
+    }
+
+    #[test]
     fn alias_commands_use_the_same_targets_in_order() {
         let menu = load(EMBEDDED).unwrap();
         let exe = r"C:\Masaüstü\Test App\fliqw.exe";
         for (alias, source) in [("jfif", "jpg"), ("jpeg", "jpg"), ("tif", "tiff")] {
-            let alias_values = entries(alias, &menu[alias], exe);
-            let expected = entries(source, &menu[source], exe);
+            let alias_values = entries(alias, &menu[alias], exe, &en());
+            let expected = entries(source, &menu[source], exe, &en());
             assert_eq!(alias_values.len(), expected.len());
             for ((path, name, value), (original, expected_name, expected_value)) in
                 alias_values.into_iter().zip(expected)

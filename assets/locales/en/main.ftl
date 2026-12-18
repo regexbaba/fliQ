@@ -1,0 +1,52 @@
+# Explorer, Finder and file manager menu labels
+menu-convert-to = Convert to { $format }
+menu-compress = Compress
+menu-strip = Remove location & metadata
+menu-combine = Combine into PDF
+menu-extract = Extract audio
+
+# Settings window
+ui-title = fliQ Settings
+ui-subtitle = Local file converter settings — saved to config.toml
+ui-section-quality = Quality & Performance
+ui-jpeg-quality = JPEG quality
+ui-webp-quality = WebP quality
+ui-webp-lossless = Lossless WebP
+ui-compress-jpeg-quality = Compress JPEG quality
+ui-max-threads = Max threads (0 = auto)
+ui-max-threads-hint = 0 uses all available logical processors
+ui-section-behavior = Behavior & Language
+ui-notifications = Desktop notifications
+ui-adaptive-ordering = Adaptive menu ordering
+ui-adaptive-hint = Moves your most used target to the top after 5 local conversions (no telemetry).
+ui-clear-usage = Reset usage history
+ui-language = Language
+ui-section-formats = Enabled Formats & Order
+ui-formats-hint = Select an extension, toggle targets, and drag to reorder.
+ui-reset-extension = Reset order
+ui-uses-label = uses
+ui-save = Save settings
+ui-reregister = Re-register menu
+ui-saved = Settings saved to config.toml
+ui-reregistered = Context menu updated
+ui-usage-cleared = Local usage history cleared
+ui-images = Images
+ui-video = Video
+ui-audio = Audio
+ui-documents = Documents
+ui-other = Other
+ui-no-matches = No matching extensions
+ui-no-targets = No conversion targets
+ui-customized = Customized
+ui-sources = Source extensions
+ui-filter = Filter extensions
+ui-extensions = Extensions
+ui-actions = Built-in actions
+ui-targets = Target formats
+ui-enable = Enable
+ui-up = Move up
+ui-down = Move down
+ui-action-compress = { menu-compress }
+ui-action-strip = { menu-strip }
+ui-action-combine = { menu-combine }
+ui-action-extract = { menu-extract }

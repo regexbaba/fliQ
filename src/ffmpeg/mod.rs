@@ -1,0 +1,287 @@
+pub(crate) mod manager;
+mod plan;
+
+use crate::{
+    error::{FliqError, Result},
+    formats::Format,
+    notify::MediaProgress,
+    output::write_media,
+};
+use std::{
+    io::{BufRead, BufReader, Read, Seek},
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        OnceLock,
+    },
+    thread,
+    time::Duration,
+};
+
+fn hidden(path: &Path) -> Command {
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x4000;
+    let mut cmd = Command::new(path);
+    cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS)
+        .stdin(Stdio::null());
+    cmd
+}
+
+fn encoders(pack: &manager::Pack) -> Result<&'static str> {
+    static CACHE: OnceLock<std::result::Result<String, String>> = OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            let result = pack
+                .command("ffmpeg.exe")
+                .args(["-hide_banner", "-encoders"])
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !result.status.success() {
+                return Err("Cannot list FFmpeg encoders".into());
+            }
+            Ok(String::from_utf8_lossy(&result.stdout).into_owned())
+        })
+        .as_deref()
+        .map_err(|e| FliqError::Media(e.clone()))
+}
+
+fn read_percent(line: &str, seconds: f64) -> Option<usize> {
+    if seconds <= 0.0 || !seconds.is_finite() {
+        return None;
+    }
+    let us = line.strip_prefix("out_time_us=")?.parse::<u64>().ok()?;
+    Some(((us as f64 / (seconds * 10000.0)) as usize).min(99))
+}
+
+// Drain progress independently. A stalled encoder may produce no lines at
+// all, so cancellation must never block on the stdout reader.
+fn execute(
+    cmd: &mut Command,
+    duration: f64,
+    mut cancelled: impl FnMut(usize) -> bool,
+) -> Result<()> {
+    let mut errors = tempfile::tempfile()?;
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(errors.try_clone()?)
+        .spawn()?;
+    let percent = AtomicUsize::new(0);
+    let status = thread::scope(|scope| -> Result<_> {
+        if let Some(stdout) = child.stdout.take() {
+            let current = &percent;
+            scope.spawn(move || {
+                for line in BufReader::new(stdout)
+                    .lines()
+                    .map_while(std::result::Result::ok)
+                {
+                    if let Some(value) = read_percent(&line, duration) {
+                        current.store(value, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+        loop {
+            if cancelled(percent.load(Ordering::Relaxed)) {
+                let _ = child.kill();
+                child.wait()?;
+                return Err(FliqError::Cancelled);
+            }
+            if let Some(status) = child.try_wait()? {
+                return Ok(status);
+            }
+            thread::sleep(Duration::from_millis(80));
+        }
+    })?;
+    if !status.success() {
+        errors.rewind()?;
+        let mut detail = Vec::new();
+        errors.take(2048).read_to_end(&mut detail)?;
+        return Err(FliqError::Media(format!(
+            "FFmpeg exited with {status}: {}",
+            String::from_utf8_lossy(&detail).trim()
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn convert(
+    input: &Path,
+    to: Format,
+    notifications: Option<bool>,
+) -> Result<(PathBuf, bool)> {
+    let pack = manager::get(notifications.is_some())?;
+    let absolute = std::path::absolute(input)?;
+    let probe = pack
+        .command("ffprobe.exe")
+        .args([
+            "-v",
+            "error",
+            "-show_streams",
+            "-show_format",
+            "-of",
+            "json",
+            "-protocol_whitelist",
+            "file",
+            "-i",
+        ])
+        .arg(&absolute)
+        .output()?;
+    if !probe.status.success() {
+        return Err(FliqError::Media(format!(
+            "ffprobe: {}",
+            String::from_utf8_lossy(&probe.stderr).trim()
+        )));
+    }
+    let info = plan::probe(&probe.stdout)?;
+    let plans = plan::plans(&info, to, encoders(pack)?)?;
+    let mut progress = MediaProgress::new(
+        &input.file_name().unwrap_or_default().to_string_lossy(),
+        notifications == Some(true),
+    );
+    let command = || {
+        let mut cmd = pack.command("ffmpeg.exe");
+        cmd.args([
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostats",
+            "-progress",
+            "pipe:1",
+            "-y",
+            "-protocol_whitelist",
+            "file",
+            "-i",
+        ])
+        .arg(&absolute);
+        cmd
+    };
+    // Build the palette separately so a long clip never has to buffer all
+    // frames while waiting for palettegen to flush at the end of the video.
+    let palette = if to == Format::Gif {
+        let palette = tempfile::Builder::new().suffix(".png").tempfile()?;
+        execute(
+            command()
+                .args([
+                    "-map",
+                    "0:V:0",
+                    "-vf",
+                    &format!("{},palettegen", plan::GIF_FILTER),
+                    "-frames:v",
+                    "1",
+                    "-update",
+                    "1",
+                ])
+                .arg(palette.path()),
+            info.duration,
+            |percent| {
+                progress.update(percent / 2);
+                progress.cancelled()
+            },
+        )?;
+        Some(palette)
+    } else {
+        None
+    };
+    let mut last = FliqError::UnsupportedFormat;
+    for plan in plans {
+        let mut cmd = command();
+        if let Some(palette) = &palette {
+            cmd.arg("-i").arg(palette.path());
+        }
+        cmd.args(&plan.args);
+        let output = write_media(input, to, |temp| {
+            execute(cmd.arg(temp), info.duration, |percent| {
+                progress.update(if palette.is_some() {
+                    50 + percent / 2
+                } else {
+                    percent
+                });
+                progress.cancelled()
+            })?;
+            if progress.cancelled() {
+                return Err(FliqError::Cancelled);
+            }
+            Ok(())
+        });
+        match output {
+            Ok(path) => {
+                progress.update(100);
+                return Ok((path, plan.remux));
+            }
+            Err(err @ FliqError::Media(_)) => last = err,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(last)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn parses_progress() {
+        assert_eq!(read_percent("out_time_us=250000", 1.0), Some(25));
+        assert_eq!(read_percent("out_time_us=N/A", 1.0), None);
+        assert_eq!(read_percent("out_time_us=5", 0.0), None);
+    }
+    #[test]
+    #[ignore = "requires the pinned video pack installed under LOCALAPPDATA"]
+    fn cancel_running_ffmpeg_after_progress() {
+        let pack = manager::get(false).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("movie.mkv");
+        std::fs::copy("tests/fixtures/clip.mkv", &input).unwrap();
+        let result = write_media(&input, Format::Mp4, |temp| {
+            let mut cmd = pack.command("ffmpeg.exe");
+            cmd.args([
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-progress",
+                "pipe:1",
+                "-y",
+                "-re",
+                "-stream_loop",
+                "10",
+                "-i",
+            ])
+            .arg(&input)
+            .args(["-c", "copy", "-f", "mp4"])
+            .arg(temp);
+            execute(&mut cmd, 6.0, |percent| {
+                percent > 0 && temp.metadata().is_ok_and(|m| m.len() > 0)
+            })
+        });
+        assert!(matches!(result, Err(FliqError::Cancelled)), "{result:?}");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn cancel_helper() {
+        if let Some(path) = std::env::var_os("FLIQ_PARTIAL_TEST_FILE") {
+            std::fs::write(path, b"partial media").unwrap();
+            thread::sleep(Duration::from_secs(10));
+        }
+    }
+    #[test]
+    fn cancellation_kills_child_and_removes_partial() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("movie.mkv");
+        std::fs::write(&input, b"original").unwrap();
+        let result = write_media(&input, Format::Mp4, |temp| {
+            let mut cmd = hidden(&std::env::current_exe()?);
+            cmd.args(["--exact", "ffmpeg::tests::cancel_helper"])
+                .env("FLIQ_PARTIAL_TEST_FILE", temp);
+            execute(&mut cmd, 10.0, |_| {
+                temp.metadata().is_ok_and(|m| m.len() > 0)
+            })
+        });
+        assert!(matches!(result, Err(FliqError::Cancelled)));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert_eq!(std::fs::read(input).unwrap(), b"original");
+    }
+}

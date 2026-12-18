@@ -1,4 +1,5 @@
 /target/
+/fliq-settings/gen/schemas/
 /dist/
 /icon.png
 *.pdb

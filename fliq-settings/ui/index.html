@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>fliQ Settings</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z" />
+          </svg>
+        </div>
+        <div class="brand-copy">
+          <h1 id="app-title" data-i18n="ui-title">fliQ Settings</h1>
+          <p id="app-subtitle" data-i18n="ui-subtitle">Configure conversion quality, behavior, and context menu formats</p>
+        </div>
+      </div>
+      <div class="header-meta">
+        <span id="platform-badge" class="platform-badge" hidden></span>
+      </div>
+    </header>
+
+    <main class="app-main" id="app-main">
+      <div class="top-grid">
+        <!-- Quality & Performance -->
+        <section class="card" aria-labelledby="heading-quality">
+          <div class="card-header">
+            <h2 id="heading-quality" data-i18n="ui-section-quality">Quality &amp; Performance</h2>
+          </div>
+
+          <div class="card-body">
+            <div class="slider-field">
+              <div class="field-top">
+                <label for="jpeg-quality" data-i18n="ui-jpeg-quality">JPEG quality</label>
+                <output id="jpeg-quality-value" for="jpeg-quality" class="value-badge">90</output>
+              </div>
+              <input id="jpeg-quality" type="range" min="1" max="100" step="1" value="90" />
+            </div>
+
+            <div class="slider-field">
+              <div class="field-top">
+                <label for="webp-quality" data-i18n="ui-webp-quality">WebP quality</label>
+                <output id="webp-quality-value" for="webp-quality" class="value-badge">85</output>
+              </div>
+              <input id="webp-quality" type="range" min="0" max="100" step="1" value="85" />
+            </div>
+
+            <div class="toggle-row">
+              <div class="toggle-copy">
+                <label for="webp-lossless" data-i18n="ui-webp-lossless">Lossless WebP</label>
+              </div>
+              <label class="switch">
+                <input id="webp-lossless" type="checkbox" />
+                <span class="switch-track" aria-hidden="true"></span>
+              </label>
+            </div>
+
+            <div class="slider-field">
+              <div class="field-top">
+                <label for="compress-jpeg-quality" data-i18n="ui-compress-jpeg-quality">Compress JPEG quality</label>
+                <output id="compress-jpeg-quality-value" for="compress-jpeg-quality" class="value-badge">82</output>
+              </div>
+              <input id="compress-jpeg-quality" type="range" min="1" max="100" step="1" value="82" />
+            </div>
+
+            <div class="number-row">
+              <div class="field-copy">
+                <label for="max-threads" data-i18n="ui-max-threads">Max threads</label>
+                <p class="field-hint" data-i18n="ui-max-threads-hint">0 uses all available CPU cores</p>
+              </div>
+              <input id="max-threads" class="number-input" type="number" min="0" max="64" step="1" value="0" />
+            </div>
+          </div>
+        </section>
+
+        <!-- Behavior & Localization -->
+        <section class="card" aria-labelledby="heading-behavior">
+          <div class="card-header">
+            <h2 id="heading-behavior" data-i18n="ui-section-behavior">Behavior &amp; Language</h2>
+          </div>
+
+          <div class="card-body">
+            <div class="control-row">
+              <div class="field-copy">
+                <span id="language-label" class="field-label" data-i18n="ui-language">Language</span>
+              </div>
+              <div class="segmented" role="group" aria-labelledby="language-label" id="language-group">
+                <button type="button" class="segmented-btn" data-lang="en" aria-pressed="true">EN</button>
+                <button type="button" class="segmented-btn" data-lang="tr" aria-pressed="false">TR</button>
+              </div>
+            </div>
+
+            <div class="toggle-row">
+              <div class="toggle-copy">
+                <label for="notifications" data-i18n="ui-notifications">Desktop notifications</label>
+              </div>
+              <label class="switch">
+                <input id="notifications" type="checkbox" checked />
+                <span class="switch-track" aria-hidden="true"></span>
+              </label>
+            </div>
+
+            <div class="toggle-row">
+              <div class="toggle-copy">
+                <label for="adaptive-ordering" data-i18n="ui-adaptive-ordering">Adaptive ordering</label>
+                <p class="field-hint" data-i18n="ui-adaptive-hint">Sort menu targets by your local conversion frequency</p>
+              </div>
+              <label class="switch">
+                <input id="adaptive-ordering" type="checkbox" />
+                <span class="switch-track" aria-hidden="true"></span>
+              </label>
+            </div>
+
+            <div class="behavior-actions">
+              <button type="button" id="clear-usage-btn" class="btn btn-subtle">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2.5 4.5h11" />
+                  <path d="M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5" />
+                  <path d="M4 4.5l.6 8.2a1.2 1.2 0 0 0 1.2 1.1h4.4a1.2 1.2 0 0 0 1.2-1.1L12 4.5" />
+                </svg>
+                <span data-i18n="ui-clear-usage">Reset usage history</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Enabled Formats per Extension -->
+      <section class="card formats-card" aria-labelledby="heading-formats">
+        <div class="card-header formats-header">
+          <div>
+            <h2 id="heading-formats" data-i18n="ui-section-formats">Context Menu Formats</h2>
+            <p class="section-hint" data-i18n="ui-formats-hint">Enable targets and drag rows to set their menu order per extension</p>
+          </div>
+        </div>
+
+        <div class="formats-workspace">
+          <aside class="ext-sidebar" data-i18n-aria="ui-sources" aria-label="Source extensions">
+            <div class="ext-search-wrap">
+              <svg class="search-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.5" />
+                <path d="M10.5 10.5L14 14" />
+              </svg>
+              <input id="ext-search" class="ext-search" type="search" placeholder=".webp, png, pdf..." data-i18n-aria="ui-filter" aria-label="Filter extensions" autocomplete="off" spellcheck="false" />
+            </div>
+            <div id="ext-list" class="ext-list" role="listbox" data-i18n-aria="ui-extensions" aria-label="Extensions"></div>
+          </aside>
+
+          <div class="targets-pane">
+            <div class="targets-toolbar">
+              <div class="selected-ext-meta">
+                <span id="selected-ext-badge" class="ext-title-chip">.webp</span>
+                <div id="selected-ext-actions" class="action-chips" data-i18n-aria="ui-actions" aria-label="Built-in actions"></div>
+              </div>
+              <button type="button" id="reset-ext-btn" class="btn btn-ghost btn-sm" data-i18n="ui-reset-extension">Reset order</button>
+            </div>
+
+            <ul id="target-list" class="target-list" data-i18n-aria="ui-targets" aria-label="Target formats"></ul>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <div id="status-banner" class="status-banner" role="status" aria-live="polite" data-tone="idle">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="status-text" class="status-text"></span>
+      </div>
+      <div class="footer-actions">
+        <button type="button" id="save-btn" class="btn btn-secondary" data-i18n="ui-save">Save settings</button>
+        <button type="button" id="reregister-btn" class="btn btn-primary" data-i18n="ui-reregister">Re-register menu</button>
+      </div>
+    </footer>
+  </div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

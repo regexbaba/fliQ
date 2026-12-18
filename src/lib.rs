@@ -1,8 +1,12 @@
 pub mod cli;
-mod config;
+pub mod config;
 pub mod convert;
+mod documents;
 pub mod error;
+#[cfg(windows)]
+mod ffmpeg;
 pub mod formats;
+pub mod i18n;
 #[cfg(windows)]
 mod ipc;
 mod log;
@@ -11,8 +15,8 @@ mod notify;
 pub mod output;
 #[cfg(any(windows, test))]
 mod queue;
-#[cfg(any(windows, test))]
-mod shell;
+pub mod shell;
+pub mod usage;
 
 use clap::Parser;
 use cli::{Cli, Command};
@@ -51,12 +55,26 @@ fn dispatch(
             return Ok(ExitCode::from(error.exit_code() as u8));
         }
     };
+    #[cfg(windows)]
+    let cli = if matches!(cli.command, Command::ShellBatch) {
+        read_shell_batch(std::io::stdin().lock())?
+    } else {
+        cli
+    };
     match cli.command {
+        #[cfg(windows)]
+        Command::ShellBatch => Err(FliqError::InvalidAction),
         Command::Convert { files, to } => process(
             files,
             Format::from_extension_str(&to).map(Operation::Convert),
             windowed,
         ),
+        Command::CombinePdf { files } => {
+            process(files, Some(Operation::Action(Action::Combine)), windowed)
+        }
+        Command::ExtractAudio { files } => {
+            process(files, Some(Operation::Action(Action::Extract)), windowed)
+        }
         Command::Compress { files } => {
             process(files, Some(Operation::Action(Action::Compress)), windowed)
         }
@@ -68,10 +86,13 @@ fn dispatch(
             notify::reveal(&uri)?;
             Ok(ExitCode::SUCCESS)
         }
-        #[cfg(windows)]
         command @ (Command::Register | Command::Unregister) => {
             let register = matches!(command, Command::Register);
-            let count = shell::registry::update(register)?;
+            let count = if register {
+                shell::register()?
+            } else {
+                shell::unregister()?
+            };
             let action = if register {
                 "Registered"
             } else {
@@ -80,8 +101,32 @@ fn dispatch(
             writeln!(std::io::stdout(), "{action} {count} extensions.")?;
             Ok(ExitCode::SUCCESS)
         }
-        #[cfg(not(windows))]
-        Command::Register | Command::Unregister => Err(FliqError::WindowsOnly),
+    }
+}
+
+#[cfg(windows)]
+fn read_shell_batch(input: impl std::io::Read) -> Result<Cli> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    input.take(1_048_577).read_to_end(&mut bytes)?;
+    if bytes.len() > 1_048_576 {
+        return Err(FliqError::Ipc("shell batch exceeds 1 MiB".into()));
+    }
+    let args: Vec<String> =
+        serde_json::from_slice(&bytes).map_err(|e| FliqError::Ipc(e.to_string()))?;
+    let cli = Cli::try_parse_from(std::iter::once(String::from("fliqw")).chain(args))
+        .map_err(|e| FliqError::Ipc(e.to_string()))?;
+    match &cli.command {
+        Command::Convert { files, .. }
+        | Command::CombinePdf { files }
+        | Command::ExtractAudio { files }
+        | Command::Compress { files }
+        | Command::Strip { files }
+            if files.iter().all(|f| f.is_absolute()) =>
+        {
+            Ok(cli)
+        }
+        _ => Err(FliqError::InvalidAction),
     }
 }
 
@@ -97,21 +142,35 @@ fn process(files: Vec<PathBuf>, target: Option<Operation>, windowed: bool) -> Re
                     .map(std::path::absolute)
                     .collect::<std::io::Result<_>>()?,
                 to,
-                opts: to.options(config),
+                opts: to.options(&config),
             },
             config,
         );
     }
-    console(files, target, config)
+    #[cfg(not(windows))]
+    let _ = windowed;
+    if target == Some(Operation::Action(Action::Combine)) {
+        return match documents::combine(files) {
+            Ok(path) => {
+                writeln!(std::io::stdout(), "✓ Combined into {}", path.display())?;
+                Ok(ExitCode::SUCCESS)
+            }
+            Err(e) => {
+                writeln!(std::io::stderr(), "✗ {e}")?;
+                Ok(ExitCode::FAILURE)
+            }
+        };
+    }
+    console(files, target, &config)
 }
 
-fn pool(config: Config) -> Result<rayon::ThreadPool> {
+fn pool(config: &Config) -> Result<rayon::ThreadPool> {
     Ok(rayon::ThreadPoolBuilder::new()
         .num_threads(config.threads(std::thread::available_parallelism()?.get()))
         .build()?)
 }
 
-fn console(files: Vec<PathBuf>, target: Option<Operation>, config: Config) -> Result<ExitCode> {
+fn console(files: Vec<PathBuf>, target: Option<Operation>, config: &Config) -> Result<ExitCode> {
     use std::collections::HashMap;
     // Repeated inputs still produce numbered outputs in argument order.
     let mut groups = HashMap::new();
@@ -123,9 +182,10 @@ fn console(files: Vec<PathBuf>, target: Option<Operation>, config: Config) -> Re
             .into_par_iter()
             .flat_map_iter(|(file, indices)| {
                 indices.into_iter().map(move |index| {
-                    let result = target
-                        .ok_or(FliqError::UnsupportedFormat)
-                        .and_then(|to| to.run(file, &to.options(config)).map(|out| (out, to)));
+                    let result = target.ok_or(FliqError::UnsupportedFormat).and_then(|to| {
+                        to.run(file, &to.options(config), None)
+                            .map(|outcome| (outcome, to))
+                    });
                     (index, result)
                 })
             })
@@ -133,27 +193,38 @@ fn console(files: Vec<PathBuf>, target: Option<Operation>, config: Config) -> Re
     });
     results.sort_unstable_by_key(|entry| entry.0);
     let mut status = ExitCode::SUCCESS;
+    let mut used = Vec::new();
     for (index, result) in results {
         let input = &files[index];
         match result {
-            Ok((out, to)) if &out == input => writeln!(
+            Ok((outcome, to)) if &outcome.output == input => writeln!(
                 std::io::stdout(),
                 "✓ {}: {}",
                 input.display(),
                 to.skip_reason()
             )?,
-            Ok((out, _)) => writeln!(
-                std::io::stdout(),
-                "✓ {} → {}",
-                input.display(),
-                out.display()
-            )?,
+            Ok((outcome, to)) => {
+                used.extend(to.usage_pair(input, &outcome, config));
+                writeln!(
+                    std::io::stdout(),
+                    "✓ {} → {}{}",
+                    input.display(),
+                    outcome.output.display(),
+                    if outcome.remux {
+                        " — remuxed (lossless)"
+                    } else {
+                        ""
+                    }
+                )?
+            }
             Err(error) => {
                 status = ExitCode::FAILURE;
                 writeln!(std::io::stderr(), "✗ {}: {}", input.display(), error)?;
             }
         }
     }
+    // Counted after the parallel work so one process writes usage.json once.
+    usage::record_all(&used);
     Ok(status)
 }
 
@@ -165,6 +236,20 @@ mod tests {
         assert_eq!(run_windowed(["fliqw", "--help"]), ExitCode::SUCCESS);
     }
 
+    #[test]
+    #[cfg(windows)]
+    fn shell_batch_only_accepts_absolute_file_operations() {
+        assert!(read_shell_batch(&br#"["register"]"#[..]).is_err());
+        assert!(read_shell_batch(&br#"["strip","relative.png"]"#[..]).is_err());
+        let mut args = vec!["convert".to_owned()];
+        args.extend((0..2000).map(|i| format!(r"C:\test folder\photo {i}.webp")));
+        args.extend(["--to".into(), "png".into()]);
+        let json = serde_json::to_vec(&args).unwrap();
+        assert!(json.len() > 32767);
+        assert!(
+            matches!(read_shell_batch(json.as_slice()).unwrap().command,Command::Convert{files,..} if files.len()==2000)
+        );
+    }
     #[test]
     fn conversion_exit_codes() {
         assert_eq!(

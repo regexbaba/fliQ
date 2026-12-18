@@ -20,14 +20,20 @@ OutputDir=..\dist
 OutputBaseFilename=fliq-{#AppVersion}-setup-x64
 Compression=lzma2
 SolidCompression=yes
-CloseApplications=force
-CloseApplicationsFilter=fliqw.exe
+CloseApplications=yes
+CloseApplicationsFilter=fliqw.exe,fliq-settings.exe,fliq_shell.dll
 RestartApplications=no
 ChangesAssociations=yes
 
 [Files]
+#ifdef ShellPackage
+Source: "..\target\release\fliq_shell.dll"; DestDir: "{app}"; MinVersion: 10.0.22000; Flags: ignoreversion
+Source: "{#ShellPackage}"; DestDir: "{app}"; DestName: "fliQ.msix"; MinVersion: 10.0.22000; Flags: ignoreversion
+Source: "..\scripts\register-shell.ps1"; DestDir: "{app}"; MinVersion: 10.0.22000; Flags: ignoreversion
+#endif
 Source: "..\target\release\fliq.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\release\fliqw.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\target\release\fliq-settings.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -36,13 +42,19 @@ Source: "..\assets\logo.png"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "..\assets\right-click.gif"; DestDir: "{app}\assets"; Flags: ignoreversion
 
 [Icons]
-Name: "{userprograms}\fliQ"; Filename: "{app}\fliqw.exe"; WorkingDir: "{app}"; AppUserModelID: "fliQ.fliQ"
+Name: "{userprograms}\fliQ"; Filename: "{app}\fliq-settings.exe"; WorkingDir: "{app}"; AppUserModelID: "fliQ.fliQ"
 
 [Run]
 Filename: "{app}\fliq.exe"; Parameters: "register"; Flags: runhidden waituntilterminated
+#ifdef ShellPackage
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\register-shell.ps1"" -InstallDir ""{app}"""; MinVersion: 10.0.22000; Flags: runhidden waituntilterminated
+#endif
 Filename: "{sys}\notepad.exe"; Parameters: """{app}\README.md"""; Description: "Open README after setup"; Flags: postinstall unchecked nowait skipifsilent
 
 [UninstallRun]
+#ifdef ShellPackage
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\register-shell.ps1"" -InstallDir ""{app}"" -Unregister"; MinVersion: 10.0.22000; Flags: runhidden waituntilterminated; RunOnceId: "fliQ.UnregisterShell"
+#endif
 Filename: "{app}\fliq.exe"; Parameters: "unregister"; Flags: runhidden waituntilterminated; RunOnceId: "fliQ.Unregister"
 
 [Code]

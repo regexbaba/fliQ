@@ -1,13 +1,54 @@
 {
   "version": 2,
   "map": {
-    "webp": { "targets": ["png", "jpg", "gif", "ico"], "actions": ["compress", "strip"] },
-    "png": { "targets": ["jpg", "webp", "ico"], "actions": ["compress", "strip"] },
-    "jpg": { "targets": ["png", "webp", "ico"], "actions": ["compress", "strip"] },
-    "gif": { "targets": ["png", "jpg", "webp"], "actions": [] },
-    "bmp": { "targets": ["png", "jpg", "webp"], "actions": [] },
-    "tiff": { "targets": ["png", "jpg", "webp"], "actions": [] },
-    "ico": { "targets": ["png"], "actions": [] }
+    "webp": { "targets": ["png", "jpg", "gif", "ico"], "actions": ["compress", "strip", "combine"] },
+    "png": { "targets": ["jpg", "webp", "ico"], "actions": ["compress", "strip", "combine"] },
+    "jpg": { "targets": ["png", "webp", "ico"], "actions": ["compress", "strip", "combine"] },
+    "gif": { "targets": ["png", "jpg", "webp"], "actions": ["combine"] },
+    "bmp": { "targets": ["png", "jpg", "webp"], "actions": ["combine"] },
+    "tiff": { "targets": ["png", "jpg", "webp"], "actions": ["combine"] },
+    "ico": { "targets": ["png"], "actions": ["combine"] },
+    "mp4": { "targets": ["mp3", "gif", "webm", "mov"], "actions": ["extract"] },
+    "mov": { "targets": ["mp4"], "actions": ["extract"] },
+    "mkv": { "targets": ["mp4"], "actions": ["extract"] },
+    "avi": { "targets": ["mp4"], "actions": ["extract"] },
+    "webm": { "targets": ["mp4", "mp3"], "actions": ["extract"] },
+    "wav": { "targets": ["mp3", "flac", "ogg"], "actions": [] },
+    "flac": { "targets": ["mp3", "wav", "ogg"], "actions": [] },
+    "m4a": { "targets": ["mp3", "wav", "flac"], "actions": [] },
+    "ogg": { "targets": ["mp3", "wav", "flac"], "actions": [] },
+    "mp3": { "targets": ["wav", "ogg"], "actions": [] },
+    "md": { "targets": ["html", "pdf", "docx"], "actions": [] },
+    "docx": { "targets": ["pdf"], "actions": [] },
+    "odt": { "targets": ["pdf"], "actions": [] },
+    "pptx": { "targets": ["pdf"], "actions": [] },
+    "xlsx": { "targets": ["pdf", "csv", "json"], "actions": [] },
+    "pdf": { "targets": ["png", "jpg"], "actions": [] },
+    "csv": { "targets": ["xlsx"], "actions": [] },
+    "svg": { "targets": ["png", "jpg", "ico", "pdf"], "actions": ["combine"] },
+    "heic": { "targets": ["jpg", "png"], "actions": ["combine"] }
   },
-  "aliases": { "jpeg": "jpg", "tif": "tiff", "jfif": "jpg" }
+  "aliases": { "jpeg": "jpg", "tif": "tiff", "jfif": "jpg", "heif": "heic" },
+  "ffmpeg": {
+    "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1.zip",
+    "sha256": "ee25bbe9f737686b2184ff119cada3f3db3371e73d9a5839c63feaee84537d4e",
+    "files": {
+      "avcodec-62.dll": "20c9273f71fd94bb9b55b6f57493101c1bf211a02a4b987e77e4707d9eef0da0",
+      "avdevice-62.dll": "8cf5d055fd305a9a201246463c7659a3619813b0faa2619d5e536a4cef1e3051",
+      "avfilter-11.dll": "a9af0928a3b91d8d53f1ec230e3772bc2ba76a742da70af6d5ea2df974c99339",
+      "avformat-62.dll": "b8cd8fb5ed6cd12825b1c4bd2b5f62f04120a8214ee6a969b861f0f40cd56c04",
+      "avutil-60.dll": "0b1870622b21d574c1a3a47e4d3f8cd60a01f699c2eefb8ed6a1798e641e107d",
+      "ffmpeg.exe": "fba2d2584579a961c879d58491d572fc805ceb60c67c959c4c0d8405d1a65cb9",
+      "ffprobe.exe": "1fe13b4565ae136e4f37bc9d6e1f9bf1ffd8986655e95e6b7ae50283f36d9342",
+      "swresample-6.dll": "a2678653b0111da64b1514a995265ce0f7b055c7b71aade6d293d1c8fd38fa16",
+      "swscale-9.dll": "97587940fa9003e2b245b8b5fea040c57c0dd1561cfa05b0cd0e93b29a4aad28"
+    }
+  },
+  "pdfium": {
+    "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8206/pdfium-win-x64.tgz",
+    "sha256": "6b24b1d1247e2471ef90042546ec8500bffc3d6948b03c367bc148e87dd45489",
+    "files": {
+      "pdfium.dll": "6cf559f7cfc9b780802a2416494b3b3043f67be8e09b08037a3b35e6a7002f8b"
+    }
+  }
 }

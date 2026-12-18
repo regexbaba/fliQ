@@ -31,7 +31,18 @@ fn generate() -> Result<Vec<u8>> {
 }
 
 fn main() -> Result<()> {
-    fs::write("assets/fliq.ico", generate()?)?;
+    if let Some(dir) = std::env::args_os().nth(1) {
+        let dir = std::path::PathBuf::from(dir);
+        let source = image::open("assets/icon.png")?;
+        fs::create_dir_all(&dir)?;
+        for size in [44, 50, 150] {
+            source
+                .resize_exact(size, size, FilterType::Lanczos3)
+                .save(dir.join(format!("{size}.png")))?;
+        }
+    } else {
+        fs::write("assets/fliq.ico", generate()?)?;
+    }
     Ok(())
 }
 

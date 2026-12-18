@@ -4,6 +4,16 @@ pub type Result<T> = std::result::Result<T, FliqError>;
 
 #[derive(Debug, Error)]
 pub enum FliqError {
+    #[error("document conversion failed: {0}")]
+    Document(String),
+    #[error("Install {0} from {1} and retry.")]
+    MissingTool(&'static str, &'static str),
+    #[error("{0} exceeded the 120 second timeout")]
+    Timeout(&'static str),
+    #[error("media operation failed: {0}")]
+    Media(String),
+    #[error("cancelled")]
+    Cancelled,
     #[error("invalid conversion map: {0}")]
     InvalidMap(String),
     #[error("invalid JSON: {0}")]
@@ -14,9 +24,13 @@ pub enum FliqError {
     Ipc(String),
     #[error("invalid or expired folder action")]
     InvalidAction,
-    #[error("the executable path contains invalid Unicode")]
+    #[error("cannot safely replace an existing menu file or link: {0}")]
+    MenuConflict(std::path::PathBuf),
+    #[error("invalid characters in the executable path")]
     InvalidExecutablePath,
-    #[error("cannot register the Explorer menu without {0}")]
+    #[error("cannot register a temporary AppImage mount without a persistent APPIMAGE path")]
+    InvalidAppImage,
+    #[error("menu converter is missing or not executable: {0}")]
     MissingShellBinary(std::path::PathBuf),
     #[error("Explorer registration requires Windows")]
     WindowsOnly,

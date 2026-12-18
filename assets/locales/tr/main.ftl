@@ -1,0 +1,52 @@
+# Explorer, Finder and file manager menu labels
+menu-convert-to = { $format } biçimine dönüştür
+menu-compress = Sıkıştır
+menu-strip = Konum ve meta verileri kaldır
+menu-combine = PDF olarak birleştir
+menu-extract = Sesi ayıkla
+
+# Settings window
+ui-title = fliQ Ayarları
+ui-subtitle = Yerel dosya dönüştürücü ayarları — config.toml dosyasına kaydedilir
+ui-section-quality = Kalite ve Performans
+ui-jpeg-quality = JPEG kalitesi
+ui-webp-quality = WebP kalitesi
+ui-webp-lossless = Kayıpsız WebP
+ui-compress-jpeg-quality = Sıkıştırma JPEG kalitesi
+ui-max-threads = Maksimum iş parçacığı (0 = otomatik)
+ui-max-threads-hint = 0 tüm mantıksal işlemcileri kullanır
+ui-section-behavior = Davranış ve Dil
+ui-notifications = Masaüstü bildirimleri
+ui-adaptive-ordering = Uyarlanabilir menü sıralaması
+ui-adaptive-hint = 5 yerel dönüştürmeden sonra en çok kullanılan hedefi en üste taşır (telemetri yoktur).
+ui-clear-usage = Kullanım geçmişini sıfırla
+ui-language = Dil
+ui-section-formats = Etkin Formatlar ve Sıralama
+ui-formats-hint = Bir uzantı seçin, hedefleri açıp kapatın ve sürükleyerek sıralayın.
+ui-reset-extension = Sıralamayı sıfırla
+ui-uses-label = kullanım
+ui-save = Ayarları kaydet
+ui-reregister = Menüyü yeniden kaydet
+ui-saved = Ayarlar config.toml dosyasına kaydedildi
+ui-reregistered = Bağlam menüsü güncellendi
+ui-usage-cleared = Yerel kullanım geçmişi temizlendi
+ui-images = Görseller
+ui-video = Video
+ui-audio = Ses
+ui-documents = Belgeler
+ui-other = Diğer
+ui-no-matches = Eşleşen uzantı yok
+ui-no-targets = Dönüştürme hedefi yok
+ui-customized = Özelleştirildi
+ui-sources = Kaynak uzantıları
+ui-filter = Uzantıları filtrele
+ui-extensions = Uzantılar
+ui-actions = Yerleşik işlemler
+ui-targets = Hedef biçimler
+ui-enable = Etkinleştir
+ui-up = Yukarı taşı
+ui-down = Aşağı taşı
+ui-action-compress = { menu-compress }
+ui-action-strip = { menu-strip }
+ui-action-combine = { menu-combine }
+ui-action-extract = { menu-extract }

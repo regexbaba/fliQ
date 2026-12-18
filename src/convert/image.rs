@@ -6,11 +6,11 @@ use crate::{
 use image::{
     codecs::jpeg::JpegEncoder,
     imageops::{self, FilterType},
-    DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage,
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader, Rgb, RgbImage, Rgba, RgbaImage,
 };
 use std::{
     fs::File,
-    io::{BufWriter, Write},
+    io::{BufRead, BufWriter, Seek, Write},
     path::{Path, PathBuf},
 };
 
@@ -34,7 +34,18 @@ impl Default for ImageOptions {
 
 /// Return the original path for a same-format request.
 pub fn convert(input: &Path, to: Format, opts: &ImageOptions) -> Result<PathBuf> {
-    let source = detect(input)?;
+    convert_detected(input, detect(input)?, to, opts)
+}
+
+pub(super) fn convert_detected(
+    input: &Path,
+    source: Format,
+    to: Format,
+    opts: &ImageOptions,
+) -> Result<PathBuf> {
+    if source.is_video() || source.is_audio() || to.is_video() || to.is_audio() {
+        return Err(FliqError::UnsupportedFormat);
+    }
     if source == to {
         return Ok(input.to_owned());
     }
@@ -49,37 +60,56 @@ pub fn convert(input: &Path, to: Format, opts: &ImageOptions) -> Result<PathBuf>
     write_atomic(input, to, |file| encode(image, to, opts, file))
 }
 
-pub(super) fn decode(input: &Path) -> Result<DynamicImage> {
-    let mut decoder = ImageReader::open(input)?
-        .with_guessed_format()?
-        .into_decoder()?;
+pub(crate) fn decode(input: &Path) -> Result<DynamicImage> {
+    decode_reader(ImageReader::open(input)?)
+}
+
+pub(super) fn decode_reader(reader: ImageReader<impl BufRead + Seek>) -> Result<DynamicImage> {
+    let mut decoder = reader.with_guessed_format()?.into_decoder()?;
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
     Ok(image)
 }
 
-fn encode(image: DynamicImage, to: Format, opts: &ImageOptions, file: &mut File) -> Result<()> {
+pub(crate) fn on_white(pixel: &Rgba<u8>) -> [u8; 3] {
+    let [r, g, b, a] = pixel.0;
+    let a = u16::from(a);
+    [r, g, b].map(|c| ((u16::from(c) * a + 255 * (255 - a) + 127) / 255) as u8)
+}
+
+pub(super) fn encode_webp(
+    image: DynamicImage,
+    lossless: bool,
+    quality: u8,
+) -> Result<webp::WebPMemory> {
+    let rgba = image.into_rgba8();
+    webp::Encoder::from_rgba(&rgba, rgba.width(), rgba.height())
+        .encode_simple(lossless, f32::from(quality))
+        .map_err(FliqError::Webp)
+}
+
+pub(crate) fn encode(
+    image: DynamicImage,
+    to: Format,
+    opts: &ImageOptions,
+    file: &mut File,
+) -> Result<()> {
     let mut writer = BufWriter::new(file);
     match to {
         Format::Jpeg => {
-            let mut pixels = image.into_rgba8();
-            for pixel in pixels.pixels_mut() {
-                let alpha = u16::from(pixel[3]);
-                for channel in &mut pixel.0[..3] {
-                    *channel =
-                        ((u16::from(*channel) * alpha + 255 * (255 - alpha) + 127) / 255) as u8;
-                }
-            }
-            let rgb = DynamicImage::ImageRgba8(pixels).into_rgb8();
+            let rgb = if image.color().has_alpha() {
+                let pixels = image.into_rgba8();
+                RgbImage::from_fn(pixels.width(), pixels.height(), |x, y| {
+                    Rgb(on_white(pixels.get_pixel(x, y)))
+                })
+            } else {
+                image.into_rgb8()
+            };
             JpegEncoder::new_with_quality(&mut writer, opts.jpeg_quality).encode_image(&rgb)?;
         }
         Format::Webp => {
-            let rgba = image.into_rgba8();
-            let bytes = webp::Encoder::from_rgba(&rgba, rgba.width(), rgba.height())
-                .encode_simple(opts.webp_lossless, f32::from(opts.webp_quality))
-                .map_err(FliqError::Webp)?;
-            writer.write_all(&bytes)?;
+            writer.write_all(&encode_webp(image, opts.webp_lossless, opts.webp_quality)?)?;
         }
         Format::Ico => write_icon(image, &mut writer)?,
         Format::Png => image.write_to(&mut writer, ImageFormat::Png)?,
@@ -88,6 +118,7 @@ fn encode(image: DynamicImage, to: Format, opts: &ImageOptions, file: &mut File)
         Format::Tiff => image
             .into_rgba8()
             .write_to(&mut writer, ImageFormat::Tiff)?,
+        _ => return Err(FliqError::UnsupportedFormat),
     }
     writer.flush()?;
     Ok(())
@@ -124,6 +155,13 @@ fn write_icon(image: DynamicImage, writer: impl Write) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn white_background_handles_partial_and_full_opacity() {
+        assert_eq!(on_white(&Rgba([10, 20, 30, 0])), [255; 3]);
+        assert_eq!(on_white(&Rgba([0, 127, 255, 128])), [127, 191, 255]);
+        assert_eq!(on_white(&Rgba([10, 20, 30, 255])), [10, 20, 30]);
+    }
 
     #[test]
     fn conversion_defaults_and_skip() {

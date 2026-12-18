@@ -2,11 +2,14 @@ $installDir = Join-Path $env:LOCALAPPDATA 'Programs\fliQ-dev'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'fliQ (dev).lnk'
 $consoleExe = Join-Path $installDir 'fliq.exe'
 $windowExe = Join-Path $installDir 'fliqw.exe'
+$settingsExe = Join-Path $installDir 'fliq-settings.exe'
 
 function Stop-FliqDev {
-    param([switch]$AllInstances)
+    if (Get-Process -Name fliq-settings -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $settingsExe }) {
+        throw 'Close fliQ Settings (dev) before updating or removing it.'
+    }
     Get-Process -Name fliqw -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -eq $windowExe -or $AllInstances } |
+        Where-Object { $_.Path -eq $windowExe } |
         ForEach-Object {
             $_.Kill()
             if (-not $_.WaitForExit(5000)) { throw 'Could not stop fliqw.exe.' }

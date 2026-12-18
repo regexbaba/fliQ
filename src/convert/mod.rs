@@ -9,9 +9,30 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Action {
+pub enum Action {
     Compress,
     Strip,
+    Extract,
+    Combine,
+}
+
+impl Action {
+    /// The CLI subcommand that runs this action.
+    pub fn verb(self) -> &'static str {
+        match self {
+            Self::Combine => "combine-pdf",
+            Self::Extract => "extract-audio",
+            Self::Compress => "compress",
+            Self::Strip => "strip",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct RunOutput {
+    pub(crate) output: PathBuf,
+    pub(crate) remux: bool,
+    pub(crate) source: Option<Format>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
@@ -21,8 +42,49 @@ pub(crate) enum Operation {
     Action(Action),
 }
 
+fn convert_detected(
+    path: &Path,
+    source: Format,
+    to: Format,
+    opts: &ImageOptions,
+    windowed: bool,
+) -> Result<RunOutput> {
+    let output = if !source.is_picture()
+        || matches!(source, Format::Svg | Format::Heic)
+        || to == Format::Pdf
+    {
+        crate::documents::convert(path, source, to, opts, windowed)?
+    } else {
+        image::convert_detected(path, source, to, opts)?
+    };
+    Ok(RunOutput {
+        output,
+        remux: false,
+        source: Some(source),
+    })
+}
+
 impl Operation {
-    pub(crate) fn options(self, config: Config) -> ImageOptions {
+    /// The `(source, target)` pair to count for adaptive menu ordering, if
+    /// this was a real conversion of `input` into a new file using the actual
+    /// detected source format.
+    pub(crate) fn usage_pair(
+        self,
+        input: &Path,
+        result: &RunOutput,
+        config: &Config,
+    ) -> Option<(Format, Format)> {
+        let Self::Convert(target) = self else {
+            return None;
+        };
+        if !config.adaptive_ordering || result.output == input {
+            return None;
+        }
+        let source = result.source?;
+        (source != target).then_some((source, target))
+    }
+
+    pub(crate) fn options(self, config: &Config) -> ImageOptions {
         ImageOptions {
             jpeg_quality: if self == Self::Action(Action::Compress) {
                 config.compress_jpeg_quality
@@ -34,12 +96,64 @@ impl Operation {
         }
     }
 
-    pub(crate) fn run(self, path: &Path, opts: &ImageOptions) -> Result<PathBuf> {
+    pub(crate) fn run(
+        self,
+        path: &Path,
+        opts: &ImageOptions,
+        notifications: Option<bool>,
+    ) -> Result<RunOutput> {
+        #[cfg(windows)]
+        if let Self::Convert(_) | Self::Action(Action::Extract) = self {
+            let source = crate::formats::detect(path)?;
+            if source.is_video() || source.is_audio() {
+                let to = match self {
+                    Self::Convert(to) if to == source => {
+                        return Ok(RunOutput {
+                            output: path.to_owned(),
+                            remux: false,
+                            source: Some(source),
+                        });
+                    }
+                    Self::Convert(to)
+                        if to.is_audio()
+                            || (source.is_video() && (to.is_video() || to == Format::Gif)) =>
+                    {
+                        to
+                    }
+                    Self::Action(Action::Extract) if source.is_video() => Format::Mp3,
+                    _ => return Err(crate::error::FliqError::UnsupportedFormat),
+                };
+                return crate::ffmpeg::convert(path, to, notifications).map(|(output, remux)| {
+                    RunOutput {
+                        output,
+                        remux,
+                        source: Some(source),
+                    }
+                });
+            }
+            if let Self::Convert(to) = self {
+                return convert_detected(path, source, to, opts, notifications.is_some());
+            }
+        }
+        // Without Media Foundation helpers, documents and vector pictures still
+        // go through the same converters as on Windows.
+        #[cfg(not(windows))]
+        if let Self::Convert(to) = self {
+            let source = crate::formats::detect(path)?;
+            return convert_detected(path, source, to, opts, notifications.is_some());
+        }
         match self {
-            Self::Convert(to) => image::convert(path, to, opts),
+            Self::Convert(_) | Self::Action(Action::Extract | Action::Combine) => {
+                Err(crate::error::FliqError::UnsupportedFormat)
+            }
             Self::Action(Action::Compress) => compress::compress(path, opts),
             Self::Action(Action::Strip) => strip::strip(path),
         }
+        .map(|output| RunOutput {
+            output,
+            remux: false,
+            source: None,
+        })
     }
 
     pub(crate) fn skip_reason(self) -> String {
@@ -47,6 +161,8 @@ impl Operation {
             Self::Convert(to) => format!("already {}", to.display_name()),
             Self::Action(Action::Compress) => "already optimised".into(),
             Self::Action(Action::Strip) => "already clean".into(),
+            Self::Action(Action::Combine) => "already combined".into(),
+            Self::Action(Action::Extract) => "no audio".into(),
         }
     }
 }

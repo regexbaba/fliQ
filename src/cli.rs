@@ -28,11 +28,24 @@ pub enum Command {
     #[cfg(windows)]
     #[command(hide = true)]
     Reveal { uri: String },
+    #[cfg(windows)]
+    #[command(hide = true)]
+    ShellBatch,
+    /// Combine images into one PDF, sorted by file name.
+    CombinePdf {
+        #[arg(required=true,num_args=1..)]
+        files: Vec<PathBuf>,
+    },
+    /// Extract a video sound track as MP3.
+    ExtractAudio {
+        #[arg(required = true, num_args = 1..)]
+        files: Vec<PathBuf>,
+    },
     /// Convert one or more files to a target format.
     Convert {
         #[arg(required = true, num_args = 1..)]
         files: Vec<PathBuf>,
-        /// Target format (png, jpg, jpeg, webp, gif, bmp, tif, tiff, ico).
+        /// Target format, for example png, mp4, webm or mp3.
         #[arg(long, value_name = "FORMAT")]
         to: String,
     },

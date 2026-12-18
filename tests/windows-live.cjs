@@ -1,0 +1,181 @@
+// Run against an extracted Windows ZIP. Never register the menu on the host.
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const { resolve, join } = require("node:path");
+const { spawn, execFileSync } = require("node:child_process");
+const { setTimeout: delay } = require("node:timers/promises");
+const { chromium } = require("playwright");
+
+const bin = resolve(process.env.FLIQ_WINDOWS_BIN || "target/release");
+const fixtures = resolve(__dirname, "fixtures");
+
+function profile(t) {
+  const cwd = fs.mkdtempSync(join(os.tmpdir(), "fliQ şehir ışıkları "));
+  const env = { ...process.env, APPDATA: cwd, LOCALAPPDATA: cwd, FLIQ_TEST_SESSION: require("node:crypto").randomUUID() };
+  t.after(() => fs.promises.rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  return { env, cwd, windowsHide: true };
+}
+
+async function settings(options, check) {
+  const folder = fs.mkdtempSync(join(options.cwd, "webview-"));
+  const app = spawn(join(bin, "fliq-settings.exe"), [], {
+    ...options, stdio: "ignore",
+    env: { ...options.env, WEBVIEW2_USER_DATA_FOLDER: folder,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1" },
+  });
+  let browser;
+  try {
+    const portFile = join(folder, "EBWebView", "DevToolsActivePort");
+    for (let i = 0; i < 200 && !fs.existsSync(portFile); i++) {
+      assert.equal(app.exitCode, null, "Settings exited during startup");
+      await delay(100);
+    }
+    const port = Number(fs.readFileSync(portFile, "utf8").split("\n")[0]);
+    assert.ok(port > 0 && port <= 65535);
+    browser = await chromium.connectOverCDP("http://127.0.0.1:" + port, { timeout: 15000 });
+    const context = browser.contexts()[0];
+    const page = context.pages()[0] || await context.waitForEvent("page", { timeout: 15000 });
+    page.setDefaultTimeout(10000);
+    await page.locator('[data-target="png"]').waitFor();
+    await check(page);
+  } finally {
+    try { await browser?.close(); } finally {
+      if (app.exitCode === null && app.signalCode === null) {
+        const stopped = require("node:events").once(app, "exit");
+        app.kill();
+        await stopped;
+      }
+    }
+  }
+}
+
+test("WebView2 saves and reloads a Turkish draft without registering Explorer", async t => {
+  const opts = profile(t);
+  const config = join(opts.cwd, "fliQ", "config.toml");
+  const row = (page, fmt) => page.locator('[data-target="' + fmt + '"]');
+  await settings(opts, async page => {
+    const original = fs.readFileSync(config, "utf8");
+    await page.locator("#jpeg-quality").fill("89");
+    assert.equal(await page.locator("#jpeg-quality-value").textContent(), "89");
+    await page.locator('label[for="notifications"]').click();
+    assert.equal(await page.locator("#notifications").isChecked(), false);
+    await page.locator("#max-threads").fill("2");
+    await row(page, "gif").locator("input").uncheck();
+    await row(page, "ico").locator(".drag-handle").dragTo(row(page, "png"), { targetPosition: { x: 33, y: 3 } });
+    assert.equal(await page.locator(".target-row").first().getAttribute("data-target"), "ico");
+    await page.locator('[data-lang="tr"]').click();
+    await page.locator('html[lang="tr"]').waitFor();
+    assert.equal(await page.title(), "fliQ Ayarları");
+    assert.equal(fs.readFileSync(config, "utf8"), original);
+    assert.equal(await page.locator("#ext-search").getAttribute("aria-label"), "Uzantıları filtrele");
+    assert.equal(await page.locator(".ext-group-label").first().textContent(), "Görseller");
+    assert.equal(await page.locator(".action-chip").first().textContent(), "Sıkıştır");
+    await page.locator("#ext-search").fill("zzz");
+    assert.equal(await page.locator("#ext-list .empty-state").textContent(), "Eşleşen uzantı yok");
+    await page.locator("#ext-search").fill("");
+    await page.locator("#reset-ext-btn").click();
+    assert.equal(await row(page, "gif").locator("input").isChecked(), false);
+    assert.equal(await page.locator(".target-row").first().getAttribute("data-target"), "png");
+    await row(page, "jpg").press("Alt+ArrowUp");
+    await page.locator("#save-btn").click();
+    await page.locator('[data-tone="success"]').waitFor({ state: "attached" });
+    assert.match(fs.readFileSync(config, "utf8"), /jpeg_quality = 89/);
+  });
+  await settings(opts, async page => {
+    assert.equal(await page.title(), "fliQ Ayarları");
+    assert.equal(await page.locator("#jpeg-quality").inputValue(), "89");
+    assert.equal(await page.locator("#notifications").isChecked(), false);
+    assert.equal(await page.locator("#max-threads").inputValue(), "2");
+    assert.equal(await row(page, "gif").locator("input").isChecked(), false);
+    assert.equal(await page.locator(".target-row").first().getAttribute("data-target"), "jpg");
+  });
+});
+
+const formats = {
+  png: "89504e47", jpg: "ffd8ff", gif: "47494638", webp: "52494646",
+  ico: "00000100", bmp: "424d", tiff: "49492a00"
+};
+
+function checkImage(file, format) {
+  const data = fs.readFileSync(file);
+  assert.ok(data.length > 16 && data.toString("hex").startsWith(formats[format]), file);
+  if (format === "webp") assert.equal(data.toString("ascii", 8, 12), "WEBP");
+}
+
+test("portable CLI converts all 42 image pairs and keeps originals", t => {
+  const opts = profile(t);
+  const cli = (...args) => execFileSync(join(bin, "fliq.exe"), args, { ...opts, stdio: "pipe" });
+  for (const from of Object.keys(formats)) {
+    const input = join(opts.cwd, "kaynak-" + from + "." + from);
+    const bytes = fs.readFileSync(join(fixtures, "sample." + from));
+    fs.writeFileSync(input, bytes);
+    for (const to of Object.keys(formats)) {
+      cli("convert", input, "--to", to);
+      if (to !== from) checkImage(join(opts.cwd, "kaynak-" + from + "." + to), to);
+      else assert.ok(!fs.existsSync(join(opts.cwd, "kaynak-" + from + " (1)." + from)));
+    }
+    if (["png", "jpg", "webp"].includes(from)) {
+      cli("strip", input);
+      checkImage(join(opts.cwd, "kaynak-" + from + "-clean." + from), from);
+      const message = cli("compress", input).toString();
+      const compressed = join(opts.cwd, "kaynak-" + from + "-compressed." + from);
+      if (fs.existsSync(compressed)) {
+        assert.ok(fs.statSync(compressed).size <= bytes.length * 0.97);
+        checkImage(compressed, from);
+      } else assert.match(message, /already optimised/);
+    }
+    assert.deepEqual(fs.readFileSync(input), bytes);
+  }
+  const folder = join(opts.cwd, ...Array(5).fill("Çalışma Masası ".repeat(4).trim()));
+  fs.mkdirSync(folder, { recursive: true });
+  const input = join(folder, "ölçü.webp");
+  assert.ok(input.length > 260);
+  const bytes = fs.readFileSync(join(fixtures, "sample.webp"));
+  fs.writeFileSync(input, bytes);
+  fs.chmodSync(input, 0o444);
+  try {
+    fs.writeFileSync(join(folder, "ölçü.png"), "original");
+    cli("convert", input, "--to", "png");
+    checkImage(join(folder, "ölçü (1).png"), "png");
+    assert.deepEqual(fs.readFileSync(input), bytes);
+    assert.equal(fs.readFileSync(join(folder, "ölçü.png"), "utf8"), "original");
+  } finally {
+    fs.chmodSync(input, 0o600);
+  }
+});
+
+test("portable background worker handles 50 Explorer-style requests once", async t => {
+  const opts = profile(t);
+  const dir = join(opts.cwd, "fliQ");
+  fs.mkdirSync(dir);
+  fs.writeFileSync(join(dir, "config.toml"), "notifications = false\nmax_threads = 2\n");
+  const files = Array.from({length: 50}, (_, i) => join(opts.cwd, "görsel " + i));
+  const bytes = fs.readFileSync(join(fixtures, "sample.webp"));
+  const workers = [];
+  const results = await Promise.all(files.map(stem => {
+    const file = stem + ".webp";
+    fs.writeFileSync(file, bytes);
+    return new Promise(resolveExit => {
+      const child = spawn(join(bin, "fliqw.exe"), ["convert", file, file, "--to", "png"],
+        { ...opts, stdio: ["ignore", "pipe", "ignore"], timeout: 45000 });
+      let output = "";
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", chunk => { output += chunk; });
+      child.on("error", resolveExit);
+      child.on("close", code => {
+        if (output.trim()) workers.push(output.trim());
+        resolveExit(code);
+      });
+    });
+  }));
+  assert.deepEqual(results, files.map(() => 0));
+  for (const stem of files) {
+    checkImage(stem + ".png", "png");
+    assert.deepEqual(fs.readFileSync(stem + ".webp"), bytes);
+  }
+  assert.equal(fs.readdirSync(opts.cwd).filter(f => f.endsWith(".png")).length, 50);
+  assert.equal(workers.length, 1);
+  assert.equal(workers[0].split(/\r?\n/).length, files.length);
+});

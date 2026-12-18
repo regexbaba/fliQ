@@ -1,0 +1,265 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use fliq::{
+    config::Config,
+    formats::Format,
+    i18n::{normalize_locale, Translator},
+    shell::{self, Menu},
+    usage::{self, Usage},
+};
+use serde::Serialize;
+use std::collections::BTreeMap;
+#[cfg(test)]
+use std::path::Path;
+
+#[derive(Debug, Clone, Serialize)]
+struct SettingsState {
+    config: Config,
+    defaults: BTreeMap<String, Menu>,
+    usage: BTreeMap<String, BTreeMap<String, u64>>,
+    strings: BTreeMap<String, String>,
+    platform: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct RegisterResult {
+    registered: usize,
+    message: String,
+}
+
+fn current_platform() -> &'static str {
+    if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "linux") {
+        "linux"
+    } else {
+        "other"
+    }
+}
+
+/// Clamp user-supplied settings to valid engine bounds and drop default-matching
+/// per-extension format overrides so config.toml stays minimal and canonical.
+fn sanitize_config(mut config: Config, defaults: &BTreeMap<String, Menu>) -> Config {
+    config.jpeg_quality = config.jpeg_quality.clamp(1, 100);
+    config.webp_quality = config.webp_quality.min(100);
+    config.compress_jpeg_quality = config.compress_jpeg_quality.clamp(1, 100);
+    config.language = normalize_locale(&config.language).to_owned();
+
+    let mut clean_formats = BTreeMap::new();
+    for (ext, requested) in config.formats {
+        let key = ext.trim().trim_start_matches('.').to_ascii_lowercase();
+        let Some(default_entry) = defaults.get(&key) else {
+            continue;
+        };
+        let mut enabled = Vec::new();
+        for target in requested {
+            let Some(fmt) = Format::from_extension_str(&target) else {
+                continue;
+            };
+            if default_entry.targets.contains(&fmt) {
+                let canonical = fmt.extension().to_owned();
+                if !enabled.contains(&canonical) {
+                    enabled.push(canonical);
+                }
+            }
+        }
+        let default_names: Vec<String> = default_entry
+            .targets
+            .iter()
+            .map(|f| f.extension().to_owned())
+            .collect();
+        if enabled != default_names {
+            clean_formats.insert(key, enabled);
+        }
+    }
+    config.formats = clean_formats;
+    config
+}
+
+fn build_state(config: Config, usage: Usage) -> Result<SettingsState, String> {
+    let defaults = shell::default_menu().map_err(|e| e.to_string())?;
+    let config = sanitize_config(config, &defaults);
+    let translator = Translator::new(&config.language);
+    Ok(SettingsState {
+        strings: translator.ui_strings(),
+        config,
+        defaults,
+        usage: usage.counts,
+        platform: current_platform(),
+    })
+}
+
+#[cfg(test)]
+fn build_state_from(config_path: &Path, usage_path: &Path) -> Result<SettingsState, String> {
+    let config = Config::load_from(config_path, |_| {});
+    let usage = Usage::load_from(usage_path);
+    build_state(config, usage)
+}
+
+#[cfg(test)]
+fn save_config_to(
+    config: Config,
+    config_path: &Path,
+    usage_path: &Path,
+) -> Result<SettingsState, String> {
+    let defaults = shell::default_menu().map_err(|e| e.to_string())?;
+    let config = sanitize_config(config, &defaults);
+    config.save_to(config_path).map_err(|e| e.to_string())?;
+    let usage = Usage::load_from(usage_path);
+    build_state(config, usage)
+}
+
+#[cfg(test)]
+fn clear_usage_at(config_path: &Path, usage_path: &Path) -> Result<SettingsState, String> {
+    usage::clear_at(usage_path).map_err(|e| e.to_string())?;
+    build_state_from(config_path, usage_path)
+}
+
+#[tauri::command]
+fn get_state() -> Result<SettingsState, String> {
+    build_state(Config::load(), Usage::load())
+}
+
+#[tauri::command]
+fn save_config(config: Config) -> Result<SettingsState, String> {
+    let defaults = shell::default_menu().map_err(|e| e.to_string())?;
+    let config = sanitize_config(config, &defaults);
+    config.save().map_err(|e| e.to_string())?;
+    build_state(config, Usage::load())
+}
+
+#[tauri::command]
+fn reregister_menu(config: Config) -> Result<RegisterResult, String> {
+    shell::registration_program().map_err(|e| e.to_string())?;
+    let defaults = shell::default_menu().map_err(|e| e.to_string())?;
+    let config = sanitize_config(config, &defaults);
+    config.save().map_err(|e| e.to_string())?;
+    let registered = shell::register().map_err(|e| e.to_string())?;
+    let translator = Translator::new(&config.language);
+    Ok(RegisterResult {
+        registered,
+        message: format!("{} ({registered})", translator.text("ui-reregistered")),
+    })
+}
+
+#[tauri::command]
+fn preview_language(language: String) -> BTreeMap<String, String> {
+    Translator::new(&language).ui_strings()
+}
+
+#[tauri::command]
+fn clear_usage() -> Result<(), String> {
+    usage::clear().map_err(|e| e.to_string())
+}
+
+fn main() {
+    if let Err(err) = tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            preview_language,
+            save_config,
+            reregister_menu,
+            clear_usage
+        ])
+        .run(tauri::generate_context!())
+    {
+        eprintln!("fliq-settings failed: {err}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_uses_fluent_without_saving_a_config() {
+        assert_eq!(
+            preview_language("tr-TR".into())["ui-title"],
+            "fliQ Ayarları"
+        );
+        assert_eq!(preview_language("en".into())["ui-title"], "fliQ Settings");
+    }
+
+    #[test]
+    fn sanitize_clamps_values_normalizes_language_and_drops_defaults() {
+        let defaults = shell::default_menu().unwrap();
+        let mut formats = BTreeMap::new();
+        // Matches default webp order -> should be omitted.
+        formats.insert(
+            "webp".into(),
+            vec!["png".into(), "jpg".into(), "gif".into(), "ico".into()],
+        );
+        // Custom reordered subset with alias + unknown + duplicate -> normalized.
+        formats.insert(
+            ".PNG".into(),
+            vec![
+                "ico".into(),
+                "jpeg".into(),
+                "ico".into(),
+                "bogus".into(),
+                "mp4".into(),
+            ],
+        );
+        formats.insert("unknown".into(), vec!["png".into()]);
+
+        let dirty = Config {
+            jpeg_quality: 0,
+            webp_quality: 150,
+            webp_lossless: true,
+            compress_jpeg_quality: 255,
+            max_threads: 4,
+            notifications: false,
+            language: "tr-TR".into(),
+            adaptive_ordering: false,
+            formats,
+        };
+
+        let clean = sanitize_config(dirty, &defaults);
+        assert_eq!(clean.jpeg_quality, 1);
+        assert_eq!(clean.webp_quality, 100);
+        assert_eq!(clean.compress_jpeg_quality, 100);
+        assert_eq!(clean.language, "tr");
+        assert!(!clean.formats.contains_key("webp"));
+        assert!(!clean.formats.contains_key("unknown"));
+        assert_eq!(clean.formats["png"], vec!["ico", "jpg"]);
+    }
+
+    #[test]
+    fn save_config_and_clear_usage_roundtrip_with_fluent_strings() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join("config.toml");
+        let usage_path = dir.path().join("usage.json");
+
+        usage::record_at(&usage_path, Format::Webp, Format::Jpeg).unwrap();
+        let initial = build_state_from(&cfg_path, &usage_path).unwrap();
+        assert_eq!(initial.config.language, "en");
+        assert_eq!(initial.strings["ui-title"], "fliQ Settings");
+        assert_eq!(initial.usage["webp"]["jpg"], 1);
+        assert!(initial.defaults.contains_key("webp"));
+
+        let mut updated = initial.config.clone();
+        updated.language = "tr".into();
+        updated.jpeg_quality = 77;
+        updated.notifications = false;
+        updated.adaptive_ordering = false;
+        updated
+            .formats
+            .insert("webp".into(), vec!["ico".into(), "png".into()]);
+
+        let saved = save_config_to(updated, &cfg_path, &usage_path).unwrap();
+        assert_eq!(saved.config.language, "tr");
+        assert_eq!(saved.config.jpeg_quality, 77);
+        assert!(!saved.config.notifications);
+        assert!(!saved.config.adaptive_ordering);
+        assert_eq!(saved.config.formats["webp"], vec!["ico", "png"]);
+        assert_eq!(saved.strings["ui-title"], "fliQ Ayarları");
+        assert_eq!(saved.strings["ui-reregister"], "Menüyü yeniden kaydet");
+
+        let cleared = clear_usage_at(&cfg_path, &usage_path).unwrap();
+        assert!(cleared.usage.is_empty());
+        assert_eq!(cleared.config.jpeg_quality, 77);
+    }
+}

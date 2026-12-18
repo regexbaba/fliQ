@@ -1,0 +1,2 @@
+packaging/linux/** text eol=lf
+scripts/test-linux-packaging.sh text eol=lf

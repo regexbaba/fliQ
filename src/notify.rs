@@ -1,9 +1,12 @@
+#[path = "notify_media.rs"]
+mod media;
 use crate::{
     convert::{Action, Operation},
     error::{FliqError, Result},
     log,
     queue::Task,
 };
+pub(crate) use media::{download_consent, MediaProgress};
 use std::{
     env, fs,
     io::Write,
@@ -77,7 +80,7 @@ fn resolve(dir: &Path, uri: &str) -> Result<PathBuf> {
         return Err(FliqError::InvalidAction);
     }
     let path = PathBuf::from(fs::read_to_string(record)?);
-    if !path.is_absolute() || !path.is_file() {
+    if !path.is_absolute() || !(path.is_file() || path.is_dir()) {
         return Err(FliqError::InvalidAction);
     }
     Ok(path)
@@ -136,6 +139,29 @@ fn progress(done: usize, total: usize) -> WinResult<()> {
     Ok(())
 }
 
+fn xml_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn missing_tool_toast(name: &str, url: &str) -> WinResult<ToastNotification> {
+    let name = xml_escape(name);
+    let url = xml_escape(url);
+    toast(&format!(
+        r#"<toast><visual><binding template="ToastGeneric"><text>fliQ</text><text>Install {name} and retry the conversion.</text></binding></visual><actions><action content="Download" activationType="protocol" arguments="{url}"/></actions></toast>"#
+    ))
+}
+
 fn action_toast(message: &str, uri: &str) -> WinResult<ToastNotification> {
     // Tauri's foreground callbacks cannot survive the three-second idle exit.
     // Only generated counts, format names and alphanumeric tokens enter XML.
@@ -171,7 +197,10 @@ fn summary(message: &str, output: Option<&Path>) -> std::result::Result<(), Stri
 pub(crate) struct Batch {
     total: usize,
     done: usize,
+    combined: usize,
+    missing: std::collections::BTreeSet<(&'static str, &'static str)>,
     failed: usize,
+    remuxed: usize,
     skipped: usize,
     first: Option<(usize, PathBuf, Operation)>,
     mixed: bool,
@@ -200,10 +229,17 @@ impl Batch {
         self.done == self.total
     }
 
-    pub fn record(&mut self, index: usize, task: &Task, result: Result<PathBuf>) {
+    pub fn record(&mut self, index: usize, task: &Task, result: Result<(PathBuf, bool)>) {
+        let result = result.map(|(out, remux)| {
+            self.remuxed += usize::from(remux);
+            out
+        });
         self.done += 1;
         match result {
             Err(e) => {
+                if let FliqError::MissingTool(name, url) = &e {
+                    self.missing.insert((*name, *url));
+                }
                 self.failed += 1;
                 log::report(&format!("✗ {}: {e}", task.file.display()));
             }
@@ -217,6 +253,9 @@ impl Batch {
                 );
             }
             Ok(out) => {
+                if task.to == Operation::Action(Action::Combine) {
+                    self.combined += task.group.len().max(1);
+                }
                 let _ = writeln!(
                     std::io::stdout(),
                     "✓ {} → {}",
@@ -249,17 +288,24 @@ impl Batch {
         }
     }
 
-    fn message(&self) -> String {
-        let count = self.done - self.failed - self.skipped;
-        let (verb, suffix) = match self.first.as_ref().map(|entry| entry.2) {
-            _ if self.mixed => ("processed", String::new()),
-            Some(Operation::Action(Action::Strip)) => ("cleaned", String::new()),
-            Some(Operation::Action(Action::Compress)) => ("compressed", String::new()),
+    fn counts(&self) -> String {
+        let succeeded = self.done - self.failed - self.skipped;
+        let (count, verb, suffix) = match self.first.as_ref().map(|entry| entry.2) {
+            _ if self.mixed => (succeeded, "processed", String::new()),
+            Some(Operation::Action(Action::Combine)) => {
+                (self.combined, "combined into PDF", String::new())
+            }
+            Some(Operation::Action(Action::Extract)) => {
+                (succeeded, "extracted to MP3", String::new())
+            }
+            Some(Operation::Action(Action::Strip)) => (succeeded, "cleaned", String::new()),
+            Some(Operation::Action(Action::Compress)) => (succeeded, "compressed", String::new()),
             Some(Operation::Convert(to)) => (
+                succeeded,
                 "converted",
                 format!(" to {}", to.extension().to_ascii_uppercase()),
             ),
-            None => ("processed", String::new()),
+            None => (succeeded, "processed", String::new()),
         };
         if self.skipped > 0 {
             return format!(
@@ -276,14 +322,32 @@ impl Batch {
         )
     }
 
+    fn message(&self) -> String {
+        let mut message = self.counts();
+        if self.remuxed > 0 {
+            message.push_str(&format!(". {} remuxed (lossless)", self.remuxed));
+        }
+        message
+    }
+
     pub fn summarize(&self) {
         if !self.enabled {
             return;
         }
         let message = self.message();
         if env::var_os("FLIQ_TEST_SESSION").is_some() {
+            for (name, url) in &self.missing {
+                log::report(&format!("Install {name} from {url} and retry."));
+            }
             log::report(&message);
             return;
+        }
+        for (name, url) in &self.missing {
+            if let Err(e) = missing_tool_toast(name, url).and_then(|item| {
+                ToastNotificationManager::CreateToastNotifierWithId(&APP_ID.into())?.Show(&item)
+            }) {
+                log::report(&format!("Install {name} from {url}: {e}"));
+            }
         }
         if self.progress {
             let _ = ToastNotificationManager::History().and_then(|history| {
@@ -293,6 +357,9 @@ impl Batch {
                     &APP_ID.into(),
                 )
             });
+        }
+        if self.failed == self.done && !self.missing.is_empty() {
+            return;
         }
         if let Err(e) = summary(
             &message,
@@ -341,19 +408,83 @@ mod tests {
         }
     }
     #[test]
+    fn remux_summary_marks_only_copied_streams() {
+        let mut batch = Batch::new(2, true);
+        let task = Task {
+            group: vec![],
+            file: "clip.mkv".into(),
+            to: Operation::Convert(crate::formats::Format::Mp4),
+            opts: Default::default(),
+        };
+        batch.record(0, &task, Ok(("clip.mp4".into(), true)));
+        batch.record(1, &task, Ok(("clip (1).mp4".into(), false)));
+        assert_eq!(
+            batch.message(),
+            "2 files converted to MP4. 1 remuxed (lossless)"
+        );
+    }
+    #[test]
     fn summary_counts_and_first_input_order() {
         let mut batch = Batch::new(2, true);
         let task = Task {
+            group: vec![],
             file: "input.webp".into(),
             to: Operation::Convert(crate::formats::Format::Png),
             opts: Default::default(),
         };
-        batch.record(1, &task, Ok("second.png".into()));
-        batch.record(0, &task, Ok("first.png".into()));
+        batch.record(1, &task, Ok(("second.png".into(), false)));
+        batch.record(0, &task, Ok(("first.png".into(), false)));
         assert!(batch.complete());
         assert_eq!(batch.first.as_ref().unwrap().1, PathBuf::from("first.png"));
         assert_eq!(batch.message(), "2 files converted to PNG");
         batch.failed = 1;
         assert_eq!(batch.message(), "1 converted, 1 failed");
+    }
+
+    #[test]
+    fn missing_tool_toasts_build_and_escape_xml() -> WinResult<()> {
+        for (name, url) in [
+            ("Pandoc", "https://pandoc.org/installing.html"),
+            (
+                "LibreOffice",
+                "https://www.libreoffice.org/download/download-libreoffice/",
+            ),
+            (
+                "HEIF Image Extensions (Microsoft Store)",
+                "https://apps.microsoft.com/detail/9pmmsr1cgpwg",
+            ),
+        ] {
+            let item = missing_tool_toast(name, url)?;
+            let xml = item.Content()?.GetXml()?.to_string_lossy();
+            assert!(xml.contains(name), "{xml}");
+            assert!(xml.contains("Download"), "{xml}");
+            assert!(xml.contains(url), "{xml}");
+        }
+        assert_eq!(
+            xml_escape(r#"A & B <C> "D" 'E'"#),
+            "A &amp; B &lt;C&gt; &quot;D&quot; &apos;E&apos;"
+        );
+        let escaped = missing_tool_toast(
+            r#"Tool & <Helper> "v1" 'x'"#,
+            "https://example.com/?a=1&b=2",
+        )?;
+        let xml = escaped.Content()?.GetXml()?.to_string_lossy();
+        assert!(xml.contains("Tool &amp; &lt;Helper"), "{xml}");
+        assert!(xml.contains("https://example.com/?a=1&amp;b=2"), "{xml}");
+        Ok(())
+    }
+
+    #[test]
+    fn combine_summary_counts_grouped_files() {
+        let mut batch = Batch::new(1, true);
+        let task = Task {
+            group: vec!["a.png".into(), "b.jpg".into(), "c.svg".into()],
+            file: "a.png".into(),
+            to: Operation::Action(Action::Combine),
+            opts: Default::default(),
+        };
+        batch.record(0, &task, Ok(("a.pdf".into(), false)));
+        assert!(batch.complete());
+        assert_eq!(batch.message(), "3 files combined into PDF");
     }
 }

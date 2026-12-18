@@ -12,8 +12,14 @@ fn main() -> io::Result<()> {
         println!("cargo:warning=Run scripts/make-icon.ps1 to generate assets/fliq.ico");
         return Ok(());
     }
+    println!("cargo:rerun-if-changed=installer/fliqw.manifest");
     for binary in ["fliq", "fliqw"] {
-        winresource::WindowsResource::new()
+        let mut resource = winresource::WindowsResource::new();
+        if binary == "fliqw" {
+            resource.set_manifest_file("installer/fliqw.manifest");
+            println!("cargo:rustc-link-arg-bin=fliqw=/MANIFEST:NO");
+        }
+        resource
             .set_icon("assets/fliq.ico")
             .set("ProductName", "fliQ")
             .set("FileDescription", "fliQ image converter")

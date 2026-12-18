@@ -1,12 +1,15 @@
-use super::image::{decode, ImageOptions};
+use super::image::{decode, decode_reader, encode_webp, ImageOptions};
 use crate::{
     error::{FliqError, Result},
     formats::{detect, Format},
     output::write_variant,
 };
+use image::ImageReader;
 use img_parts::webp::{WebP, CHUNK_ANIM, CHUNK_ANMF, CHUNK_VP8L};
+use img_parts::Bytes;
 use std::{
     fs,
+    io::Cursor,
     path::{Path, PathBuf},
 };
 
@@ -17,7 +20,15 @@ fn enough_savings(input: u64, output: usize) -> bool {
 pub(super) fn compress(input: &Path, opts: &ImageOptions) -> Result<PathBuf> {
     let format = detect(input)?;
     let size = fs::metadata(input)?.len();
-    let bytes = match format {
+    // Decide before publication so an insufficient result is never visible.
+    let publish = |bytes: &[u8]| {
+        if enough_savings(size, bytes.len()) {
+            write_variant(input, format, "-compressed", bytes)
+        } else {
+            Ok(input.to_owned())
+        }
+    };
+    match format {
         Format::Jpeg => {
             let rgb = decode(input)?.into_rgb8();
             if rgb.width() > 65500 || rgb.height() > 65500 || rgb.is_empty() {
@@ -28,32 +39,26 @@ pub(super) fn compress(input: &Path, opts: &ImageOptions) -> Result<PathBuf> {
             encoder.set_quality(f32::from(opts.jpeg_quality));
             let mut writer = encoder.start_compress(Vec::new())?;
             writer.write_scanlines(&rgb)?;
-            writer.finish()?
+            publish(&writer.finish()?)
         }
         Format::Png => {
             let mut options = oxipng::Options::from_preset(2);
             options.strip = oxipng::StripChunks::Safe;
-            oxipng::optimize_from_memory(&fs::read(input)?, &options)?
+            publish(&oxipng::optimize_from_memory(&fs::read(input)?, &options)?)
         }
         Format::Webp => {
-            let container = WebP::from_bytes(fs::read(input)?.into())?;
+            let bytes = Bytes::from(fs::read(input)?);
+            let container = WebP::from_bytes(bytes.clone())?;
             if container.has_chunk(CHUNK_ANIM) || container.has_chunk(CHUNK_ANMF) {
                 return Err(FliqError::AnimatedWebp);
             }
             let lossless = container.has_chunk(CHUNK_VP8L);
-            let rgba = decode(input)?.into_rgba8();
-            webp::Encoder::from_rgba(&rgba, rgba.width(), rgba.height())
-                .encode_simple(lossless, 80.0)
-                .map_err(FliqError::Webp)?
-                .to_vec()
+            drop(container);
+            let image = decode_reader(ImageReader::new(Cursor::new(bytes)))?;
+            publish(&encode_webp(image, lossless, 80)?)
         }
-        _ => return Err(FliqError::UnsupportedFormat),
-    };
-    // Decide before publication so an insufficient result is never visible.
-    if !enough_savings(size, bytes.len()) {
-        return Ok(input.to_owned());
+        _ => Err(FliqError::UnsupportedFormat),
     }
-    write_variant(input, format, "-compressed", &bytes)
 }
 
 #[cfg(test)]

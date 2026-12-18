@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=fliQ
+Exec=fliq --help
+Terminal=true
+NoDisplay=true
+Categories=Utility;

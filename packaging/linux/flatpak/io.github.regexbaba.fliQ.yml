@@ -1,0 +1,26 @@
+id: io.github.regexbaba.fliQ
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: fliq
+finish-args:
+  - --filesystem=xdg-pictures
+  - --filesystem=xdg-documents
+  - --filesystem=xdg-download
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+modules:
+  - name: fliq
+    buildsystem: simple
+    build-commands:
+      - cargo build --release --locked --offline -p fliq --bin fliq
+      - install -Dm755 target/release/fliq /app/bin/fliq
+      - install -Dm644 packaging/linux/flatpak/io.github.regexbaba.fliQ.desktop /app/share/applications/io.github.regexbaba.fliQ.desktop
+      - install -Dm644 packaging/linux/flatpak/io.github.regexbaba.fliQ.metainfo.xml /app/share/metainfo/io.github.regexbaba.fliQ.metainfo.xml
+      - install -Dm644 -t /app/share/licenses/io.github.regexbaba.fliQ LICENSE THIRD-PARTY-NOTICES.txt THIRD_PARTY_LICENSES.md
+    sources:
+      # build-flatpak.sh stages sources and locked Rust dependencies here.
+      - type: dir
+        path: source

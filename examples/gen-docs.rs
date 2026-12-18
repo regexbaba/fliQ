@@ -43,6 +43,8 @@ fn render(readme: &str, data: &str) -> Result<String> {
         let mut actions = Vec::new();
         for action in spec.actions {
             actions.push(match action.as_str() {
+                "combine" => "Combine into PDF",
+                "extract" => "Extract audio",
                 "strip" => "Remove metadata",
                 "compress" => "Compress",
                 _ => bail!("unknown action {action}"),

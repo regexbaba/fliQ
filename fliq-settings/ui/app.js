@@ -1,0 +1,835 @@
+(() => {
+  "use strict";
+
+  const FALLBACK_STRINGS = {
+    "ui-images": "Images",
+    "ui-video": "Video",
+    "ui-audio": "Audio",
+    "ui-documents": "Documents",
+    "ui-other": "Other",
+    "ui-no-matches": "No matching extensions",
+    "ui-no-targets": "No conversion targets",
+    "ui-customized": "Customized",
+    "ui-sources": "Source extensions",
+    "ui-filter": "Filter extensions",
+    "ui-extensions": "Extensions",
+    "ui-actions": "Built-in actions",
+    "ui-targets": "Target formats",
+    "ui-enable": "Enable",
+    "ui-up": "Move up",
+    "ui-down": "Move down",
+    "ui-title": "fliQ Settings",
+    "ui-subtitle": "Configure conversion quality, behavior, and context menu formats",
+    "ui-section-quality": "Quality & Performance",
+    "ui-jpeg-quality": "JPEG quality",
+    "ui-webp-quality": "WebP quality",
+    "ui-webp-lossless": "Lossless WebP",
+    "ui-compress-jpeg-quality": "Compress JPEG quality",
+    "ui-max-threads": "Max threads",
+    "ui-max-threads-hint": "0 uses all available CPU cores",
+    "ui-section-behavior": "Behavior & Language",
+    "ui-notifications": "Desktop notifications",
+    "ui-adaptive-ordering": "Adaptive ordering",
+    "ui-adaptive-hint": "Sort menu targets by your local conversion frequency",
+    "ui-clear-usage": "Reset usage history",
+    "ui-language": "Language",
+    "ui-section-formats": "Context Menu Formats",
+    "ui-formats-hint": "Enable targets and drag rows to set their menu order per extension",
+    "ui-reset-extension": "Reset order",
+    "ui-uses-label": "uses",
+    "ui-save": "Save settings",
+    "ui-reregister": "Re-register menu",
+    "ui-saved": "Settings saved.",
+    "ui-reregistered": "Context menu re-registered.",
+    "ui-usage-cleared": "Usage history cleared."
+  };
+
+  const EXTENSION_GROUPS = [
+    { id: "images", exts: ["webp", "png", "jpg", "gif", "bmp", "tiff", "ico", "svg", "heic"] },
+    { id: "video", exts: ["mp4", "mov", "mkv", "avi", "webm"] },
+    { id: "audio", exts: ["wav", "flac", "m4a", "ogg", "mp3"] },
+    { id: "documents", exts: ["md", "docx", "odt", "pptx", "xlsx", "pdf", "csv"] }
+  ];
+
+  const PLATFORM_LABELS = {
+    windows: "Windows",
+    macos: "macOS",
+    linux: "Linux"
+  };
+
+  const state = {
+    config: {
+      jpeg_quality: 90,
+      webp_quality: 85,
+      webp_lossless: false,
+      compress_jpeg_quality: 82,
+      max_threads: 0,
+      notifications: true,
+      language: "en",
+      adaptive_ordering: false,
+      formats: {}
+    },
+    defaults: {},
+    usage: {},
+    strings: { ...FALLBACK_STRINGS },
+    platform: "",
+    selectedExt: null,
+    searchQuery: "",
+    rowOrder: {},
+    busy: false,
+    languageStyle: "short" // "short" ("en"/"tr") or "locale" ("en-US"/"tr-TR")
+  };
+
+  let dragTarget = null;
+  function endDrag() {
+    dragTarget = null;
+    el.targetList.querySelector(".is-dragging")?.classList.remove("is-dragging");
+    clearDropIndicators();
+  }
+
+  const el = {
+    platformBadge: document.getElementById("platform-badge"),
+    jpegQuality: document.getElementById("jpeg-quality"),
+    jpegQualityValue: document.getElementById("jpeg-quality-value"),
+    webpQuality: document.getElementById("webp-quality"),
+    webpQualityValue: document.getElementById("webp-quality-value"),
+    webpLossless: document.getElementById("webp-lossless"),
+    compressJpegQuality: document.getElementById("compress-jpeg-quality"),
+    compressJpegQualityValue: document.getElementById("compress-jpeg-quality-value"),
+    maxThreads: document.getElementById("max-threads"),
+    notifications: document.getElementById("notifications"),
+    adaptiveOrdering: document.getElementById("adaptive-ordering"),
+    clearUsageBtn: document.getElementById("clear-usage-btn"),
+    languageGroup: document.getElementById("language-group"),
+    extSearch: document.getElementById("ext-search"),
+    extList: document.getElementById("ext-list"),
+    selectedExtBadge: document.getElementById("selected-ext-badge"),
+    selectedExtActions: document.getElementById("selected-ext-actions"),
+    resetExtBtn: document.getElementById("reset-ext-btn"),
+    targetList: document.getElementById("target-list"),
+    statusBanner: document.getElementById("status-banner"),
+    statusText: document.getElementById("status-text"),
+    saveBtn: document.getElementById("save-btn"),
+    reregisterBtn: document.getElementById("reregister-btn")
+  };
+
+  function getInvoke() {
+    if (window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === "function") {
+      return window.__TAURI__.core.invoke;
+    }
+    if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === "function") {
+      return window.__TAURI_INTERNALS__.invoke;
+    }
+    return null;
+  }
+
+  async function callBackend(command, args) {
+    const invoke = getInvoke();
+    if (!invoke) {
+      throw new Error("Tauri IPC bridge unavailable");
+    }
+    return args !== undefined ? invoke(command, args) : invoke(command);
+  }
+
+  function t(key) {
+    return state.strings[key] || FALLBACK_STRINGS[key] || key;
+  }
+
+  function formatCountLabel(template, count) {
+    if (/\{\s*\$?count\s*\}/i.test(template)) {
+      return template.replace(/\{\s*\$?count\s*\}/gi, String(count));
+    }
+    return `${count} ${template}`;
+  }
+
+  function normalizeLangCode(lang) {
+    if (!lang || typeof lang !== "string") return "en";
+    const lower = lang.trim().toLowerCase();
+    if (lower.startsWith("tr")) return "tr";
+    return "en";
+  }
+
+  function toBackendLang(shortCode) {
+    if (state.languageStyle === "locale") {
+      return shortCode === "tr" ? "tr-TR" : "en-US";
+    }
+    return shortCode;
+  }
+
+  function clampInt(val, min, max, fallback) {
+    const parsed = Number.parseInt(String(val), 10);
+    if (!Number.isFinite(parsed)) return fallback;
+    return Math.min(max, Math.max(min, parsed));
+  }
+
+  function arraysEqual(a, b) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (a[i] !== b[i]) return false;
+    }
+    return true;
+  }
+
+  function setStatus(tone, message) {
+    el.statusBanner.dataset.tone = tone;
+    el.statusText.textContent = message || "";
+  }
+
+  function setBusy(isBusy) {
+    state.busy = isBusy;
+    document.getElementById("app-main").inert = isBusy;
+    el.saveBtn.disabled = isBusy;
+    el.reregisterBtn.disabled = isBusy;
+    el.clearUsageBtn.disabled = isBusy;
+    const langBtns = el.languageGroup.querySelectorAll(".segmented-btn");
+    langBtns.forEach((btn) => {
+      btn.disabled = isBusy;
+    });
+  }
+
+  function getDefaultTargets(ext) {
+    const entry = state.defaults[ext];
+    return entry && Array.isArray(entry.targets) ? entry.targets : [];
+  }
+
+  function getEnabledTargets(ext) {
+    const defaults = getDefaultTargets(ext);
+    const custom = state.config.formats && state.config.formats[ext];
+    if (Array.isArray(custom)) {
+      const valid = new Set(defaults);
+      const seen = new Set();
+      return custom.filter((fmt) => {
+        if (!valid.has(fmt) || seen.has(fmt)) return false;
+        seen.add(fmt);
+        return true;
+      });
+    }
+    return [...defaults];
+  }
+
+  function ensureRowOrder(ext) {
+    const defaults = getDefaultTargets(ext);
+    const enabled = getEnabledTargets(ext);
+    const existing = state.rowOrder[ext];
+
+    if (Array.isArray(existing) && existing.length === defaults.length && defaults.every((d) => existing.includes(d))) {
+      return existing;
+    }
+
+    const enabledSet = new Set(enabled);
+    const disabled = defaults.filter((fmt) => !enabledSet.has(fmt));
+    state.rowOrder[ext] = [...enabled, ...disabled];
+    return state.rowOrder[ext];
+  }
+
+  function syncFormatsEntry(ext, enabledSet) {
+    const defaults = getDefaultTargets(ext);
+    const order = ensureRowOrder(ext);
+    const orderedEnabled = order.filter((fmt) => enabledSet.has(fmt));
+
+    if (!state.config.formats || typeof state.config.formats !== "object") {
+      state.config.formats = {};
+    }
+
+    if (arraysEqual(orderedEnabled, defaults)) {
+      delete state.config.formats[ext];
+    } else {
+      state.config.formats[ext] = orderedEnabled;
+    }
+  }
+
+  function isCustomizedExt(ext) {
+    return Boolean(
+      state.config.formats &&
+      Object.prototype.hasOwnProperty.call(state.config.formats, ext)
+    );
+  }
+
+  function buildConfigPayload() {
+    const cleanFormats = {};
+    const formats = state.config.formats || {};
+    for (const ext of Object.keys(formats)) {
+      const defaults = getDefaultTargets(ext);
+      const list = Array.isArray(formats[ext]) ? formats[ext] : [];
+      if (!arraysEqual(list, defaults)) {
+        cleanFormats[ext] = [...list];
+      }
+    }
+
+    return {
+      jpeg_quality: clampInt(state.config.jpeg_quality, 1, 100, 90),
+      webp_quality: clampInt(state.config.webp_quality, 0, 100, 85),
+      webp_lossless: Boolean(state.config.webp_lossless),
+      compress_jpeg_quality: clampInt(state.config.compress_jpeg_quality, 1, 100, 82),
+      max_threads: clampInt(state.config.max_threads, 0, 64, 0),
+      notifications: Boolean(state.config.notifications),
+      language: state.config.language || "en",
+      adaptive_ordering: Boolean(state.config.adaptive_ordering),
+      formats: cleanFormats
+    };
+  }
+
+  function applyTranslations() {
+    document.title = t("ui-title");
+    document.documentElement.lang = normalizeLangCode(state.config.language);
+
+    document.querySelectorAll("[data-i18n-aria]").forEach((node) => {
+      node.setAttribute("aria-label", t(node.dataset.i18nAria));
+    });
+    document.querySelectorAll("[data-i18n]").forEach((node) => {
+      const key = node.getAttribute("data-i18n");
+      if (key) {
+        node.textContent = t(key);
+      }
+    });
+  }
+
+  function applyBackendState(payload, resetRowOrders = false) {
+    if (!payload || typeof payload !== "object") return;
+
+    if (payload.config && typeof payload.config === "object") {
+      const incomingLang = payload.config.language;
+      if (typeof incomingLang === "string" && incomingLang.includes("-")) {
+        state.languageStyle = "locale";
+      }
+      state.config = {
+        ...state.config,
+        ...payload.config,
+        formats: payload.config.formats ? { ...payload.config.formats } : {}
+      };
+    }
+
+    if (payload.defaults && typeof payload.defaults === "object") {
+      state.defaults = payload.defaults;
+    }
+
+    if (payload.usage && typeof payload.usage === "object") {
+      state.usage = payload.usage;
+    }
+
+    if (payload.strings && typeof payload.strings === "object") {
+      state.strings = { ...FALLBACK_STRINGS, ...payload.strings };
+    }
+
+    if (typeof payload.platform === "string") {
+      state.platform = payload.platform;
+    }
+
+    if (resetRowOrders) {
+      state.rowOrder = {};
+    }
+
+    const allExts = Object.keys(state.defaults);
+    if (!state.selectedExt || !Object.prototype.hasOwnProperty.call(state.defaults, state.selectedExt)) {
+      state.selectedExt = allExts.includes("webp") ? "webp" : (allExts[0] || null);
+    }
+
+    renderAll();
+  }
+
+  function renderControls() {
+    el.jpegQuality.value = String(state.config.jpeg_quality);
+    el.jpegQualityValue.textContent = String(state.config.jpeg_quality);
+
+    el.webpQuality.value = String(state.config.webp_quality);
+    el.webpQualityValue.textContent = String(state.config.webp_quality);
+
+    el.webpLossless.checked = Boolean(state.config.webp_lossless);
+
+    el.compressJpegQuality.value = String(state.config.compress_jpeg_quality);
+    el.compressJpegQualityValue.textContent = String(state.config.compress_jpeg_quality);
+
+    el.maxThreads.value = String(state.config.max_threads);
+    el.notifications.checked = Boolean(state.config.notifications);
+    el.adaptiveOrdering.checked = Boolean(state.config.adaptive_ordering);
+
+    const activeLang = normalizeLangCode(state.config.language);
+    el.languageGroup.querySelectorAll(".segmented-btn").forEach((btn) => {
+      const isSelected = btn.dataset.lang === activeLang;
+      btn.setAttribute("aria-pressed", String(isSelected));
+    });
+
+    if (state.platform) {
+      el.platformBadge.textContent = PLATFORM_LABELS[state.platform] || state.platform;
+      el.platformBadge.hidden = false;
+    } else {
+      el.platformBadge.hidden = true;
+    }
+  }
+
+  function getGroupedExtensions() {
+    const allExts = Object.keys(state.defaults);
+    const query = state.searchQuery.trim().toLowerCase().replace(/^\./, "");
+
+    const matches = (ext) => {
+      if (!query) return true;
+      if (ext.toLowerCase().includes(query)) return true;
+      const targets = getDefaultTargets(ext);
+      return targets.some((fmt) => fmt.toLowerCase().includes(query));
+    };
+
+    const assigned = new Set();
+    const groups = [];
+
+    for (const def of EXTENSION_GROUPS) {
+      const items = def.exts.filter((ext) => Object.prototype.hasOwnProperty.call(state.defaults, ext) && matches(ext));
+      items.forEach((ext) => assigned.add(ext));
+      if (items.length > 0) {
+        groups.push({ label: t("ui-" + def.id), exts: items });
+      }
+    }
+
+    const others = allExts
+      .filter((ext) => !assigned.has(ext) && matches(ext))
+      .sort((a, b) => a.localeCompare(b));
+
+    if (others.length > 0) {
+      groups.push({ label: t("ui-other"), exts: others });
+    }
+
+    return groups;
+  }
+
+  function renderExtensionList() {
+    const groups = getGroupedExtensions();
+    el.extList.innerHTML = "";
+
+    if (groups.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = t("ui-no-matches");
+      el.extList.appendChild(empty);
+      return;
+    }
+
+    for (const group of groups) {
+      const heading = document.createElement("div");
+      heading.className = "ext-group-label";
+      heading.textContent = group.label;
+      el.extList.appendChild(heading);
+
+      for (const ext of group.exts) {
+        const defaults = getDefaultTargets(ext);
+        const enabled = getEnabledTargets(ext);
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ext-item";
+        btn.setAttribute("role", "option");
+        btn.setAttribute("aria-selected", String(ext === state.selectedExt));
+        btn.dataset.ext = ext;
+
+        const left = document.createElement("span");
+        left.className = "ext-item-left";
+
+        const name = document.createElement("span");
+        name.className = "ext-name";
+        name.textContent = `.${ext}`;
+        left.appendChild(name);
+
+        if (isCustomizedExt(ext)) {
+          const dot = document.createElement("span");
+          dot.className = "custom-dot";
+          dot.title = t("ui-customized");
+          left.appendChild(dot);
+        }
+
+        const count = document.createElement("span");
+        count.className = "ext-count";
+        count.textContent = `${enabled.length}/${defaults.length}`;
+
+        btn.appendChild(left);
+        btn.appendChild(count);
+
+        btn.addEventListener("click", () => {
+          state.selectedExt = ext;
+          renderExtensionList();
+          renderTargetList();
+        });
+
+        el.extList.appendChild(btn);
+      }
+    }
+  }
+
+  function clearDropIndicators() {
+    el.targetList.querySelectorAll(".drop-before, .drop-after").forEach((node) => {
+      node.classList.remove("drop-before", "drop-after");
+    });
+  }
+
+  function moveTargetInOrder(ext, fromIndex, toIndex) {
+    const order = ensureRowOrder(ext);
+    if (fromIndex < 0 || fromIndex >= order.length || toIndex < 0 || toIndex >= order.length || fromIndex === toIndex) {
+      return;
+    }
+
+    const enabledSet = new Set(getEnabledTargets(ext));
+    const [moved] = order.splice(fromIndex, 1);
+    order.splice(toIndex, 0, moved);
+    state.rowOrder[ext] = order;
+
+    syncFormatsEntry(ext, enabledSet);
+    renderExtensionList();
+    renderTargetList();
+  }
+
+  function renderTargetList() {
+    endDrag();
+    const ext = state.selectedExt;
+    el.targetList.innerHTML = "";
+    el.selectedExtActions.innerHTML = "";
+
+    if (!ext || !state.defaults[ext]) {
+      el.selectedExtBadge.textContent = "—";
+      el.resetExtBtn.disabled = true;
+      return;
+    }
+
+    const entry = state.defaults[ext];
+    const order = ensureRowOrder(ext);
+    const enabledSet = new Set(getEnabledTargets(ext));
+    const extUsage = (state.usage && state.usage[ext]) || {};
+
+    el.selectedExtBadge.textContent = `.${ext}`;
+    el.resetExtBtn.disabled = arraysEqual(order, getDefaultTargets(ext));
+
+    if (Array.isArray(entry.actions)) {
+      for (const action of entry.actions) {
+        const chip = document.createElement("span");
+        chip.className = "action-chip";
+        chip.textContent = state.strings["ui-action-" + action] || action;
+        el.selectedExtActions.appendChild(chip);
+      }
+    }
+
+    if (order.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "empty-state";
+      empty.textContent = t("ui-no-targets");
+      el.targetList.appendChild(empty);
+      return;
+    }
+
+    order.forEach((target, index) => {
+      const isEnabled = enabledSet.has(target);
+      const count = Number(extUsage[target] || 0);
+
+      const li = document.createElement("li");
+      li.className = `target-row${isEnabled ? "" : " is-disabled"}`;
+      li.dataset.target = target;
+      li.tabIndex = 0;
+
+      // Drag grip icon
+      const grip = document.createElement("span");
+      grip.className = "drag-handle";
+      grip.draggable = true;
+      grip.setAttribute("aria-hidden", "true");
+      grip.innerHTML = `<svg viewBox="0 0 12 16" width="12" height="16" fill="currentColor"><circle cx="3.5" cy="3.5" r="1.2"/><circle cx="8.5" cy="3.5" r="1.2"/><circle cx="3.5" cy="8" r="1.2"/><circle cx="8.5" cy="8" r="1.2"/><circle cx="3.5" cy="12.5" r="1.2"/><circle cx="8.5" cy="12.5" r="1.2"/></svg>`;
+
+      // Enable/disable checkbox
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.className = "target-check";
+      checkbox.checked = isEnabled;
+      checkbox.setAttribute("aria-label", t("ui-enable") + " " + target.toUpperCase() + " (." + ext + ")");
+      checkbox.addEventListener("change", () => {
+        const nextEnabled = new Set(getEnabledTargets(ext));
+        if (checkbox.checked) {
+          nextEnabled.add(target);
+        } else {
+          nextEnabled.delete(target);
+        }
+        syncFormatsEntry(ext, nextEnabled);
+        renderExtensionList();
+        renderTargetList();
+      });
+
+      // Target format badge
+      const badge = document.createElement("span");
+      badge.className = "target-badge";
+      badge.textContent = target;
+
+      // Local usage count badge
+      const usageBadge = document.createElement("span");
+      usageBadge.className = `target-usage${count > 0 ? " has-uses" : ""}`;
+      usageBadge.textContent = formatCountLabel(t("ui-uses-label"), count);
+
+      // Accessible up/down buttons
+      const moves = document.createElement("div");
+      moves.className = "row-moves";
+
+      const upBtn = document.createElement("button");
+      upBtn.type = "button";
+      upBtn.className = "move-btn";
+      upBtn.textContent = "↑";
+      upBtn.disabled = index === 0;
+      upBtn.setAttribute("aria-label", t("ui-up") + " " + target.toUpperCase());
+      upBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        moveTargetInOrder(ext, index, index - 1);
+      });
+
+      const downBtn = document.createElement("button");
+      downBtn.type = "button";
+      downBtn.className = "move-btn";
+      downBtn.textContent = "↓";
+      downBtn.disabled = index === order.length - 1;
+      downBtn.setAttribute("aria-label", t("ui-down") + " " + target.toUpperCase());
+      downBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        moveTargetInOrder(ext, index, index + 1);
+      });
+
+      moves.appendChild(upBtn);
+      moves.appendChild(downBtn);
+
+      li.appendChild(grip);
+      li.appendChild(checkbox);
+      li.appendChild(badge);
+      li.appendChild(usageBadge);
+      li.appendChild(moves);
+
+      // Keyboard reordering with Alt+ArrowUp / Alt+ArrowDown
+      li.addEventListener("keydown", (event) => {
+        if (event.altKey && event.key === "ArrowUp" && index > 0) {
+          event.preventDefault();
+          moveTargetInOrder(ext, index, index - 1);
+          const nextRow = el.targetList.querySelector(`[data-target="${target}"]`);
+          if (nextRow) nextRow.focus();
+        } else if (event.altKey && event.key === "ArrowDown" && index < order.length - 1) {
+          event.preventDefault();
+          moveTargetInOrder(ext, index, index + 1);
+          const nextRow = el.targetList.querySelector(`[data-target="${target}"]`);
+          if (nextRow) nextRow.focus();
+        }
+      });
+
+      // HTML5 Drag-and-Drop
+      grip.addEventListener("dragstart", (event) => {
+        dragTarget = target;
+        li.classList.add("is-dragging");
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", target);
+      });
+
+      const beforeMidpoint = (event) => {
+        const rect = li.getBoundingClientRect();
+        return event.clientY < rect.top + rect.height / 2;
+      };
+
+      li.addEventListener("dragover", (event) => {
+        if (!dragTarget) return;
+        event.preventDefault();
+        clearDropIndicators();
+        if (dragTarget === target) return;
+        event.dataTransfer.dropEffect = "move";
+        li.classList.add(beforeMidpoint(event) ? "drop-before" : "drop-after");
+      });
+
+      li.addEventListener("dragleave", (event) => {
+        if (!li.contains(event.relatedTarget)) {
+          li.classList.remove("drop-before", "drop-after");
+        }
+      });
+
+      li.addEventListener("drop", (event) => {
+        event.preventDefault();
+        const source = dragTarget;
+        // Reordering replaces the source DOM node, which can suppress dragend.
+        endDrag();
+        if (!source || source === target) return;
+        const from = order.indexOf(source);
+        if (from < 0) return;
+        const insertion = beforeMidpoint(event) ? index : index + 1;
+        moveTargetInOrder(ext, from, insertion > from ? insertion - 1 : insertion);
+      });
+
+      grip.addEventListener("dragend", endDrag);
+      el.targetList.appendChild(li);
+    });
+  }
+
+  function renderAll() {
+    applyTranslations();
+    renderControls();
+    renderExtensionList();
+    renderTargetList();
+  }
+
+  async function saveSettings(successKey = "ui-saved") {
+    if (state.busy) return;
+    setBusy(true);
+    setStatus("working", "...");
+    try {
+      const updated = await callBackend("save_config", { config: buildConfigPayload() });
+      applyBackendState(updated, false);
+      setStatus("success", t(successKey));
+    } catch (err) {
+      setStatus("error", err && err.message ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reregisterMenu() {
+    if (state.busy) return;
+    setBusy(true);
+    setStatus("working", "...");
+    try {
+      const result = await callBackend("reregister_menu", { config: buildConfigPayload() });
+      let msg;
+      if (result && typeof result.message === "string" && result.message.trim()) {
+        msg = result.message;
+      } else {
+        const template = t("ui-reregistered");
+        const count = result && typeof result.registered === "number" ? result.registered : 0;
+        msg = /\{\s*\$?count\s*\}/i.test(template)
+          ? template.replace(/\{\s*\$?count\s*\}/gi, String(count))
+          : template;
+      }
+      setStatus("success", msg);
+    } catch (err) {
+      setStatus("error", err && err.message ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function clearUsageHistory() {
+    if (state.busy) return;
+    setBusy(true);
+    setStatus("working", "...");
+    try {
+      await callBackend("clear_usage");
+      state.usage = {};
+      renderTargetList();
+      setStatus("success", t("ui-usage-cleared"));
+    } catch (err) {
+      setStatus("error", err && err.message ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function bindEvents() {
+    // Native HTML dragging is enabled, but external drops must never navigate away.
+    document.addEventListener("dragover", (event) => event.preventDefault());
+    document.addEventListener("drop", (event) => {
+      event.preventDefault();
+      endDrag();
+    });
+
+    el.jpegQuality.addEventListener("input", () => {
+      const value = clampInt(el.jpegQuality.value, 1, 100, 90);
+      state.config.jpeg_quality = value;
+      el.jpegQualityValue.textContent = String(value);
+    });
+
+    el.webpQuality.addEventListener("input", () => {
+      const value = clampInt(el.webpQuality.value, 0, 100, 85);
+      state.config.webp_quality = value;
+      el.webpQualityValue.textContent = String(value);
+    });
+
+    el.webpLossless.addEventListener("change", () => {
+      state.config.webp_lossless = el.webpLossless.checked;
+    });
+
+    el.compressJpegQuality.addEventListener("input", () => {
+      const value = clampInt(el.compressJpegQuality.value, 1, 100, 82);
+      state.config.compress_jpeg_quality = value;
+      el.compressJpegQualityValue.textContent = String(value);
+    });
+
+    el.maxThreads.addEventListener("input", () => {
+      if (el.maxThreads.value.trim() === "") return;
+      state.config.max_threads = clampInt(el.maxThreads.value, 0, 64, state.config.max_threads);
+    });
+
+    el.maxThreads.addEventListener("change", () => {
+      const value = clampInt(el.maxThreads.value, 0, 64, 0);
+      state.config.max_threads = value;
+      el.maxThreads.value = String(value);
+    });
+
+    el.notifications.addEventListener("change", () => {
+      state.config.notifications = el.notifications.checked;
+    });
+
+    el.adaptiveOrdering.addEventListener("change", () => {
+      state.config.adaptive_ordering = el.adaptiveOrdering.checked;
+    });
+
+    el.languageGroup.querySelectorAll(".segmented-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const chosen = btn.dataset.lang;
+        if (!chosen || state.busy) return;
+        if (normalizeLangCode(state.config.language) === chosen) return;
+        const language = toBackendLang(chosen);
+        setBusy(true);
+        try {
+          const strings = await callBackend("preview_language", { language });
+          state.config.language = language;
+          state.strings = { ...FALLBACK_STRINGS, ...strings };
+          renderAll();
+          setStatus("idle", "");
+        } catch (err) {
+          setStatus("error", err && err.message ? err.message : String(err));
+        } finally {
+          setBusy(false);
+        }
+      });
+    });
+
+    el.clearUsageBtn.addEventListener("click", () => {
+      clearUsageHistory();
+    });
+
+    el.extSearch.addEventListener("input", () => {
+      state.searchQuery = el.extSearch.value;
+      renderExtensionList();
+    });
+
+    el.resetExtBtn.addEventListener("click", () => {
+      const ext = state.selectedExt;
+      if (!ext) return;
+      const enabled = new Set(getEnabledTargets(ext));
+      state.rowOrder[ext] = [...getDefaultTargets(ext)];
+      syncFormatsEntry(ext, enabled);
+      renderExtensionList();
+      renderTargetList();
+    });
+
+    el.saveBtn.addEventListener("click", () => {
+      saveSettings("ui-saved");
+    });
+
+    el.reregisterBtn.addEventListener("click", () => {
+      reregisterMenu();
+    });
+
+    window.addEventListener("keydown", (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        saveSettings("ui-saved");
+      }
+    });
+  }
+
+  async function init() {
+    setBusy(true);
+    bindEvents();
+    try {
+      const initialState = await callBackend("get_state");
+      applyBackendState(initialState, true);
+      setBusy(false);
+      setStatus("idle", "");
+    } catch (err) {
+      renderAll();
+      setStatus("error", err && err.message ? err.message : String(err));
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();

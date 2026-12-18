@@ -1,0 +1,705 @@
+use crate::{
+    convert::image::{encode, on_white, ImageOptions},
+    error::{FliqError, Result},
+    formats::Format,
+};
+use flate2::{write::ZlibEncoder, Compression};
+use pdf_writer::{Chunk, Content, Filter, Finish, Name, Rect, Ref};
+use pdfium_render::prelude::{PdfRenderConfig, Pdfium};
+use std::{
+    fs::{self, File},
+    io::{BufWriter, Write},
+    path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
+};
+
+const PDF_HEADER: &[u8] = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n";
+const MAX_PAGE_POINTS: f64 = 14_400.0;
+const MAX_XREF_OFFSET: u64 = 9_999_999_999;
+
+struct PdfStream<W: Write> {
+    writer: BufWriter<W>,
+    offset: u64,
+    offsets: Vec<u64>,
+}
+
+impl<W: Write> PdfStream<W> {
+    fn new(inner: W, object_count: usize) -> Result<Self> {
+        let mut stream = Self {
+            writer: BufWriter::new(inner),
+            offset: 0,
+            offsets: Vec::with_capacity(object_count),
+        };
+        stream.write_raw(PDF_HEADER)?;
+        Ok(stream)
+    }
+
+    fn write_raw(&mut self, bytes: &[u8]) -> Result<()> {
+        self.writer.write_all(bytes)?;
+        let len = u64::try_from(bytes.len()).map_err(|_| FliqError::InvalidDimensions)?;
+        self.offset = self
+            .offset
+            .checked_add(len)
+            .ok_or(FliqError::InvalidDimensions)?;
+        Ok(())
+    }
+
+    fn write_object(&mut self, id: i32, chunk: &Chunk) -> Result<()> {
+        let expected_index = id
+            .checked_sub(1)
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or(FliqError::InvalidDimensions)?;
+        if self.offsets.len() != expected_index {
+            return Err(FliqError::Document("PDF object sequence mismatch".into()));
+        }
+        let raw = chunk.as_bytes();
+        let leading = raw.iter().take_while(|b| b.is_ascii_whitespace()).count();
+        let body = &raw[leading..];
+        if body.is_empty() {
+            return Err(FliqError::Document("Empty PDF object".into()));
+        }
+        self.offsets.push(self.offset);
+        self.write_raw(body)?;
+        if !body.ends_with(b"\n") {
+            self.write_raw(b"\n")?;
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<()> {
+        let xref_offset = self.offset;
+        let size = self
+            .offsets
+            .len()
+            .checked_add(1)
+            .ok_or(FliqError::InvalidDimensions)?;
+        writeln!(self.writer, "xref")?;
+        writeln!(self.writer, "0 {size}")?;
+        self.writer.write_all(b"0000000000 65535 f \n")?;
+        for &offset in &self.offsets {
+            if offset > MAX_XREF_OFFSET {
+                return Err(FliqError::Document(
+                    "PDF exceeds 10-digit xref offset limit".into(),
+                ));
+            }
+            writeln!(self.writer, "{offset:010} 00000 n ")?;
+        }
+        writeln!(self.writer, "trailer")?;
+        writeln!(self.writer, "<< /Size {size} /Root 1 0 R >>")?;
+        writeln!(self.writer, "startxref")?;
+        writeln!(self.writer, "{xref_offset}")?;
+        writeln!(self.writer, "%%EOF")?;
+        self.writer.flush()?;
+        Ok(())
+    }
+}
+
+fn page_dimensions(w: u32, h: u32) -> Result<(f32, f32)> {
+    if w == 0 || h == 0 {
+        return Err(FliqError::InvalidDimensions);
+    }
+    let max_dim = w.max(h);
+    if f64::from(max_dim) <= MAX_PAGE_POINTS {
+        return Ok((w as f32, h as f32));
+    }
+    let scale = MAX_PAGE_POINTS / f64::from(max_dim);
+    let width = ((f64::from(w) * scale) as f32).min(MAX_PAGE_POINTS as f32);
+    let height = ((f64::from(h) * scale) as f32).min(MAX_PAGE_POINTS as f32);
+    if width <= 0.0 || height <= 0.0 || !width.is_finite() || !height.is_finite() {
+        return Err(FliqError::InvalidDimensions);
+    }
+    Ok((width, height))
+}
+
+fn encode_page_image(file: &Path) -> Result<(u32, u32, Vec<u8>)> {
+    let pixels = super::picture(file)?.into_rgba8();
+    let (w, h) = pixels.dimensions();
+    if w == 0 || h == 0 {
+        return Err(FliqError::InvalidDimensions);
+    }
+    let row_bytes = usize::try_from(w)
+        .ok()
+        .and_then(|width| width.checked_mul(3))
+        .ok_or(FliqError::InvalidDimensions)?;
+    let mut compressed = ZlibEncoder::new(Vec::new(), Compression::fast());
+    let mut row = Vec::with_capacity(row_bytes);
+    for line in pixels.rows() {
+        row.clear();
+        row.extend(line.flat_map(on_white));
+        compressed.write_all(&row)?;
+    }
+    drop(row);
+    drop(pixels);
+    let bytes = compressed.finish()?;
+    Ok((w, h, bytes))
+}
+
+pub(super) fn write(files: &[PathBuf], out: &mut File) -> Result<()> {
+    write_to(files, out)
+}
+
+fn write_to<W: Write>(files: &[PathBuf], out: W) -> Result<()> {
+    let count = i32::try_from(files.len())
+        .ok()
+        .filter(|&n| n > 0 && n < (i32::MAX - 3) / 3)
+        .ok_or(FliqError::InvalidDimensions)?;
+    let object_count = files
+        .len()
+        .checked_mul(3)
+        .and_then(|n| n.checked_add(2))
+        .ok_or(FliqError::InvalidDimensions)?;
+    let mut stream = PdfStream::new(out, object_count)?;
+    let tree = Ref::new(2);
+
+    let mut catalog = Chunk::new();
+    catalog
+        .indirect(Ref::new(1))
+        .dict()
+        .pair(Name(b"Type"), Name(b"Catalog"))
+        .pair(Name(b"Pages"), tree);
+    stream.write_object(1, &catalog)?;
+    drop(catalog);
+
+    let mut pages = Chunk::new();
+    pages
+        .pages(tree)
+        .kids((0..count).map(|i| Ref::new(3 + i * 3)))
+        .count(count);
+    stream.write_object(2, &pages)?;
+    drop(pages);
+
+    let name = Name(b"Picture");
+    for (index, file) in files.iter().enumerate() {
+        let page_index = i32::try_from(index).map_err(|_| FliqError::InvalidDimensions)?;
+        let base = 3 + 3 * page_index;
+        let bitmap = Ref::new(base + 1);
+        let contents = Ref::new(base + 2);
+
+        let (w, h, compressed) = encode_page_image(file)?;
+        let image_width = i32::try_from(w).map_err(|_| FliqError::InvalidDimensions)?;
+        let image_height = i32::try_from(h).map_err(|_| FliqError::InvalidDimensions)?;
+        let (page_width, page_height) = page_dimensions(w, h)?;
+
+        let mut page_chunk = Chunk::new();
+        let mut page = page_chunk.page(Ref::new(base));
+        page.parent(tree)
+            .contents(contents)
+            .media_box(Rect::new(0., 0., page_width, page_height));
+        page.resources().x_objects().pair(name, bitmap);
+        page.finish();
+        stream.write_object(base, &page_chunk)?;
+        drop(page_chunk);
+
+        let mut image_chunk = Chunk::new();
+        let mut image = image_chunk.image_xobject(bitmap, &compressed);
+        image
+            .width(image_width)
+            .height(image_height)
+            .bits_per_component(8);
+        image.color_space().device_rgb();
+        image.filter(Filter::FlateDecode);
+        image.finish();
+        drop(compressed);
+        stream.write_object(base + 1, &image_chunk)?;
+        drop(image_chunk);
+
+        let mut content = Content::new();
+        content
+            .transform([page_width, 0., 0., page_height, 0., 0.])
+            .x_object(name);
+        let mut content_chunk = Chunk::new();
+        content_chunk.stream(contents, &content.finish());
+        stream.write_object(base + 2, &content_chunk)?;
+    }
+
+    stream.finish()
+}
+
+fn pdf_error(e: impl std::fmt::Display) -> FliqError {
+    FliqError::Document(format!("PDFium: {e}"))
+}
+
+// PDFium is not thread-safe, while conversions run in parallel on Rayon.
+// Every library call, from binding through page rendering, happens under
+// this lock. Failures are never stored, so a cancelled download can retry.
+static ENGINE: Mutex<Option<Pdfium>> = Mutex::new(None);
+
+fn render(
+    input: &Path,
+    to: Format,
+    opts: &ImageOptions,
+    windowed: bool,
+    stage: &Path,
+) -> Result<()> {
+    let mut engine = ENGINE.lock().unwrap_or_else(PoisonError::into_inner);
+    #[cfg(windows)]
+    if engine.is_none() {
+        let path = crate::ffmpeg::manager::pdfium_path(windowed)?;
+        *engine = Some(
+            Pdfium::bind_to_library(path)
+                .map(Pdfium::new)
+                .map_err(pdf_error)?,
+        );
+    }
+    // Other systems use a PDFium installed by the package manager.
+    #[cfg(not(windows))]
+    if engine.is_none() {
+        let _ = windowed;
+        *engine = Some(
+            Pdfium::bind_to_system_library()
+                .map(Pdfium::new)
+                .map_err(|_| FliqError::Document("PDFium library not found".into()))?,
+        );
+    }
+    let pdfium = engine
+        .as_ref()
+        .ok_or_else(|| pdf_error("library not loaded"))?;
+    let pdf = pdfium.load_pdf_from_file(input, None).map_err(pdf_error)?;
+    let pages = pdf.pages();
+    if pages.is_empty() {
+        return Err(pdf_error("No pages"));
+    }
+    let config = PdfRenderConfig::new().scale_page_by_factor(2.0);
+    for index in 0..pages.len() {
+        let page = pages.get(index).map_err(pdf_error)?;
+        let (w, h) = (page.width().value * 2., page.height().value * 2.);
+        if !(1.0..=32767.0).contains(&w) || !(1.0..=32767.0).contains(&h) || w * h > 64_000_000.0 {
+            return Err(FliqError::InvalidDimensions);
+        }
+        let pixels = page
+            .render_with_config(&config)
+            .map_err(pdf_error)?
+            .as_image()
+            .map_err(pdf_error)?;
+        let path = stage.join(format!("page-{:03}.{}", index + 1, to.extension()));
+        encode(pixels, to, opts, &mut File::create_new(path)?)?;
+    }
+    Ok(())
+}
+
+pub(super) fn pages(
+    input: &Path,
+    to: Format,
+    opts: &ImageOptions,
+    windowed: bool,
+) -> Result<PathBuf> {
+    let parent = input
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    // Canonicalizing supplies the extended-length prefix for long paths,
+    // as in output::publish. The user still sees the path they passed.
+    let directory = parent.canonicalize()?;
+    let stage = tempfile::tempdir_in(&directory)?;
+    render(input, to, opts, windowed, stage.path())?;
+    // Windows never replaces a directory in a rename. Publish only once
+    // every page has encoded, retrying collisions with other workers.
+    for i in 0..=999 {
+        let mut stem = input
+            .file_stem()
+            .ok_or(FliqError::UnsupportedFormat)?
+            .to_owned();
+        stem.push("-pages");
+        if i != 0 {
+            stem.push(format!(" ({i})"));
+        }
+        let target = directory.join(&stem);
+        if target.try_exists()? {
+            continue;
+        }
+        match fs::rename(stage.path(), &target) {
+            Ok(()) => {
+                let _ = stage.keep();
+                return Ok(input.with_file_name(stem));
+            }
+            Err(_) if target.try_exists()? => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(FliqError::OutputNamesExhausted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::read::ZlibDecoder;
+    use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+    use std::io::Read;
+
+    fn write_png(dir: &Path, name: &str, image: RgbaImage) -> PathBuf {
+        let path = dir.join(name);
+        let file = File::create(&path).unwrap();
+        let mut writer = BufWriter::new(file);
+        DynamicImage::ImageRgba8(image)
+            .write_to(&mut writer, ImageFormat::Png)
+            .unwrap();
+        writer.flush().unwrap();
+        path
+    }
+
+    fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+        haystack
+            .windows(needle.len())
+            .position(|window| window == needle)
+    }
+
+    fn rfind_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+        haystack
+            .windows(needle.len())
+            .rposition(|window| window == needle)
+    }
+
+    fn parse_pdf_objects(pdf: &[u8]) -> Vec<Vec<u8>> {
+        assert!(pdf.starts_with(b"%PDF-1.7\n"));
+        assert_eq!(pdf[9], b'%');
+        assert!(pdf[10..14].iter().all(|&b| b >= 0x80));
+        assert_eq!(pdf[14], b'\n');
+
+        let startxref_pos = rfind_subslice(pdf, b"\nstartxref\n").unwrap();
+        let tail = std::str::from_utf8(&pdf[startxref_pos + 1..]).unwrap();
+        let mut tail_lines = tail.lines();
+        assert_eq!(tail_lines.next(), Some("startxref"));
+        let xref_offset: usize = tail_lines.next().unwrap().parse().unwrap();
+        assert_eq!(tail_lines.next(), Some("%%EOF"));
+        assert_eq!(tail_lines.next(), None);
+
+        let xref_section = &pdf[xref_offset..startxref_pos + 1];
+        assert!(xref_section.starts_with(b"xref\n"));
+        let rest = &xref_section[b"xref\n".len()..];
+        let header_end = rest.iter().position(|&b| b == b'\n').unwrap();
+        let header = std::str::from_utf8(&rest[..header_end]).unwrap();
+        let mut header_parts = header.split_ascii_whitespace();
+        assert_eq!(header_parts.next(), Some("0"));
+        let size: usize = header_parts.next().unwrap().parse().unwrap();
+        assert_eq!(header_parts.next(), None);
+        assert!(size >= 2);
+
+        let entries_start = header_end + 1;
+        let entries_len = size * 20;
+        let entries = &rest[entries_start..entries_start + entries_len];
+        assert_eq!(&entries[0..20], b"0000000000 65535 f \n");
+
+        let mut offsets = Vec::with_capacity(size);
+        offsets.push(0usize);
+        for id in 1..size {
+            let entry = &entries[id * 20..(id + 1) * 20];
+            assert_eq!(&entry[10..20], b" 00000 n \n");
+            let offset: usize = std::str::from_utf8(&entry[..10]).unwrap().parse().unwrap();
+            let prefix = format!("{id} 0 obj");
+            assert!(
+                pdf[offset..].starts_with(prefix.as_bytes()),
+                "object {id} offset {offset} does not start with `{prefix}`"
+            );
+            offsets.push(offset);
+        }
+
+        let trailer = std::str::from_utf8(&rest[entries_start + entries_len..]).unwrap();
+        assert!(trailer.starts_with("trailer\n"));
+        assert!(trailer.contains(&format!("/Size {size}")));
+        assert!(trailer.contains("/Root 1 0 R"));
+
+        let mut objects = vec![Vec::new(); size];
+        for id in 1..size {
+            let start = offsets[id];
+            let end = if id + 1 < size {
+                offsets[id + 1]
+            } else {
+                xref_offset
+            };
+            assert!(start < end);
+            objects[id] = pdf[start..end].to_vec();
+        }
+        objects
+    }
+
+    fn parse_int_entry(obj: &[u8], key: &str) -> i32 {
+        let pos = find_subslice(obj, key.as_bytes()).unwrap();
+        let after = &obj[pos + key.len()..];
+        let digits: Vec<u8> = after
+            .iter()
+            .skip_while(|b| b.is_ascii_whitespace())
+            .take_while(|b| b.is_ascii_digit() || **b == b'-')
+            .copied()
+            .collect();
+        std::str::from_utf8(&digits).unwrap().parse().unwrap()
+    }
+
+    fn parse_media_box(obj: &[u8]) -> [f32; 4] {
+        let pos = find_subslice(obj, b"/MediaBox").unwrap();
+        let after = &obj[pos + b"/MediaBox".len()..];
+        let open = after.iter().position(|&b| b == b'[').unwrap();
+        let close = after[open + 1..].iter().position(|&b| b == b']').unwrap();
+        let inner = std::str::from_utf8(&after[open + 1..open + 1 + close]).unwrap();
+        let values: Vec<f32> = inner
+            .split_ascii_whitespace()
+            .map(|token| token.parse::<f32>().unwrap())
+            .collect();
+        assert_eq!(values.len(), 4);
+        [values[0], values[1], values[2], values[3]]
+    }
+
+    fn parse_kids(obj: &[u8]) -> Vec<i32> {
+        let pos = find_subslice(obj, b"/Kids").unwrap();
+        let after = &obj[pos + b"/Kids".len()..];
+        let open = after.iter().position(|&b| b == b'[').unwrap();
+        let close = after[open + 1..].iter().position(|&b| b == b']').unwrap();
+        let inner = std::str::from_utf8(&after[open + 1..open + 1 + close]).unwrap();
+        let tokens: Vec<&str> = inner.split_ascii_whitespace().collect();
+        assert_eq!(tokens.len() % 3, 0);
+        tokens
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|entry| {
+                assert_eq!(entry[1], "0");
+                assert_eq!(entry[2], "R");
+                entry[0].parse::<i32>().unwrap()
+            })
+            .collect()
+    }
+
+    fn extract_stream(obj: &[u8]) -> &[u8] {
+        let length = usize::try_from(parse_int_entry(obj, "/Length")).unwrap();
+        let dict_end = find_subslice(obj, b">>").unwrap();
+        let stream_pos = dict_end + 2 + find_subslice(&obj[dict_end + 2..], b"stream").unwrap();
+        let mut data_start = stream_pos + b"stream".len();
+        if obj.get(data_start) == Some(&b'\r') {
+            data_start += 1;
+        }
+        assert_eq!(obj.get(data_start), Some(&b'\n'));
+        data_start += 1;
+        let data = &obj[data_start..data_start + length];
+        let after = &obj[data_start + length..];
+        let trimmed: Vec<u8> = after
+            .iter()
+            .skip_while(|b| b.is_ascii_whitespace())
+            .copied()
+            .collect();
+        assert!(trimmed.starts_with(b"endstream"));
+        data
+    }
+
+    fn decompress_stream(obj: &[u8]) -> Vec<u8> {
+        let compressed = extract_stream(obj);
+        let mut decoder = ZlibDecoder::new(compressed);
+        let mut out = Vec::new();
+        decoder.read_to_end(&mut out).unwrap();
+        out
+    }
+
+    fn parse_cm_matrix(content: &[u8]) -> [f32; 6] {
+        let text = std::str::from_utf8(content).unwrap();
+        let tokens: Vec<&str> = text.split_ascii_whitespace().collect();
+        let cm_pos = tokens.iter().position(|&token| token == "cm").unwrap();
+        assert!(cm_pos >= 6);
+        assert!(tokens.windows(2).any(|pair| pair == ["/Picture", "Do"]));
+        [
+            tokens[cm_pos - 6].parse().unwrap(),
+            tokens[cm_pos - 5].parse().unwrap(),
+            tokens[cm_pos - 4].parse().unwrap(),
+            tokens[cm_pos - 3].parse().unwrap(),
+            tokens[cm_pos - 2].parse().unwrap(),
+            tokens[cm_pos - 1].parse().unwrap(),
+        ]
+    }
+
+    #[test]
+    fn page_dimensions_preserves_small_and_scales_oversized() {
+        assert!(matches!(
+            page_dimensions(0, 100),
+            Err(FliqError::InvalidDimensions)
+        ));
+        assert!(matches!(
+            page_dimensions(100, 0),
+            Err(FliqError::InvalidDimensions)
+        ));
+        assert_eq!(page_dimensions(1, 1).unwrap(), (1.0, 1.0));
+        assert_eq!(page_dimensions(612, 792).unwrap(), (612.0, 792.0));
+        assert_eq!(
+            page_dimensions(14_400, 14_400).unwrap(),
+            (14_400.0, 14_400.0)
+        );
+        assert_eq!(page_dimensions(14_400, 320).unwrap(), (14_400.0, 320.0));
+        assert_eq!(
+            page_dimensions(28_800, 14_400).unwrap(),
+            (14_400.0, 7_200.0)
+        );
+        assert_eq!(page_dimensions(7_200, 28_800).unwrap(), (3_600.0, 14_400.0));
+        let (w, h) = page_dimensions(20_000, 15_000).unwrap();
+        assert_eq!(w, 14_400.0);
+        assert!((h - 10_800.0).abs() < 0.01);
+        let (sq_w, sq_h) = page_dimensions(20_001, 20_001).unwrap();
+        assert!(sq_w > 0.0 && sq_w <= 14_400.0);
+        assert!(sq_h > 0.0 && sq_h <= 14_400.0);
+        assert!((sq_w - sq_h).abs() < 0.01);
+    }
+
+    #[test]
+    fn streamed_pdf_preserves_xref_ordering_and_small_dimensions() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = vec![
+            write_png(
+                dir.path(),
+                "third.png",
+                RgbaImage::from_pixel(4, 3, Rgba([200, 10, 20, 255])),
+            ),
+            write_png(
+                dir.path(),
+                "first.png",
+                RgbaImage::from_pixel(7, 5, Rgba([10, 210, 30, 255])),
+            ),
+            write_png(
+                dir.path(),
+                "second.png",
+                RgbaImage::from_pixel(2, 6, Rgba([20, 30, 220, 255])),
+            ),
+        ];
+
+        let out_path = dir.path().join("out.pdf");
+        let mut out_file = File::create(&out_path).unwrap();
+        write(&files, &mut out_file).unwrap();
+        drop(out_file);
+
+        let bytes = fs::read(&out_path).unwrap();
+        let objects = parse_pdf_objects(&bytes);
+        assert_eq!(objects.len(), 12);
+        assert_eq!(parse_int_entry(&objects[2], "/Count"), 3);
+        assert_eq!(parse_kids(&objects[2]), vec![3, 6, 9]);
+
+        let expected = [
+            (3usize, 4i32, 3i32, [200u8, 10, 20]),
+            (6usize, 7i32, 5i32, [10u8, 210, 30]),
+            (9usize, 2i32, 6i32, [20u8, 30, 220]),
+        ];
+        for (page_id, w, h, rgb) in expected {
+            assert_eq!(
+                parse_media_box(&objects[page_id]),
+                [0.0, 0.0, w as f32, h as f32]
+            );
+            assert_eq!(parse_int_entry(&objects[page_id + 1], "/Width"), w);
+            assert_eq!(parse_int_entry(&objects[page_id + 1], "/Height"), h);
+            let pixels = decompress_stream(&objects[page_id + 1]);
+            assert_eq!(pixels.len(), (w * h * 3) as usize);
+            assert_eq!(&pixels[..3], &rgb);
+            let content = extract_stream(&objects[page_id + 2]);
+            assert_eq!(
+                parse_cm_matrix(content),
+                [w as f32, 0.0, 0.0, h as f32, 0.0, 0.0]
+            );
+        }
+    }
+
+    #[test]
+    fn transparent_pixels_composite_over_white_background() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = RgbaImage::from_raw(
+            3,
+            1,
+            vec![
+                10, 20, 30, 0, // fully transparent -> white
+                255, 0, 0, 128, // semi-transparent red over white
+                12, 34, 56, 255, // opaque
+            ],
+        )
+        .unwrap();
+        let path = write_png(dir.path(), "alpha.png", image);
+
+        let mut pdf = Vec::new();
+        write_to(&[path], &mut pdf).unwrap();
+
+        let objects = parse_pdf_objects(&pdf);
+        assert_eq!(objects.len(), 6);
+        let decoded = decompress_stream(&objects[4]);
+        assert_eq!(decoded, vec![255, 255, 255, 255, 127, 127, 12, 34, 56]);
+    }
+
+    #[test]
+    fn oversized_image_scales_mediabox_to_14400_points() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = RgbaImage::from_pixel(28_800, 2, Rgba([40, 80, 120, 255]));
+        let path = write_png(dir.path(), "wide.png", image);
+
+        let mut pdf = Vec::new();
+        write_to(&[path], &mut pdf).unwrap();
+
+        let objects = parse_pdf_objects(&pdf);
+        assert_eq!(objects.len(), 6);
+        assert_eq!(parse_media_box(&objects[3]), [0.0, 0.0, 14_400.0, 1.0]);
+        assert_eq!(parse_int_entry(&objects[4], "/Width"), 28_800);
+        assert_eq!(parse_int_entry(&objects[4], "/Height"), 2);
+        let content = extract_stream(&objects[5]);
+        assert_eq!(
+            parse_cm_matrix(content),
+            [14_400.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn many_pages_stream_sequentially_with_valid_offsets() {
+        let dir = tempfile::tempdir().unwrap();
+        let page_count = 25usize;
+        let files: Vec<PathBuf> = (0..page_count)
+            .map(|i| {
+                let width = 10 + i as u32;
+                let color = Rgba([(i * 10) as u8, 120, 200, 255]);
+                write_png(
+                    dir.path(),
+                    &format!("page-{i:02}.png"),
+                    RgbaImage::from_pixel(width, 8, color),
+                )
+            })
+            .collect();
+
+        let out_path = dir.path().join("many.pdf");
+        let mut out_file = File::create(&out_path).unwrap();
+        write(&files, &mut out_file).unwrap();
+        drop(out_file);
+
+        let bytes = fs::read(&out_path).unwrap();
+        let objects = parse_pdf_objects(&bytes);
+        assert_eq!(objects.len(), 1 + 2 + page_count * 3);
+        assert_eq!(parse_int_entry(&objects[2], "/Count"), page_count as i32);
+        let expected_kids: Vec<i32> = (0..page_count as i32).map(|i| 3 + i * 3).collect();
+        assert_eq!(parse_kids(&objects[2]), expected_kids);
+        assert_eq!(parse_media_box(&objects[3]), [0.0, 0.0, 10.0, 8.0]);
+        let last_page_id = 3 + (page_count - 1) * 3;
+        assert_eq!(
+            parse_media_box(&objects[last_page_id]),
+            [0.0, 0.0, (10 + page_count - 1) as f32, 8.0]
+        );
+    }
+
+    #[test]
+    fn empty_input_fails_and_combine_remains_atomic() {
+        let mut buf = Vec::new();
+        assert!(matches!(
+            write_to(&[], &mut buf),
+            Err(FliqError::InvalidDimensions)
+        ));
+        assert!(buf.is_empty());
+
+        let dir = tempfile::tempdir().unwrap();
+        let b = write_png(
+            dir.path(),
+            "b.png",
+            RgbaImage::from_pixel(5, 4, Rgba([0, 255, 0, 255])),
+        );
+        let a = write_png(
+            dir.path(),
+            "a.png",
+            RgbaImage::from_pixel(3, 2, Rgba([255, 0, 0, 255])),
+        );
+        let output = crate::documents::combine(vec![b, a]).unwrap();
+        assert_eq!(output, dir.path().join("a.pdf"));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+        let objects = parse_pdf_objects(&fs::read(&output).unwrap());
+        assert_eq!(parse_media_box(&objects[3]), [0.0, 0.0, 3.0, 2.0]);
+        assert_eq!(parse_media_box(&objects[6]), [0.0, 0.0, 5.0, 4.0]);
+
+        let bad_dir = tempfile::tempdir().unwrap();
+        let corrupt = bad_dir.path().join("broken.png");
+        fs::write(&corrupt, b"not a valid png").unwrap();
+        assert!(crate::documents::combine(vec![corrupt]).is_err());
+        assert_eq!(fs::read_dir(bad_dir.path()).unwrap().count(), 1);
+    }
+}

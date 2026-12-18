@@ -43,7 +43,24 @@ pub(crate) fn write_atomic(
     to: Format,
     encode: impl FnOnce(&mut File) -> Result<()>,
 ) -> Result<PathBuf> {
-    publish(input, candidates(input, to), encode)
+    publish(input, candidates(input, to), |file| {
+        encode(file.as_file_mut())
+    })
+}
+
+#[cfg(windows)]
+pub(crate) fn write_media(
+    input: &Path,
+    to: Format,
+    encode: impl FnOnce(&Path) -> Result<()>,
+) -> Result<PathBuf> {
+    publish(input, candidates(input, to), |temp| {
+        encode(temp.path())?;
+        if temp.as_file().metadata()?.len() == 0 {
+            return Err(FliqError::Media("Empty media output".into()));
+        }
+        Ok(())
+    })
 }
 
 pub(crate) fn write_variant(
@@ -58,14 +75,14 @@ pub(crate) fn write_variant(
         .filter(|e| e.to_str().and_then(Format::from_extension_str) == Some(source))
         .unwrap_or_else(|| std::ffi::OsStr::new(source.extension()));
     publish(input, names(input, suffix, ext), |file| {
-        Ok(file.write_all(bytes)?)
+        Ok(file.as_file_mut().write_all(bytes)?)
     })
 }
 
 fn publish(
     input: &Path,
     paths: impl Iterator<Item = PathBuf>,
-    encode: impl FnOnce(&mut File) -> Result<()>,
+    encode: impl FnOnce(&mut NamedTempFile) -> Result<()>,
 ) -> Result<PathBuf> {
     let dir = input
         .parent()
@@ -75,7 +92,7 @@ fn publish(
     // directory supplies the extended path prefix even for a new destination.
     let directory = dir.canonicalize()?;
     let mut temp = NamedTempFile::new_in(&directory)?;
-    encode(temp.as_file_mut())?;
+    encode(&mut temp)?;
     temp.as_file().sync_all()?;
     // On Windows persist_noclobber uses MoveFileEx without REPLACE_EXISTING.
     for path in paths {

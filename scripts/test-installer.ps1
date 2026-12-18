@@ -6,6 +6,15 @@ $app = "$env:LOCALAPPDATA\Programs\fliQ"
 $classes = 'HKCU:\Software\Classes\SystemFileAssociations'
 $uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $extensions = 'webp','png','jpg','jpeg','jfif','gif','bmp','tif','tiff','ico'
+$media = 'mp4','mov','mkv','avi','webm','wav','flac','m4a','ogg','mp3','md','docx','odt','pptx','xlsx','pdf','csv','svg','heic','heif'
+
+$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'fliQ.lnk'
+
+function Assert-SettingsRemoved {
+    if ((Test-Path "$app\fliq-settings.exe") -or (Test-Path $shortcut)) {
+        throw 'Uninstall left Settings or its shortcut behind.'
+    }
+}
 
 function Invoke-SilentSetup([string]$File) {
     $process = Start-Process -FilePath $File -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS' -Wait -PassThru
@@ -15,7 +24,23 @@ function Invoke-SilentSetup([string]$File) {
 function Assert-Installation([string]$Expected) {
     $entries = @(Get-ChildItem $uninstall | Get-ItemProperty | Where-Object DisplayName -Like 'fliQ*')
     if ($entries.Count -ne 1 -or $entries[0].DisplayVersion -ne $Expected) { throw 'Unexpected Apps and Features entry' }
-    foreach ($ext in $extensions) {
+    $expectedExtensions = $extensions
+    if ($Expected -ne "0.0.1-preview") {
+        $expectedExtensions += $media
+        if (!(Test-Path $shortcut)) { throw 'Missing fliQ shortcut.' }
+        $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+        if ($link.TargetPath -ne "$app\fliq-settings.exe") { throw 'Unexpected shortcut target.' }
+        $folder = (New-Object -ComObject Shell.Application).NameSpace((Split-Path $shortcut))
+        if ($folder.ParseName('fliQ.lnk').ExtendedProperty('System.AppUserModel.ID') -cne 'fliQ.fliQ') {
+            throw 'Unexpected shortcut AppUserModelID.'
+        }
+        foreach ($binary in 'fliq.exe','fliqw.exe','fliq-settings.exe') {
+            if ((Get-FileHash "$app\$binary").Hash -ne (Get-FileHash "target\release\$binary").Hash) {
+                throw "Installed $binary differs from the release build."
+            }
+        }
+    }
+    foreach ($ext in $expectedExtensions) {
         if (!(Test-Path "$classes\.$ext\shell\fliQ")) { throw "Missing menu for .$ext" }
     }
 }
@@ -46,6 +71,7 @@ try {
 } finally {
     Invoke-SilentSetup "$app\unins000.exe"
 }
+Assert-SettingsRemoved
 if ((Get-FileHash $config).Hash -ne $settings -or (Get-FileHash $logs).Hash -ne $logHash) {
     throw 'Silent uninstall changed settings or logs'
 }
@@ -64,7 +90,8 @@ try {
 } finally {
     Invoke-SilentSetup "$app\unins000.exe"
 }
+Assert-SettingsRemoved
 if (Test-Path 'HKCU:\Software\Classes\fliq-open') { throw 'Folder action handler left behind' }
-foreach ($ext in $extensions) {
+foreach ($ext in ($extensions + $media)) {
     if (Test-Path "$classes\.$ext\shell\fliQ") { throw "Menu left behind for .$ext" }
 }

@@ -1,4 +1,7 @@
-use crate::{convert::image::ImageOptions, convert::Operation};
+use crate::{
+    convert::image::ImageOptions,
+    convert::{Action, Operation},
+};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::PathBuf, time::Duration};
 
@@ -14,6 +17,7 @@ pub(crate) struct Job {
 }
 
 pub(crate) struct Task {
+    pub group: Vec<PathBuf>,
     pub file: PathBuf,
     pub to: Operation,
     pub opts: ImageOptions,
@@ -32,9 +36,35 @@ impl Queue {
     pub fn push(&mut self, job: Job, now: Duration) {
         self.ready_at = now + DEBOUNCE;
         self.idle_since = now;
+        if job.to == Operation::Action(Action::Combine) {
+            // A modern selection is one job. Classic Explorer may send one
+            // invocation per file, which we join only within the same folder.
+            if let Some(first) = job.files.first() {
+                if job.files.len() == 1 {
+                    if let Some(task) = self
+                        .pending
+                        .iter_mut()
+                        .find(|t| t.to == job.to && t.file.parent() == first.parent())
+                    {
+                        if !task.group.contains(first) {
+                            task.group.push(first.clone());
+                        }
+                        return;
+                    }
+                }
+                self.pending.push(Task {
+                    file: first.clone(),
+                    group: job.files,
+                    to: job.to,
+                    opts: job.opts,
+                });
+            }
+            return;
+        }
         for file in job.files {
             if self.known.insert((file.clone(), job.to)) {
                 self.pending.push(Task {
+                    group: Vec::new(),
                     file,
                     to: job.to,
                     opts: job.opts,
@@ -121,5 +151,40 @@ mod tests {
         assert!(q.can_exit(D::from_secs(10)));
         q.push(job(Format::Jpeg), D::from_secs(11));
         assert_eq!(q.start(D::from_secs(12)).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn combine_groups_single_files_by_folder_and_keeps_multi_file_jobs_separate() {
+        let combine = |files: &[&str]| Job {
+            files: files.iter().map(PathBuf::from).collect(),
+            to: Operation::Action(Action::Combine),
+            opts: ImageOptions::default(),
+        };
+        let mut q = Queue::default();
+        q.push(combine(&[r"C:\a\one.png"]), D::ZERO);
+        q.push(combine(&[r"C:\a\two.jpg"]), D::from_millis(50));
+        q.push(combine(&[r"C:\a\one.png"]), D::from_millis(100));
+        q.push(combine(&[r"C:\b\three.png"]), D::from_millis(150));
+        q.push(
+            combine(&[r"C:\a\four.png", r"C:\a\five.png"]),
+            D::from_millis(200),
+        );
+        let tasks = q.start(D::from_millis(500)).unwrap();
+        assert_eq!(tasks.len(), 3);
+        assert_eq!(
+            tasks[0].group,
+            vec![
+                PathBuf::from(r"C:\a\one.png"),
+                PathBuf::from(r"C:\a\two.jpg"),
+            ]
+        );
+        assert_eq!(tasks[1].group, vec![PathBuf::from(r"C:\b\three.png")]);
+        assert_eq!(
+            tasks[2].group,
+            vec![
+                PathBuf::from(r"C:\a\four.png"),
+                PathBuf::from(r"C:\a\five.png"),
+            ]
+        );
     }
 }

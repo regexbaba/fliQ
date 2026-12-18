@@ -1,14 +1,16 @@
 #requires -Version 5.1
 param(
     [Parameter(Mandatory)][string]$Tag,
-    [string]$Compiler = 'ISCC.exe'
+    [string]$Compiler = 'ISCC.exe',
+    [string]$ShellPackage,
+    [string]$OutputDirectory = 'dist'
 )
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
     $metadata = cargo metadata --locked --no-deps --format-version 1
     if ($LASTEXITCODE -ne 0) { throw 'Unable to read Cargo metadata.' }
-    $version = ($metadata | ConvertFrom-Json).packages[0].version
+    $version = (($metadata | ConvertFrom-Json).packages | Where-Object name -eq 'fliq').version
     if ($Tag -cne "v$version") { throw "Tag $Tag does not match Cargo version $version." }
 
     $changelog = Get-Content -LiteralPath CHANGELOG.md -Raw -Encoding UTF8
@@ -16,7 +18,7 @@ try {
     $notes = [regex]::Match($changelog, $pattern).Groups[1].Value.Trim()
     if (!$notes) { throw "Missing changelog section for $version." }
 
-    $dist = New-Item -ItemType Directory -Force -Path dist
+    $dist = New-Item -ItemType Directory -Force -Path $OutputDirectory
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     [IO.File]::WriteAllText("$dist\release-notes.md", $notes, $utf8)
     $prefix = "fliq-$version"
@@ -29,14 +31,30 @@ try {
         }
     }
 
-    & $Compiler "/DAppVersion=$version" installer\fliq.iss
+    $settings = (Get-Item 'target\release\fliq-settings.exe').VersionInfo
+    if ($settings.ProductVersion -cne $version -or $settings.FileDescription -cne 'fliQ Settings') {
+        throw 'Stale or missing version information in fliq-settings.exe.'
+    }
+    $defines = @("/DAppVersion=$version", "/O$dist")
+    if ($ShellPackage) {
+        $msix = (Get-Item -LiteralPath $ShellPackage).FullName
+        $signature = Get-AuthenticodeSignature -FilePath $msix
+        $publisher = ([xml](Get-Content installer\AppxManifest.xml -Raw)).Package.Identity.Publisher
+        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -cne $publisher -or
+            $signature.SignerCertificate.Issuer -eq $signature.SignerCertificate.Subject) {
+            throw 'The shell MSIX must have a trusted signature matching the publisher.'
+        }
+        $defines += "/DShellPackage=$msix"
+    }
+    & $Compiler @defines installer\fliq.iss
     if ($LASTEXITCODE -ne 0 -or !(Test-Path $setup)) { throw 'Inno Setup failed.' }
 
-    $note = 'Keep both executables together. From this folder run fliq register (PowerShell: .\fliq.exe register). Before moving or deleting this folder, run fliq unregister.'
+    $note = 'Keep all three executables together. Open fliq-settings.exe to change preferences. From this folder run fliq register (PowerShell: .\fliq.exe register). Before moving or deleting this folder, run fliq unregister.'
     [IO.File]::WriteAllText("$dist\PORTABLE.txt", $note, $utf8)
     $media = New-Item -ItemType Directory -Force -Path "$dist\portable\assets"
     Copy-Item -LiteralPath 'assets\logo.png','assets\right-click.gif' -Destination $media -Force
-    Compress-Archive -LiteralPath @('target\release\fliq.exe','target\release\fliqw.exe','README.md','LICENSE','THIRD-PARTY-NOTICES.txt','THIRD_PARTY_LICENSES.md',"$dist\PORTABLE.txt",$media.FullName) -DestinationPath $zip -Force
+    Compress-Archive -LiteralPath @('target\release\fliq.exe','target\release\fliqw.exe','target\release\fliq-settings.exe','README.md','LICENSE','THIRD-PARTY-NOTICES.txt','THIRD_PARTY_LICENSES.md',"$dist\PORTABLE.txt",$media.FullName) -DestinationPath $zip -Force
+    & "$PSScriptRoot\test-portable.ps1" -Archive $zip
     $checksums = foreach ($file in $setup, $zip) {
         $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
         "$hash  $([IO.Path]::GetFileName($file))"

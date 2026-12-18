@@ -1,20 +1,27 @@
-use crate::{convert::image::ImageOptions, log};
+use crate::{convert::image::ImageOptions, error::Result, formats::Format, i18n, log};
 use directories::BaseDirs;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub(crate) struct Config {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
     pub jpeg_quality: u8,
     pub webp_quality: u8,
     pub webp_lossless: bool,
     pub compress_jpeg_quality: u8,
     pub max_threads: usize,
     pub notifications: bool,
+    pub language: String,
+    pub adaptive_ordering: bool,
+    /// Enabled conversion targets per source extension, in menu order.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub formats: BTreeMap<String, Vec<String>>,
 }
 
 impl Default for Config {
@@ -27,26 +34,55 @@ impl Default for Config {
             compress_jpeg_quality: 82,
             max_threads: 0,
             notifications: true,
+            language: "en".into(),
+            adaptive_ordering: true,
+            formats: BTreeMap::new(),
         }
     }
 }
 
+/// The roaming fliQ folder holding config.toml and usage.json.
+///
+/// `APPDATA` wins when set, which also keeps subprocess tests inside their
+/// temporary directory on every platform.
+pub fn config_dir() -> Option<PathBuf> {
+    std::env::var_os("APPDATA")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| BaseDirs::new().map(|d| d.config_dir().to_owned()))
+        .map(|base| base.join("fliQ"))
+}
+
+pub fn path() -> Option<PathBuf> {
+    config_dir().map(|d| d.join("config.toml"))
+}
+
+/// Replace `path` atomically so a crash never leaves a truncated file.
+pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    temp.write_all(data)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
 impl Config {
-    pub(crate) fn load() -> Self {
-        let base = std::env::var_os("APPDATA")
-            .filter(|p| !p.is_empty())
-            .map(std::path::PathBuf::from)
-            .or_else(|| BaseDirs::new().map(|d| d.config_dir().to_owned()));
-        let Some(base) = base else {
+    pub fn load() -> Self {
+        let Some(path) = path() else {
             log::report("warning: roaming configuration directory unavailable, using defaults");
             return Self::default();
         };
-        Self::load_from(&base.join("fliQ/config.toml"), log::report)
+        Self::load_from(&path, log::report)
     }
 
-    fn load_from(dir_path: &Path, mut warn: impl FnMut(&str)) -> Self {
+    pub fn load_from(path: &Path, mut warn: impl FnMut(&str)) -> Self {
         let mut config = Self::default();
-        let data = match read_or_create(dir_path) {
+        let data = match read_or_create(path) {
             Ok(data) => data,
             Err(err) => {
                 warn(&format!(
@@ -64,7 +100,7 @@ impl Config {
             ($key:ident,$ty:ty,$valid:expr) => {
                 if let Some(value) = table.remove(stringify!($key)) {
                     match value.try_into::<$ty>() {
-                        Ok(v) if ($valid)(v) => config.$key = v,
+                        Ok(v) if ($valid)(&v) => config.$key = v,
                         _ => warn(concat!(
                             "warning: invalid ",
                             stringify!($key),
@@ -74,23 +110,91 @@ impl Config {
                 }
             };
         }
-        let quality = |q: u8| (1..=100).contains(&q);
+        let quality = |q: &u8| (1..=100).contains(q);
         read!(jpeg_quality, u8, quality);
-        read!(webp_quality, u8, |q: u8| q <= 100);
+        read!(webp_quality, u8, |q: &u8| *q <= 100);
         read!(compress_jpeg_quality, u8, quality);
-        read!(webp_lossless, bool, |_| true);
-        read!(max_threads, usize, |_| true);
-        read!(notifications, bool, |_| true);
+        read!(webp_lossless, bool, |_: &bool| true);
+        read!(max_threads, usize, |_: &usize| true);
+        read!(notifications, bool, |_: &bool| true);
+        read!(adaptive_ordering, bool, |_: &bool| true);
+        read!(language, String, |code: &String| {
+            let primary = code.trim().split(['-', '_']).next().unwrap_or_default();
+            i18n::SUPPORTED_LOCALES
+                .iter()
+                .any(|l| l.eq_ignore_ascii_case(primary))
+        });
+        config.language = i18n::normalize_locale(&config.language).to_owned();
+        if let Some(value) = table.remove("formats") {
+            match value {
+                toml::Value::Table(formats) => config.formats = read_formats(formats, &mut warn),
+                _ => warn("warning: invalid formats in config.toml, using default"),
+            }
+        }
         config
     }
 
-    pub(crate) fn threads(self, available: usize) -> usize {
+    pub fn save(&self) -> Result<()> {
+        let path = path().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "roaming configuration directory unavailable",
+            )
+        })?;
+        self.save_to(&path)
+    }
+
+    pub fn save_to(&self, path: &Path) -> Result<()> {
+        let data = toml::to_string(self).map_err(io::Error::other)?;
+        write_atomic(path, data.as_bytes())?;
+        Ok(())
+    }
+
+    pub fn threads(&self, available: usize) -> usize {
         if self.max_threads == 0 {
             available
         } else {
             self.max_threads.min(available)
         }
     }
+}
+
+/// Keep valid `extension = ["target", ...]` entries, canonicalized and deduplicated.
+fn read_formats(
+    formats: toml::Table,
+    warn: &mut impl FnMut(&str),
+) -> BTreeMap<String, Vec<String>> {
+    let mut result = BTreeMap::new();
+    for (ext, value) in formats {
+        let Some(source) = Format::from_extension_str(&ext) else {
+            warn(&format!(
+                "warning: unknown extension {ext} in config.toml formats, ignoring"
+            ));
+            continue;
+        };
+        let toml::Value::Array(items) = value else {
+            warn(&format!(
+                "warning: invalid formats.{ext} in config.toml, ignoring"
+            ));
+            continue;
+        };
+        let mut targets: Vec<String> = Vec::new();
+        for item in items {
+            match item.as_str().and_then(Format::from_extension_str) {
+                Some(target) if target != source => {
+                    let target = target.extension().to_owned();
+                    if !targets.contains(&target) {
+                        targets.push(target);
+                    }
+                }
+                _ => warn(&format!(
+                    "warning: invalid target in formats.{ext} in config.toml, ignoring"
+                )),
+            }
+        }
+        result.insert(source.extension().to_owned(), targets);
+    }
+    result
 }
 
 fn read_or_create(path: &Path) -> io::Result<String> {
@@ -123,7 +227,10 @@ mod tests {
         );
         let data = fs::read_to_string(path).unwrap();
         assert!(data.contains("compress_jpeg_quality = 82"));
-        assert_eq!(data.lines().count(), 6);
+        assert!(data.contains("language = \"en\""));
+        assert!(data.contains("adaptive_ordering = true"));
+        assert!(!data.contains("formats"));
+        assert_eq!(data.lines().count(), 8);
         assert_eq!(Config::default().threads(4), 4);
     }
     #[test]
@@ -136,6 +243,8 @@ mod tests {
         assert_eq!(cfg.threads(8), 3);
         assert!(!cfg.notifications);
         assert_eq!(cfg.jpeg_quality, 90);
+        assert_eq!(cfg.language, "en");
+        assert!(cfg.adaptive_ordering);
     }
     #[test]
     fn bad_values_preserve_valid_keys_and_original_file() {
@@ -160,5 +269,89 @@ mod tests {
             Config::default()
         );
         assert_eq!(warnings.len(), 5);
+    }
+    #[test]
+    fn language_and_adaptive_ordering_are_validated() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        for (raw, language) in [
+            ("language = \"TR\"", "tr"),
+            ("language = \"tr-TR\"", "tr"),
+            ("language = \"tr_TR\"", "tr"),
+            ("language = \"en-US\"", "en"),
+        ] {
+            fs::write(&path, raw).unwrap();
+            assert_eq!(
+                Config::load_from(&path, |s| panic!("{s}")).language,
+                language
+            );
+        }
+        let mut warnings = Vec::new();
+        fs::write(
+            &path,
+            "language = \"de\"\nadaptive_ordering = \"yes\"\nnotifications = false",
+        )
+        .unwrap();
+        let cfg = Config::load_from(&path, |s| warnings.push(s.to_owned()));
+        assert_eq!(cfg.language, "en");
+        assert!(cfg.adaptive_ordering);
+        assert!(!cfg.notifications);
+        assert_eq!(warnings.len(), 2);
+        assert!(warnings.iter().any(|w| w.contains("invalid language")));
+        assert!(warnings
+            .iter()
+            .any(|w| w.contains("invalid adaptive_ordering")));
+        fs::write(&path, "language = 7\nadaptive_ordering = false").unwrap();
+        let mut warnings = Vec::new();
+        let cfg = Config::load_from(&path, |s| warnings.push(s.to_owned()));
+        assert_eq!(warnings.len(), 1);
+        assert!(!cfg.adaptive_ordering);
+    }
+    #[test]
+    fn formats_table_is_parsed_and_validated() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(
+            &path,
+            "[formats]\nwebp = [\"ICO\", \"png\", \"jpeg\", \"png\", 5, \"webp\", \"xyz\"]\n\
+             jpeg = []\nnope = [\"png\"]\nmp4 = \"mp3\"\n",
+        )
+        .unwrap();
+        let mut warnings = Vec::new();
+        let cfg = Config::load_from(&path, |s| warnings.push(s.to_owned()));
+        assert_eq!(cfg.formats.len(), 2);
+        assert_eq!(cfg.formats["webp"], ["ico", "png", "jpg"]);
+        assert!(cfg.formats["jpg"].is_empty());
+        // 5, "webp" (self), "xyz", unknown extension, non-array value.
+        assert_eq!(warnings.len(), 5, "{warnings:?}");
+        fs::write(&path, "formats = 3").unwrap();
+        let mut warnings = Vec::new();
+        let cfg = Config::load_from(&path, |s| warnings.push(s.to_owned()));
+        assert!(cfg.formats.is_empty());
+        assert_eq!(warnings.len(), 1);
+    }
+    #[test]
+    fn save_to_roundtrips_atomically() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested/fliQ/config.toml");
+        let mut cfg = Config {
+            language: "tr".into(),
+            adaptive_ordering: false,
+            max_threads: 2,
+            webp_lossless: true,
+            ..Config::default()
+        };
+        cfg.formats
+            .insert("webp".into(), vec!["jpg".into(), "png".into()]);
+        cfg.formats.insert("mp4".into(), Vec::new());
+        cfg.save_to(&path).unwrap();
+        assert_eq!(Config::load_from(&path, |s| panic!("{s}")), cfg);
+        // Overwriting replaces the file and leaves no temporary siblings.
+        Config::default().save_to(&path).unwrap();
+        assert_eq!(
+            Config::load_from(&path, |s| panic!("{s}")),
+            Config::default()
+        );
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     }
 }

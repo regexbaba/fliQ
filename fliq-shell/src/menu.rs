@@ -1,0 +1,709 @@
+use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, HashMap},
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
+use unic_langid::LanguageIdentifier;
+
+const EMBEDDED_FORMATS: &str = include_str!("../../assets/formats.json");
+const EN_FTL: &str = include_str!("../../assets/locales/en/main.ftl");
+const TR_FTL: &str = include_str!("../../assets/locales/tr/main.ftl");
+const ADAPTIVE_THRESHOLD: u64 = 5;
+
+static SPEC: OnceLock<Option<ParsedSpec>> = OnceLock::new();
+#[cfg(test)]
+static VERB_MAP: OnceLock<HashMap<String, Vec<Verb>>> = OnceLock::new();
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Verb {
+    Convert(String),
+    Compress,
+    Strip,
+    Extract,
+    Combine,
+}
+
+impl Verb {
+    #[cfg(test)]
+    pub(crate) fn title(&self) -> String {
+        self.title_for("en")
+    }
+
+    pub(crate) fn title_for(&self, locale: &str) -> String {
+        translate_verb(locale, self)
+    }
+
+    pub(crate) fn args(&self, paths: &[PathBuf]) -> Vec<OsString> {
+        match self {
+            Self::Convert(target) => {
+                let mut args = Vec::with_capacity(paths.len() + 3);
+                args.push(OsString::from("convert"));
+                args.extend(paths.iter().map(|path| path.as_os_str().to_os_string()));
+                args.push(OsString::from("--to"));
+                args.push(OsString::from(target));
+                args
+            }
+            Self::Compress => action_args("compress", paths),
+            Self::Strip => action_args("strip", paths),
+            Self::Combine => action_args("combine-pdf", paths),
+            Self::Extract => action_args("extract-audio", paths),
+        }
+    }
+}
+
+fn action_args(subcommand: &str, paths: &[PathBuf]) -> Vec<OsString> {
+    let mut args = Vec::with_capacity(paths.len() + 1);
+    args.push(OsString::from(subcommand));
+    args.extend(paths.iter().map(|path| path.as_os_str().to_os_string()));
+    args
+}
+
+fn normalize_locale(code: &str) -> &'static str {
+    let primary = code.trim().split(['-', '_']).next().unwrap_or_default();
+    if primary.eq_ignore_ascii_case("tr") {
+        "tr"
+    } else {
+        "en"
+    }
+}
+
+fn translate_verb(locale: &str, verb: &Verb) -> String {
+    let locale = normalize_locale(locale);
+    let lang = locale.parse::<LanguageIdentifier>().unwrap_or_default();
+    let mut bundle = FluentBundle::new(vec![lang]);
+    bundle.set_use_isolating(false);
+    let src = if locale == "tr" { TR_FTL } else { EN_FTL };
+    let resource = FluentResource::try_new(src.to_owned()).unwrap_or_else(|(res, _)| res);
+    let _ = bundle.add_resource(resource);
+
+    let (key, format_arg) = match verb {
+        Verb::Convert(target) => ("menu-convert-to", Some(target.to_ascii_uppercase())),
+        Verb::Compress => ("menu-compress", None),
+        Verb::Strip => ("menu-strip", None),
+        Verb::Combine => ("menu-combine", None),
+        Verb::Extract => ("menu-extract", None),
+    };
+    let Some(pattern) = bundle.get_message(key).and_then(|m| m.value()) else {
+        return key.to_owned();
+    };
+    let mut errors = Vec::new();
+    if let Some(format_name) = format_arg {
+        let mut args = FluentArgs::new();
+        args.set("format", format_name);
+        bundle
+            .format_pattern(pattern, Some(&args), &mut errors)
+            .into_owned()
+    } else {
+        bundle
+            .format_pattern(pattern, None, &mut errors)
+            .into_owned()
+    }
+}
+
+#[derive(Deserialize)]
+struct FormatSpec {
+    version: u32,
+    map: HashMap<String, FormatEntry>,
+    #[serde(default)]
+    aliases: HashMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct FormatEntry {
+    targets: Vec<String>,
+    #[serde(default)]
+    actions: Vec<Action>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Action {
+    Compress,
+    Strip,
+    Extract,
+    Combine,
+}
+
+struct CanonicalEntry {
+    targets: Vec<String>,
+    actions: Vec<Verb>,
+}
+
+struct ParsedSpec {
+    canonical: HashMap<String, CanonicalEntry>,
+    aliases: HashMap<String, String>,
+}
+
+#[derive(Deserialize)]
+#[serde(default)]
+struct UserPrefs {
+    language: String,
+    adaptive_ordering: bool,
+    formats: BTreeMap<String, Vec<String>>,
+}
+
+impl Default for UserPrefs {
+    fn default() -> Self {
+        Self {
+            language: String::from("en"),
+            adaptive_ordering: true,
+            formats: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct UsageCounts {
+    #[serde(default)]
+    counts: HashMap<String, HashMap<String, u64>>,
+}
+
+fn canonical_ext(ext: &str) -> String {
+    match ext
+        .trim()
+        .trim_start_matches('.')
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "jpeg" | "jfif" => String::from("jpg"),
+        "tif" => String::from("tiff"),
+        "heif" => String::from("heic"),
+        other => other.to_owned(),
+    }
+}
+
+fn parse_spec(json: &str) -> Option<ParsedSpec> {
+    let spec: FormatSpec = serde_json::from_str(json).ok()?;
+    if spec.version != 2 {
+        return None;
+    }
+
+    let mut canonical = HashMap::with_capacity(spec.map.len());
+    for (ext, entry) in spec.map {
+        let mut targets = Vec::with_capacity(entry.targets.len());
+        for target in entry.targets {
+            let lower = target.to_ascii_lowercase();
+            if !targets.contains(&lower) {
+                targets.push(lower);
+            }
+        }
+        let mut actions = Vec::with_capacity(entry.actions.len());
+        for action in entry.actions {
+            let verb = match action {
+                Action::Compress => Verb::Compress,
+                Action::Strip => Verb::Strip,
+                Action::Combine => Verb::Combine,
+                Action::Extract => Verb::Extract,
+            };
+            if !actions.contains(&verb) {
+                actions.push(verb);
+            }
+        }
+        canonical.insert(
+            ext.to_ascii_lowercase(),
+            CanonicalEntry { targets, actions },
+        );
+    }
+
+    let mut aliases = HashMap::with_capacity(spec.aliases.len());
+    for (alias, target) in spec.aliases {
+        let alias = alias.to_ascii_lowercase();
+        let target = target.to_ascii_lowercase();
+        if !canonical.contains_key(&alias) && canonical.contains_key(&target) {
+            aliases.insert(alias, target);
+        }
+    }
+
+    Some(ParsedSpec { canonical, aliases })
+}
+
+fn build_map(
+    spec: &ParsedSpec,
+    prefs: Option<&UserPrefs>,
+    usage: Option<&UsageCounts>,
+) -> HashMap<String, Vec<Verb>> {
+    let mut map = HashMap::with_capacity(spec.canonical.len() + spec.aliases.len());
+    let adaptive = prefs.is_none_or(|p| p.adaptive_ordering);
+
+    for (ext, entry) in &spec.canonical {
+        let mut targets = if let Some(custom) = prefs.and_then(|p| p.formats.get(ext)) {
+            let mut filtered = Vec::new();
+            for t in custom {
+                let norm = canonical_ext(t);
+                if entry.targets.contains(&norm) && !filtered.contains(&norm) {
+                    filtered.push(norm);
+                }
+            }
+            filtered
+        } else {
+            entry.targets.clone()
+        };
+
+        if adaptive && targets.len() >= 2 {
+            if let Some(counts) = usage.and_then(|u| u.counts.get(ext)) {
+                let total = counts.values().fold(0u64, |sum, &n| sum.saturating_add(n));
+                if total >= ADAPTIVE_THRESHOLD {
+                    let mut best_idx = 0;
+                    let mut best_count = 0;
+                    for (index, target) in targets.iter().enumerate() {
+                        let count = counts.get(target).copied().unwrap_or(0);
+                        if count > best_count {
+                            best_count = count;
+                            best_idx = index;
+                        }
+                    }
+                    if best_idx > 0 {
+                        let top = targets.remove(best_idx);
+                        targets.insert(0, top);
+                    }
+                }
+            }
+        }
+
+        let mut verbs = Vec::with_capacity(targets.len() + entry.actions.len());
+        for target in targets {
+            verbs.push(Verb::Convert(target));
+        }
+        verbs.extend(entry.actions.iter().cloned());
+        map.insert(ext.clone(), verbs);
+    }
+
+    for (alias, target) in &spec.aliases {
+        if let Some(verbs) = map.get(target).cloned() {
+            map.insert(alias.clone(), verbs);
+        }
+    }
+
+    map
+}
+
+#[cfg(test)]
+fn parse_map(json: &str) -> Option<HashMap<String, Vec<Verb>>> {
+    let spec = parse_spec(json)?;
+    Some(build_map(&spec, None, None))
+}
+
+fn embedded_spec() -> Option<&'static ParsedSpec> {
+    SPEC.get_or_init(|| parse_spec(EMBEDDED_FORMATS)).as_ref()
+}
+
+#[cfg(test)]
+fn verb_map() -> &'static HashMap<String, Vec<Verb>> {
+    VERB_MAP.get_or_init(|| parse_map(EMBEDDED_FORMATS).unwrap_or_default())
+}
+
+fn lookup<'a>(map: &'a HashMap<String, Vec<Verb>>, path: &Path) -> Option<&'a [Verb]> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    map.get(&ext).map(Vec::as_slice)
+}
+
+fn common_with_map(map: &HashMap<String, Vec<Verb>>, paths: &[PathBuf]) -> Vec<Verb> {
+    let Some((first, rest)) = paths.split_first() else {
+        return Vec::new();
+    };
+    let Some(mut verbs) = lookup(map, first).map(|slice| slice.to_vec()) else {
+        return Vec::new();
+    };
+
+    for path in rest {
+        let Some(other) = lookup(map, path) else {
+            return Vec::new();
+        };
+        verbs.retain(|verb| other.contains(verb));
+        if verbs.is_empty() {
+            return verbs;
+        }
+    }
+
+    verbs
+}
+
+fn load_prefs(config_dir: &Path) -> UserPrefs {
+    let Ok(raw) = fs::read_to_string(config_dir.join("config.toml")) else {
+        return UserPrefs::default();
+    };
+    let Ok(table) = toml::from_str::<toml::Table>(raw.trim_start_matches('\u{feff}')) else {
+        return UserPrefs::default();
+    };
+    let mut prefs = UserPrefs::default();
+    if let Some(lang) = table.get("language").and_then(toml::Value::as_str) {
+        prefs.language = normalize_locale(lang).to_owned();
+    }
+    if let Some(adaptive) = table
+        .get("adaptive_ordering")
+        .and_then(toml::Value::as_bool)
+    {
+        prefs.adaptive_ordering = adaptive;
+    }
+    if let Some(formats) = table.get("formats").and_then(toml::Value::as_table) {
+        for (ext, value) in formats {
+            let Some(items) = value.as_array() else {
+                continue;
+            };
+            let list: Vec<String> = items
+                .iter()
+                .filter_map(toml::Value::as_str)
+                .map(canonical_ext)
+                .collect();
+            prefs.formats.insert(canonical_ext(ext), list);
+        }
+    }
+    prefs
+}
+
+fn load_usage(config_dir: &Path) -> UsageCounts {
+    fs::read(config_dir.join("usage.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn default_config_dir() -> Option<PathBuf> {
+    std::env::var_os("APPDATA")
+        .filter(|p| !p.is_empty())
+        .map(|base| PathBuf::from(base).join("fliQ"))
+}
+
+pub(crate) fn common_with_prefs(
+    paths: &[PathBuf],
+    config_dir: Option<&Path>,
+) -> (Vec<Verb>, String) {
+    let Some(spec) = embedded_spec() else {
+        return (Vec::new(), String::from("en"));
+    };
+    let (prefs, usage) = match config_dir {
+        Some(dir) => (load_prefs(dir), load_usage(dir)),
+        None => (UserPrefs::default(), UsageCounts::default()),
+    };
+    let locale = normalize_locale(&prefs.language).to_owned();
+    let map = build_map(spec, Some(&prefs), Some(&usage));
+    let mut verbs = common_with_map(&map, paths);
+    if paths.len() < 2 {
+        verbs.retain(|v| v != &Verb::Combine);
+    }
+    (verbs, locale)
+}
+
+pub(crate) fn common_for_session(paths: &[PathBuf]) -> (Vec<Verb>, String) {
+    let dir = default_config_dir();
+    common_with_prefs(paths, dir.as_deref())
+}
+
+#[cfg(test)]
+pub(crate) fn common(paths: &[PathBuf]) -> Vec<Verb> {
+    common_with_prefs(paths, None).0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn os(items: &[&str]) -> Vec<OsString> {
+        items.iter().copied().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn embedded_map_is_cached_with_all_extensions_and_aliases() {
+        let first = verb_map();
+        let second = verb_map();
+        assert!(std::ptr::eq(first, second));
+        assert_eq!(first.len(), 30);
+        assert_eq!(first.get("jpeg"), first.get("jpg"));
+        assert_eq!(first.get("jfif"), first.get("jpg"));
+        assert_eq!(first.get("tif"), first.get("tiff"));
+    }
+
+    #[test]
+    fn single_file_and_aliases_are_case_insensitive() {
+        let jpg_verbs = vec![
+            Verb::Convert("png".into()),
+            Verb::Convert("webp".into()),
+            Verb::Convert("ico".into()),
+            Verb::Compress,
+            Verb::Strip,
+        ];
+        assert_eq!(common(&[PathBuf::from("photo.JPG")]), jpg_verbs);
+        assert_eq!(common(&[PathBuf::from("photo.jpeg")]), jpg_verbs);
+        assert_eq!(common(&[PathBuf::from("photo.JFIF")]), jpg_verbs);
+
+        assert_eq!(
+            common(&[PathBuf::from("scan.TIF")]),
+            vec![
+                Verb::Convert("png".into()),
+                Verb::Convert("jpg".into()),
+                Verb::Convert("webp".into()),
+            ]
+        );
+        assert_eq!(
+            common(&[PathBuf::from("clip.MP4")]),
+            vec![
+                Verb::Convert("mp3".into()),
+                Verb::Convert("gif".into()),
+                Verb::Convert("webm".into()),
+                Verb::Convert("mov".into()),
+                Verb::Extract,
+            ]
+        );
+    }
+
+    #[test]
+    fn intersection_across_multiple_files() {
+        assert_eq!(
+            common(&[PathBuf::from("a.jpg"), PathBuf::from("b.png")]),
+            vec![
+                Verb::Convert("webp".into()),
+                Verb::Convert("ico".into()),
+                Verb::Compress,
+                Verb::Strip,
+                Verb::Combine,
+            ]
+        );
+        assert_eq!(
+            common(&[PathBuf::from("a.webp"), PathBuf::from("b.png")]),
+            vec![
+                Verb::Convert("jpg".into()),
+                Verb::Convert("ico".into()),
+                Verb::Compress,
+                Verb::Strip,
+                Verb::Combine,
+            ]
+        );
+        assert_eq!(
+            common(&[PathBuf::from("a.mp4"), PathBuf::from("b.mov")]),
+            vec![Verb::Extract]
+        );
+        assert_eq!(
+            common(&[PathBuf::from("a.wav"), PathBuf::from("b.mp3")]),
+            vec![Verb::Convert("ogg".into())]
+        );
+        assert!(common(&[PathBuf::from("a.jpg"), PathBuf::from("b.mp4")]).is_empty());
+    }
+
+    #[test]
+    fn intersection_preserves_first_file_order() {
+        let json = r#"{
+            "version": 2,
+            "map": {
+                "a": { "targets": ["png", "jpg", "webp"], "actions": ["strip", "compress"] },
+                "b": { "targets": ["webp", "png"], "actions": ["compress", "strip"] }
+            },
+            "aliases": { "alt": "b" }
+        }"#;
+        let map = parse_map(json).expect("valid test map");
+
+        assert_eq!(
+            common_with_map(&map, &[PathBuf::from("one.a"), PathBuf::from("two.ALT")]),
+            vec![
+                Verb::Convert("png".into()),
+                Verb::Convert("webp".into()),
+                Verb::Strip,
+                Verb::Compress,
+            ]
+        );
+        assert_eq!(
+            common_with_map(&map, &[PathBuf::from("two.ALT"), PathBuf::from("one.a")]),
+            vec![
+                Verb::Convert("webp".into()),
+                Verb::Convert("png".into()),
+                Verb::Compress,
+                Verb::Strip,
+            ]
+        );
+    }
+
+    #[test]
+    fn unsupported_and_empty_inputs_return_empty() {
+        assert!(common(&[]).is_empty());
+        assert!(common(&[PathBuf::from("notes.txt")]).is_empty());
+        assert!(common(&[PathBuf::from("README")]).is_empty());
+        assert!(common(&[PathBuf::from(r"C:\folder.jpg\README")]).is_empty());
+        assert!(common(&[PathBuf::from("a.jpg"), PathBuf::from("b.txt")]).is_empty());
+        assert!(common(&[PathBuf::from("a.txt"), PathBuf::from("b.jpg")]).is_empty());
+    }
+
+    #[test]
+    fn titles_match_explorer_labels() {
+        assert_eq!(Verb::Convert("png".into()).title(), "Convert to PNG");
+        assert_eq!(Verb::Convert("webp".into()).title(), "Convert to WEBP");
+        assert_eq!(Verb::Compress.title(), "Compress");
+        assert_eq!(Verb::Strip.title(), "Remove location & metadata");
+        assert_eq!(Verb::Combine.title(), "Combine into PDF");
+        assert_eq!(Verb::Extract.title(), "Extract audio");
+    }
+
+    #[test]
+    fn args_pass_all_paths_in_one_command() {
+        let paths = vec![
+            PathBuf::from(r"C:\Photos\first image.jpg"),
+            PathBuf::from(r"C:\Photos\second image.png"),
+        ];
+
+        assert_eq!(
+            Verb::Convert("webp".into()).args(&paths),
+            os(&[
+                "convert",
+                r"C:\Photos\first image.jpg",
+                r"C:\Photos\second image.png",
+                "--to",
+                "webp",
+            ])
+        );
+        assert_eq!(
+            Verb::Compress.args(&paths),
+            os(&[
+                "compress",
+                r"C:\Photos\first image.jpg",
+                r"C:\Photos\second image.png",
+            ])
+        );
+        assert_eq!(
+            Verb::Strip.args(&paths),
+            os(&[
+                "strip",
+                r"C:\Photos\first image.jpg",
+                r"C:\Photos\second image.png",
+            ])
+        );
+        assert_eq!(
+            Verb::Extract.args(&paths),
+            os(&[
+                "extract-audio",
+                r"C:\Photos\first image.jpg",
+                r"C:\Photos\second image.png",
+            ])
+        );
+    }
+
+    #[test]
+    fn documents_svg_heic_and_combine_verbs() {
+        assert_eq!(
+            common(&[PathBuf::from("notes.md")]),
+            vec![
+                Verb::Convert("html".into()),
+                Verb::Convert("pdf".into()),
+                Verb::Convert("docx".into()),
+            ]
+        );
+        for file in ["report.docx", "draft.odt", "slides.pptx"] {
+            assert_eq!(
+                common(&[PathBuf::from(file)]),
+                vec![Verb::Convert("pdf".into())]
+            );
+        }
+        assert_eq!(
+            common(&[PathBuf::from("budget.xlsx")]),
+            vec![
+                Verb::Convert("pdf".into()),
+                Verb::Convert("csv".into()),
+                Verb::Convert("json".into()),
+            ]
+        );
+        assert_eq!(
+            common(&[PathBuf::from("manual.pdf")]),
+            vec![Verb::Convert("png".into()), Verb::Convert("jpg".into())]
+        );
+        assert_eq!(
+            common(&[PathBuf::from("data.csv")]),
+            vec![Verb::Convert("xlsx".into())]
+        );
+
+        let svg_single = vec![
+            Verb::Convert("png".into()),
+            Verb::Convert("jpg".into()),
+            Verb::Convert("ico".into()),
+            Verb::Convert("pdf".into()),
+        ];
+        assert_eq!(common(&[PathBuf::from("logo.svg")]), svg_single);
+        let mut svg_multi = svg_single;
+        svg_multi.push(Verb::Combine);
+        assert_eq!(
+            common(&[PathBuf::from("a.svg"), PathBuf::from("b.svg")]),
+            svg_multi
+        );
+
+        let heic_single = vec![Verb::Convert("jpg".into()), Verb::Convert("png".into())];
+        assert_eq!(common(&[PathBuf::from("photo.heic")]), heic_single);
+        assert_eq!(common(&[PathBuf::from("photo.HEIF")]), heic_single);
+        let mut heic_multi = heic_single;
+        heic_multi.push(Verb::Combine);
+        assert_eq!(
+            common(&[PathBuf::from("a.heic"), PathBuf::from("b.heif")]),
+            heic_multi
+        );
+
+        let mixed = vec![
+            PathBuf::from("a.jpg"),
+            PathBuf::from("b.svg"),
+            PathBuf::from("c.heic"),
+        ];
+        let verbs = common(&mixed);
+        assert_eq!(verbs, vec![Verb::Convert("png".into()), Verb::Combine]);
+        assert_eq!(Verb::Combine.title(), "Combine into PDF");
+        assert_eq!(
+            Verb::Combine.args(&mixed),
+            os(&["combine-pdf", "a.jpg", "b.svg", "c.heic"])
+        );
+    }
+
+    #[test]
+    fn custom_formats_adaptive_ordering_and_turkish_locale() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("config.toml"),
+            "language = \"tr\"\nadaptive_ordering = true\n\n[formats]\nwebp = [\"ico\", \"png\", \"jpg\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("usage.json"),
+            r#"{"counts":{"webp":{"jpg":5,"png":1}}}"#,
+        )
+        .unwrap();
+
+        let (verbs, locale) = common_with_prefs(&[PathBuf::from("pic.webp")], Some(dir.path()));
+        assert_eq!(locale, "tr");
+        assert_eq!(
+            verbs,
+            vec![
+                Verb::Convert("jpg".into()),
+                Verb::Convert("ico".into()),
+                Verb::Convert("png".into()),
+                Verb::Compress,
+                Verb::Strip,
+            ]
+        );
+        for (verb, expected) in [
+            (Verb::Convert("png".into()), "PNG biçimine dönüştür"),
+            (Verb::Compress, "Sıkıştır"),
+            (Verb::Strip, "Konum ve meta verileri kaldır"),
+            (Verb::Combine, "PDF olarak birleştir"),
+            (Verb::Extract, "Sesi ayıkla"),
+        ] {
+            let label = verb.title_for(&locale);
+            assert_eq!(label, expected);
+            assert!(!label.contains(['\u{2068}', '\u{2069}']));
+        }
+
+        // Turning adaptive ordering off restores the user's explicit config order.
+        fs::write(
+            dir.path().join("config.toml"),
+            "language = \"en\"\nadaptive_ordering = false\n\n[formats]\nwebp = [\"ico\", \"png\", \"jpg\"]\n",
+        )
+        .unwrap();
+        let (verbs, locale) = common_with_prefs(&[PathBuf::from("pic.webp")], Some(dir.path()));
+        assert_eq!(locale, "en");
+        assert_eq!(
+            verbs,
+            vec![
+                Verb::Convert("ico".into()),
+                Verb::Convert("png".into()),
+                Verb::Convert("jpg".into()),
+                Verb::Compress,
+                Verb::Strip,
+            ]
+        );
+    }
+}

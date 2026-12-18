@@ -1,8 +1,48 @@
 # Changelog
 
-All notable changes to fliQ are documented here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+Project changes to fliQ are documented here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
+
+## [0.2.0-preview.1] - 2026-12-18
+
+This Windows x64 preview includes the latest conversion engine and the new Settings window. Choose the installer for the Explorer menu or extract the portable ZIP and run `.\fliq.exe register` from that folder. Keep all three executables together.
+
+### Before installing
+
+- This is an unsigned preview. Verify the download against `SHA256SUMS.txt`. The [stable v0.1.0 release](https://github.com/regexbaba/fliQ/releases/tag/v0.1.0) remains available.
+- On Windows 11, use **Show more options**. The production-signed modern menu is not included.
+- Settings requires WebView2. Some conversions require optional downloads, codecs, Pandoc or LibreOffice. See the [requirements](https://github.com/regexbaba/fliQ/blob/v0.2.0-preview.1/README.md).
+- Clean Windows 10 and 11 desktop checks, interactive notifications, OneDrive sync and some external converters remain pending. Linux and macOS integrations are experimental and provided as source only.
+
+### Added
+
+- Windows 11 modern Explorer context menu shell extension (`fliq-shell`, `IExplorerCommand` with sparse MSIX identity package) alongside the classic HKCU registry fallback.
+- Video and audio conversion pipeline (`mkv`, `mp4`, `mov`, `avi`, `webm`, `wav`, `flac`, `m4a`, `ogg`, `mp3`) via an on-demand SHA-256-verified FFmpeg build, including lossless remuxing, hardware-accelerated H.264 with OpenH264 fallback, palette-based GIF export, `extract-audio`, and toast cancellation.
+- Document, PDF, spreadsheet, SVG, and HEIC conversions (`md`, `docx`, `odt`, `pptx`, `xlsx`, `csv`, `pdf`, `svg`, `heic`/`heif`), built-in `csv`/`xlsx`/`json` and `resvg` SVG rendering, on-demand hash-verified PDFium page export, external Pandoc and LibreOffice integration with 120-second process-tree timeout, Windows WIC HEIC decoding, and multi-image `combine-pdf`.
+- `fliq-settings` Tauri 2 desktop Settings app for editing `config.toml` (quality sliders, per-extension enabled format toggles and drag-to-reorder, notifications, adaptive ordering, EN/TR language switcher, and Re-register menu).
+- Local adaptive menu ordering stored in `usage.json` next to `config.toml` (zero telemetry), promoting the most-used target to the top after 5 conversions per source extension and toggleable via `adaptive_ordering`.
+- Fluent (`fluent-bundle`) localization in English (`en`) and Turkish (`tr`) for context menus and the Settings UI, configured via `language` in `config.toml`.
+- macOS Finder integration via `fliq register` / `fliq unregister` generating `FliqManaged` Finder Quick Action `.workflow` bundles in `~/Library/Services`, with architectural rationale in [ADR 0001](https://github.com/regexbaba/fliQ/blob/v0.2.0-preview.1/docs/adr/0001-macos-finder-integration.md).
+- Linux file manager integration via `fliq register` / `fliq unregister` for Nautilus scripts, KDE Plasma / Dolphin service menus (`.desktop`), and Nemo actions (`.nemo_action`), plus `.deb`, AppImage, and Flatpak packaging scripts and manifests under `packaging/linux/`.
+- Linux cross-platform clippy and test CI job in `.github/workflows/ci.yml`.
+- Windows WebView2 and portable conversion tests, native Linux and macOS menu checks, and the [phase 10.5 verification record](https://github.com/regexbaba/fliQ/blob/v0.2.0-preview.1/docs/qa-phase-10.5.md).
+
+### Changed
+
+- Align workspace versions, Windows package metadata and download links for v0.2.0-preview.1.
+- Include Settings in Windows installer, portable and developer builds. The Start shortcut opens Settings. Audit all three workspace members and include source links for the five approved MPL-2.0 dependencies.
+- Default Linux packages to CLI builds. Debian and AppImage accept an explicitly selected Settings binary.
+- Reduce development and test build size by limiting debug information for workspace crates and omitting it for third-party crates. Ignore generated Tauri schemas, document the cleanup procedure and require updates to this log. Cleared the local Cargo build directory after verification while retaining packaged builds in `dist/`.
+- Stream XLSX output to the temporary file and serialize spreadsheet JSON one row at a time. Remove redundant CSV buffering. Verified byte-identical JSON and CSV exports against the phase 10.5 build on a 10,000-row sheet.
+- Reuse WebP input bytes during compression and write the encoded buffer directly. Skip unnecessary RGBA conversion for opaque JPEG inputs and share white compositing with PDF export.
+- Parse extensions using the existing format aliases and reuse an open file for signature, SVG and Office checks. Extend regression tests for aliases, long SVG prologues and transparency.
+
+### Fixed
+
+- Preserve disabled targets when resetting menu order and translate the remaining Turkish settings labels.
+- Protect existing Finder workflows and Linux launchers during registration and cleanup. Pass file names as separate arguments and omit unsupported Windows-only actions on Unix.
+- Keep adaptive menu updates local to registered installations and count conversions using the detected source format.
 
 ## [0.1.0] - 2026-12-17
 
