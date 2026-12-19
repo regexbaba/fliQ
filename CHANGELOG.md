@@ -16,6 +16,7 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ### Tests
 
+- Retry WebView2 port reads during startup when the file is locked or only partially written. Cover transient locks, incomplete lines, fallback paths and unexpected I/O errors.
 - Isolate the Unix menu test executable from the configuration directory to avoid a name collision on case-insensitive macOS volumes.
 - Enable WebView2 loopback debugging for fliq-settings.exe during the hosted Windows CI test, remove the temporary override afterward, and report process and profile diagnostics on startup timeout.
 

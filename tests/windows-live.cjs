@@ -18,6 +18,33 @@ function profile(t) {
   return { env, cwd, windowsHide: true };
 }
 
+// WebView2 may publish the file before releasing its write lock. Read the
+// port inside the retry loop, only after the first line is complete.
+function readDebugPort(candidates, read = fs.readFileSync) {
+  for (const file of candidates) {
+    try {
+      const match = /^(\d{1,5})\r?\n/.exec(read(file, "utf8"));
+      if (match && Number(match[1]) > 0 && Number(match[1]) <= 65535) {
+        return Number(match[1]);
+      }
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "EBUSY") throw error;
+    }
+  }
+  return null;
+}
+
+test("WebView2 port discovery tolerates startup locks and incomplete writes", () => {
+  const candidates = ["profile", "fallback"];
+  const fail = code => { throw Object.assign(new Error(code), { code }); };
+  const reads = [() => fail("ENOENT"), () => fail("EBUSY"), () => "493", () => "49321\r\n/devtools/browser/id"];
+  const read = file => file === "profile" ? reads.shift()() : fail("ENOENT");
+  for (let i = 0; i < 3; i++) assert.equal(readDebugPort(candidates, read), null);
+  assert.equal(readDebugPort(candidates, read), 49321);
+  assert.equal(readDebugPort(candidates, file => file === "profile" ? "65536\n" : "9222\n"), 9222);
+  assert.throws(() => readDebugPort(candidates, () => fail("EIO")), { code: "EIO" });
+});
+
 async function settings(options, check) {
   const folder = fs.mkdtempSync(join(options.cwd, "webview-"));
   const app = spawn(join(bin, "fliq-settings.exe"), [], {
@@ -28,14 +55,14 @@ async function settings(options, check) {
   let browser;
   try {
     const candidates = [join(folder, "EBWebView", "DevToolsActivePort"), join(folder, "DevToolsActivePort")];
-    let portFile;
+    let port;
     for (let i = 0; i < 600; i++) {
-      portFile = candidates.find(file => fs.existsSync(file) && fs.statSync(file).size > 0);
-      if (portFile) break;
+      port = readDebugPort(candidates);
+      if (port !== null) break;
       assert.equal(app.exitCode, null, "Settings exited during startup");
       await delay(100);
     }
-    if (!portFile) {
+    if (port === null) {
       // Inspect the isolated profile and this app's children before cleanup.
       let runtime = "unknown";
       try {
@@ -50,8 +77,6 @@ async function settings(options, check) {
         `Runtime children: ${runtime}, profile/EBWebView entry counts: ${profileState.join("/")}, ` +
         `port files present: ${candidates.map(file => fs.existsSync(file)).join("/")}`);
     }
-    const port = Number(fs.readFileSync(portFile, "utf8").split("\n")[0]);
-    assert.ok(port > 0 && port <= 65535);
     browser = await chromium.connectOverCDP("http://127.0.0.1:" + port, { timeout: 15000 });
     const context = browser.contexts()[0];
     const page = context.pages()[0] || await context.waitForEvent("page", { timeout: 15000 });
