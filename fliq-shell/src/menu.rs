@@ -20,6 +20,12 @@ static VERB_MAP: OnceLock<HashMap<String, Vec<Verb>>> = OnceLock::new();
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Verb {
+    CompressVideo,
+    FitVideo,
+    MergePdf,
+    SplitPdf,
+    ExtractPages,
+
     Convert(String),
     Compress,
     Resize,
@@ -49,6 +55,11 @@ impl Verb {
                 args.push(OsString::from(target));
                 args
             }
+            Self::CompressVideo => action_args("compress-video", paths),
+            Self::FitVideo => action_args("fit-video", paths),
+            Self::MergePdf => action_args("merge-pdf", paths),
+            Self::SplitPdf => action_args("split-pdf", paths),
+            Self::ExtractPages => action_args("extract-pages", paths),
             Self::Compress => action_args("compress", paths),
             Self::Resize => action_args("resize", paths),
             Self::FitSize => action_args("fit-size", paths),
@@ -86,6 +97,11 @@ fn translate_verb(locale: &str, verb: &Verb) -> String {
 
     let (key, format_arg) = match verb {
         Verb::Convert(target) => ("menu-convert-to", Some(target.to_ascii_uppercase())),
+        Verb::CompressVideo => ("menu-compress-video", None),
+        Verb::FitVideo => ("menu-fit-video", None),
+        Verb::MergePdf => ("menu-merge-pdf", None),
+        Verb::SplitPdf => ("menu-split-pdf", None),
+        Verb::ExtractPages => ("menu-extract-pages", None),
         Verb::Compress => ("menu-compress", None),
         Verb::Resize => ("menu-resize", None),
         Verb::FitSize => ("menu-fit-size", None),
@@ -128,6 +144,17 @@ struct FormatEntry {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Action {
+    #[serde(rename = "compress-video")]
+    CompressVideo,
+    #[serde(rename = "fit-video")]
+    FitVideo,
+    #[serde(rename = "merge-pdf")]
+    MergePdf,
+    #[serde(rename = "split-pdf")]
+    SplitPdf,
+    #[serde(rename = "extract-pages")]
+    ExtractPages,
+
     Compress,
     Resize,
     #[serde(rename = "fit-size")]
@@ -203,6 +230,11 @@ fn parse_spec(json: &str) -> Option<ParsedSpec> {
         let mut actions = Vec::with_capacity(entry.actions.len());
         for action in entry.actions {
             let verb = match action {
+                Action::CompressVideo => Verb::CompressVideo,
+                Action::FitVideo => Verb::FitVideo,
+                Action::MergePdf => Verb::MergePdf,
+                Action::SplitPdf => Verb::SplitPdf,
+                Action::ExtractPages => Verb::ExtractPages,
                 Action::Compress => Verb::Compress,
                 Action::Resize => Verb::Resize,
                 Action::FitSize => Verb::FitSize,
@@ -394,7 +426,7 @@ pub(crate) fn common_with_prefs(
     let map = build_map(spec, Some(&prefs), Some(&usage));
     let mut verbs = common_with_map(&map, paths);
     if paths.len() < 2 {
-        verbs.retain(|v| v != &Verb::Combine);
+        verbs.retain(|v| !matches!(v, Verb::Combine | Verb::MergePdf));
     }
     (verbs, locale)
 }
@@ -459,7 +491,33 @@ mod tests {
                 Verb::Convert("webm".into()),
                 Verb::Convert("mov".into()),
                 Verb::Extract,
+                Verb::CompressVideo,
+                Verb::FitVideo,
             ]
+        );
+    }
+
+    #[test]
+    fn pdf_menu_groups_multiple_inputs_and_passes_arguments() {
+        let files = [PathBuf::from("first file.pdf"), PathBuf::from("second.pdf")];
+        assert_eq!(
+            common(&files),
+            vec![
+                Verb::Convert("png".into()),
+                Verb::Convert("jpg".into()),
+                Verb::MergePdf,
+                Verb::SplitPdf,
+                Verb::ExtractPages
+            ]
+        );
+        assert_eq!(
+            Verb::MergePdf.args(&files),
+            os(&["merge-pdf", "first file.pdf", "second.pdf"])
+        );
+        assert_eq!(Verb::SplitPdf.title_for("tr"), "PDF dosyasını böl");
+        assert_eq!(
+            Verb::FitVideo.title_for("tr"),
+            "Videoyu hedef boyuta sıkıştır"
         );
     }
 
@@ -491,7 +549,7 @@ mod tests {
         );
         assert_eq!(
             common(&[PathBuf::from("a.mp4"), PathBuf::from("b.mov")]),
-            vec![Verb::Extract]
+            vec![Verb::Extract, Verb::CompressVideo, Verb::FitVideo]
         );
         assert_eq!(
             common(&[PathBuf::from("a.wav"), PathBuf::from("b.mp3")]),
@@ -621,7 +679,12 @@ mod tests {
         );
         assert_eq!(
             common(&[PathBuf::from("manual.pdf")]),
-            vec![Verb::Convert("png".into()), Verb::Convert("jpg".into())]
+            vec![
+                Verb::Convert("png".into()),
+                Verb::Convert("jpg".into()),
+                Verb::SplitPdf,
+                Verb::ExtractPages
+            ]
         );
         assert_eq!(
             common(&[PathBuf::from("data.csv")]),

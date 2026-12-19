@@ -288,6 +288,18 @@ input[type="range"] {
   user-select: text;
 }
 
+.media-heading {
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-strong);
+  font-size: 14px;
+}
+
+#video-quality {
+  font-family: inherit;
+  text-align: left;
+}
+
 .number-input.image-limit {
   width: 146px;
   flex-shrink: 0;

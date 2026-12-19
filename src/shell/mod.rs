@@ -61,7 +61,8 @@ fn parse(json: &str) -> Result<(BTreeMap<String, Menu>, Aliases)> {
         }
         if entry.actions.iter().any(|action| match action {
             Action::Combine => !source.is_picture(),
-            Action::Extract => !source.is_video(),
+            Action::Extract | Action::CompressVideo | Action::FitVideo => !source.is_video(),
+            Action::MergePdf | Action::SplitPdf | Action::ExtractPages => source != Format::Pdf,
             Action::Compress | Action::Strip | Action::Resize | Action::FitSize => {
                 !matches!(source, Format::Jpeg | Format::Webp | Format::Png)
             }
@@ -514,7 +515,15 @@ mod tests {
                     ]
                 );
             } else if Format::from_extension_str(ext).unwrap().is_video() {
-                assert_eq!(entry.actions, [Action::Extract]);
+                assert_eq!(
+                    entry.actions,
+                    [Action::Extract, Action::CompressVideo, Action::FitVideo]
+                );
+            } else if ext == "pdf" {
+                assert_eq!(
+                    entry.actions,
+                    [Action::MergePdf, Action::SplitPdf, Action::ExtractPages]
+                );
             } else if Format::from_extension_str(ext).unwrap().is_picture() {
                 assert_eq!(entry.actions, [Action::Combine]);
             } else {

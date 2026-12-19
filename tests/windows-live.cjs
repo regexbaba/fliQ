@@ -102,6 +102,9 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
     const original = fs.readFileSync(config, "utf8");
     await page.locator("#resize").fill("%50");
     await page.locator("#target-kb").fill("500");
+    await page.locator("#video-quality").selectOption("high");
+    await page.locator("#video-kb").fill("5000");
+    await page.locator("#pdf-pages").fill("1, 3-5");
     await page.locator("#jpeg-quality").fill("89");
     assert.equal(await page.locator("#jpeg-quality-value").textContent(), "89");
     await page.locator('label[for="notifications"]').click();
@@ -134,6 +137,9 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
     assert.equal(await page.title(), "fliQ Ayarları");
     assert.equal(await page.locator("#resize").inputValue(), "50%");
     assert.equal(await page.locator("#target-kb").inputValue(), "500");
+    assert.equal(await page.locator("#video-quality").inputValue(), "high");
+    assert.equal(await page.locator("#video-kb").inputValue(), "5000");
+    assert.equal(await page.locator("#pdf-pages").inputValue(), "1,3-5");
     assert.equal(await page.locator("#jpeg-quality").inputValue(), "89");
     assert.equal(await page.locator("#notifications").isChecked(), false);
     assert.equal(await page.locator("#max-threads").inputValue(), "2");

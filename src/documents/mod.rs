@@ -1,3 +1,4 @@
+pub(crate) mod edit;
 mod external;
 mod heif;
 mod pdf;

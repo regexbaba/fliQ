@@ -1,3 +1,4 @@
+pub(crate) mod compress;
 pub(crate) mod manager;
 mod plan;
 
@@ -106,13 +107,7 @@ fn execute(
     Ok(())
 }
 
-pub(crate) fn convert(
-    input: &Path,
-    to: Format,
-    notifications: Option<bool>,
-) -> Result<(PathBuf, bool)> {
-    let pack = manager::get(notifications.is_some())?;
-    let absolute = std::path::absolute(input)?;
+fn probe_input(pack: &manager::Pack, absolute: &Path) -> Result<plan::Probe> {
     let probe = pack
         .command("ffprobe.exe")
         .args([
@@ -126,7 +121,7 @@ pub(crate) fn convert(
             "file",
             "-i",
         ])
-        .arg(&absolute)
+        .arg(absolute)
         .output()?;
     if !probe.status.success() {
         return Err(FliqError::Media(format!(
@@ -134,7 +129,17 @@ pub(crate) fn convert(
             String::from_utf8_lossy(&probe.stderr).trim()
         )));
     }
-    let info = plan::probe(&probe.stdout)?;
+    plan::probe(&probe.stdout)
+}
+
+pub(crate) fn convert(
+    input: &Path,
+    to: Format,
+    notifications: Option<bool>,
+) -> Result<(PathBuf, bool)> {
+    let pack = manager::get(notifications.is_some())?;
+    let absolute = std::path::absolute(input)?;
+    let info = probe_input(pack, &absolute)?;
     let plans = plan::plans(&info, to, encoders(pack)?)?;
     let mut progress = MediaProgress::new(
         &input.file_name().unwrap_or_default().to_string_lossy(),

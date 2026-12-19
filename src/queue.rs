@@ -23,17 +23,24 @@ pub(crate) struct Task {
     pub opts: ImageOptions,
 }
 
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 enum Request {
     Resize(crate::convert::size::Resize),
     FitSize(u32),
+    Pages(String),
+    Video(crate::config::VideoQuality, Option<u32>),
     Other(Operation),
 }
 
-fn request(to: Operation, opts: ImageOptions) -> Request {
+fn request(to: Operation, opts: &ImageOptions) -> Request {
     match to {
         Operation::Action(Action::Resize) => Request::Resize(opts.resize),
         Operation::Action(Action::FitSize) => Request::FitSize(opts.target_kb),
+        Operation::Action(Action::ExtractPages) => Request::Pages(opts.pdf_pages.clone()),
+        Operation::Action(Action::CompressVideo) => Request::Video(opts.video_quality, None),
+        Operation::Action(Action::FitVideo) => {
+            Request::Video(opts.video_quality, Some(opts.video_target_kb))
+        }
         _ => Request::Other(to),
     }
 }
@@ -51,7 +58,10 @@ impl Queue {
     pub fn push(&mut self, job: Job, now: Duration) {
         self.ready_at = now + DEBOUNCE;
         self.idle_since = now;
-        if job.to == Operation::Action(Action::Combine) {
+        if matches!(
+            job.to,
+            Operation::Action(Action::Combine | Action::MergePdf)
+        ) {
             // A modern selection is one job. Classic Explorer may send one
             // invocation per file, which we join only within the same folder.
             if let Some(first) = job.files.first() {
@@ -71,18 +81,21 @@ impl Queue {
                     file: first.clone(),
                     group: job.files,
                     to: job.to,
-                    opts: job.opts,
+                    opts: job.opts.clone(),
                 });
             }
             return;
         }
         for file in job.files {
-            if self.known.insert((file.clone(), request(job.to, job.opts))) {
+            if self
+                .known
+                .insert((file.clone(), request(job.to, &job.opts)))
+            {
                 self.pending.push(Task {
                     group: Vec::new(),
                     file,
                     to: job.to,
-                    opts: job.opts,
+                    opts: job.opts.clone(),
                 });
             }
         }
@@ -96,7 +109,7 @@ impl Queue {
         self.running.extend(
             tasks
                 .iter()
-                .map(|t| (t.file.clone(), request(t.to, t.opts))),
+                .map(|t| (t.file.clone(), request(t.to, &t.opts))),
         );
         Some(tasks)
     }
@@ -138,6 +151,21 @@ mod tests {
             to: Operation::Convert(to),
             opts: ImageOptions::default(),
         }
+    }
+
+    #[test]
+    fn pdf_and_video_jobs_respect_distinct_settings() {
+        let mut queue = Queue::default();
+        for (pages, kb) in [("1", 5000), ("3,1", 25000), ("1", 5000)] {
+            for action in [Action::ExtractPages, Action::FitVideo] {
+                let mut j = job(Format::Pdf);
+                j.to = Operation::Action(action);
+                j.opts.pdf_pages = pages.into();
+                j.opts.video_target_kb = kb;
+                queue.push(j, D::ZERO);
+            }
+        }
+        assert_eq!(queue.start(D::from_secs(1)).unwrap().len(), 4);
     }
 
     #[test]

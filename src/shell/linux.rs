@@ -142,7 +142,10 @@ fn kde_entry(exe: &str, all: &[Item], translator: &Translator) -> String {
 }
 
 fn nemo_action(exe: &str, item: &Item, translator: &Translator) -> String {
-    let selection = if item.operation == Operation::Action(Action::Combine) {
+    let selection = if matches!(
+        item.operation,
+        Operation::Action(Action::Combine | Action::MergePdf)
+    ) {
         "m"
     } else {
         "any"

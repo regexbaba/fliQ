@@ -6,6 +6,9 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ### Added
 
+- Compress videos to H.264 MP4 on Windows with three quality levels or a measured decimal KB limit. Preserve optional audio and publish only qualifying outputs without overwriting source files.
+- Merge PDF files, split into individual pages and extract ordered page ranges through the shared PDFium engine. Stage outputs and preserve existing files and directories.
+- Add video and PDF commands to the CLI, compatible shell menus and bilingual Settings. Update the generated format table and test batch dispatch, menu visibility, presets, size budgeting, real H.264/AAC output, PDF page order, collisions and settings persistence.
 - Resize static JPEG, PNG and WebP images by percentage or bounding box and fit them to a decimal KB limit with measured output sizes, bounded quality and resolution, and collision-safe sibling files.
 - Expose both commands in the CLI, classic and modern shell menus, and English and Turkish Settings. Keep distinct size requests separate in the worker queue.
 - Refresh the generated format table and cover image limits, menu dispatch, queue behavior and Settings persistence in tests.

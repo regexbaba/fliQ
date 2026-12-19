@@ -8,6 +8,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, clap::ValueEnum,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoQuality {
+    Small,
+    #[default]
+    Balanced,
+    High,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -15,6 +26,9 @@ pub struct Config {
     pub webp_quality: u8,
     pub webp_lossless: bool,
     pub resize: String,
+    pub video_quality: crate::config::VideoQuality,
+    pub video_target_kb: u32,
+    pub pdf_pages: String,
     pub target_kb: u32,
     pub compress_jpeg_quality: u8,
     pub max_threads: usize,
@@ -34,6 +48,9 @@ impl Default for Config {
             webp_quality: image.webp_quality,
             webp_lossless: image.webp_lossless,
             resize: image.resize.to_string(),
+            video_quality: image.video_quality,
+            video_target_kb: image.video_target_kb,
+            pdf_pages: image.pdf_pages,
             target_kb: image.target_kb,
             compress_jpeg_quality: 82,
             max_threads: 0,
@@ -121,6 +138,11 @@ impl Config {
         read!(resize, String, |s: &String| s
             .parse::<crate::convert::size::Resize>()
             .is_ok());
+        read!(video_quality, VideoQuality, |_: &VideoQuality| true);
+        read!(video_target_kb, u32, |v: &u32| (1..=10_000_000).contains(v));
+        read!(pdf_pages, String, |v: &String| {
+            crate::documents::edit::ranges(v, 65535).is_ok()
+        });
         read!(target_kb, u32, |v: &u32| (1..=1_000_000).contains(v));
         if let Ok(size) = config.resize.parse::<crate::convert::size::Resize>() {
             config.resize = size.to_string();
@@ -243,7 +265,7 @@ mod tests {
         assert!(!data.contains("formats"));
         assert!(data.contains("target_kb = 1000"));
         assert!(data.contains("resize = \"1920x1080\""));
-        assert_eq!(data.lines().count(), 10);
+        assert_eq!(data.lines().count(), 13);
         assert_eq!(Config::default().threads(4), 4);
     }
     #[test]

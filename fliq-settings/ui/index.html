@@ -140,6 +140,33 @@
               </label>
             </div>
 
+            <h2 class="media-heading" data-i18n="ui-media-tools">Video &amp; PDF</h2>
+            <div class="number-row">
+              <div class="field-copy"><label for="video-quality" data-i18n="ui-video-quality">Video quality</label></div>
+              <select id="video-quality" class="number-input image-limit">
+                <option value="small" data-i18n="ui-small">Small file</option>
+                <option value="balanced" data-i18n="ui-balanced" selected>Balanced</option>
+                <option value="high" data-i18n="ui-high">High quality</option>
+              </select>
+            </div>
+            <div class="number-row">
+              <div class="field-copy">
+                <label for="video-kb" data-i18n="ui-video-kb">Video limit (KB)</label>
+                <p class="field-hint" id="video-hint" data-i18n="ui-video-hint">25,000 KB = 25 MB</p>
+              </div>
+              <input id="video-kb" class="number-input image-limit" type="number" min="1" max="10000000" required list="video-limits" aria-describedby="video-hint" />
+              <datalist id="video-limits">
+                <option value="5000">5 MB</option><option value="10000">10 MB</option><option value="25000">25 MB</option><option value="50000">50 MB</option>
+              </datalist>
+            </div>
+            <div class="number-row">
+              <div class="field-copy">
+                <label for="pdf-pages" data-i18n="ui-pdf-pages">PDF pages to extract</label>
+                <p class="field-hint" id="pdf-hint" data-i18n="ui-pdf-hint">Example 1,3-5. Numbering starts at 1.</p>
+              </div>
+              <input id="pdf-pages" class="number-input image-limit" required maxlength="1024" aria-describedby="pdf-hint" />
+            </div>
+
             <div class="behavior-actions">
               <button type="button" id="clear-usage-btn" class="btn btn-subtle">
                 <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

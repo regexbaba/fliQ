@@ -34,6 +34,37 @@ pub enum Command {
         #[arg(required = true, num_args = 1..)]
         files: Vec<PathBuf>,
     },
+    /// Compress video.
+    CompressVideo {
+        #[arg(long, value_enum)]
+        quality: Option<crate::config::VideoQuality>,
+        #[arg(required=true,num_args=1..)]
+        files: Vec<PathBuf>,
+    },
+    /// Fit video to size.
+    FitVideo {
+        #[arg(long,value_parser=clap::value_parser!(u32).range(1..=10_000_000))]
+        kb: Option<u32>,
+        #[arg(required=true,num_args=1..)]
+        files: Vec<PathBuf>,
+    },
+    /// Merge PDFs.
+    MergePdf {
+        #[arg(required=true,num_args=1..)]
+        files: Vec<PathBuf>,
+    },
+    /// Split PDF.
+    SplitPdf {
+        #[arg(required=true,num_args=1..)]
+        files: Vec<PathBuf>,
+    },
+    /// Extract PDF pages.
+    ExtractPages {
+        #[arg(long, value_name = "1,3-5")]
+        pages: Option<String>,
+        #[arg(required=true,num_args=1..)]
+        files: Vec<PathBuf>,
+    },
     /// Remove location and metadata without re-encoding image pixels.
     Strip {
         #[arg(required = true, num_args = 1..)]

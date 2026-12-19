@@ -14,10 +14,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ImageOptions {
     pub resize: super::size::Resize,
+    pub video_quality: crate::config::VideoQuality,
+    pub video_target_kb: u32,
+    pub pdf_pages: String,
     pub target_kb: u32,
     pub jpeg_quality: u8,
     pub webp_quality: u8,
@@ -28,6 +31,9 @@ impl Default for ImageOptions {
     fn default() -> Self {
         Self {
             resize: Default::default(),
+            video_quality: Default::default(),
+            video_target_kb: 25000,
+            pdf_pages: "1".into(),
             target_kb: 1000,
             jpeg_quality: 90,
             webp_quality: 85,

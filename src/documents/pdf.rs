@@ -224,13 +224,7 @@ fn pdf_error(e: impl std::fmt::Display) -> FliqError {
 // this lock. Failures are never stored, so a cancelled download can retry.
 static ENGINE: Mutex<Option<Pdfium>> = Mutex::new(None);
 
-fn render(
-    input: &Path,
-    to: Format,
-    opts: &ImageOptions,
-    windowed: bool,
-    stage: &Path,
-) -> Result<()> {
+pub(super) fn with_pdfium<T>(windowed: bool, work: impl FnOnce(&Pdfium) -> Result<T>) -> Result<T> {
     let mut engine = ENGINE.lock().unwrap_or_else(PoisonError::into_inner);
     #[cfg(windows)]
     if engine.is_none() {
@@ -254,27 +248,42 @@ fn render(
     let pdfium = engine
         .as_ref()
         .ok_or_else(|| pdf_error("library not loaded"))?;
-    let pdf = pdfium.load_pdf_from_file(input, None).map_err(pdf_error)?;
-    let pages = pdf.pages();
-    if pages.is_empty() {
-        return Err(pdf_error("No pages"));
-    }
-    let config = PdfRenderConfig::new().scale_page_by_factor(2.0);
-    for index in 0..pages.len() {
-        let page = pages.get(index).map_err(pdf_error)?;
-        let (w, h) = (page.width().value * 2., page.height().value * 2.);
-        if !(1.0..=32767.0).contains(&w) || !(1.0..=32767.0).contains(&h) || w * h > 64_000_000.0 {
-            return Err(FliqError::InvalidDimensions);
+    work(pdfium)
+}
+
+fn render(
+    input: &Path,
+    to: Format,
+    opts: &ImageOptions,
+    windowed: bool,
+    stage: &Path,
+) -> Result<()> {
+    with_pdfium(windowed, |pdfium| {
+        let pdf = pdfium.load_pdf_from_file(input, None).map_err(pdf_error)?;
+        let pages = pdf.pages();
+        if pages.is_empty() {
+            return Err(pdf_error("No pages"));
         }
-        let pixels = page
-            .render_with_config(&config)
-            .map_err(pdf_error)?
-            .as_image()
-            .map_err(pdf_error)?;
-        let path = stage.join(format!("page-{:03}.{}", index + 1, to.extension()));
-        encode(pixels, to, opts, &mut File::create_new(path)?)?;
-    }
-    Ok(())
+        let config = PdfRenderConfig::new().scale_page_by_factor(2.0);
+        for index in 0..pages.len() {
+            let page = pages.get(index).map_err(pdf_error)?;
+            let (w, h) = (page.width().value * 2., page.height().value * 2.);
+            if !(1.0..=32767.0).contains(&w)
+                || !(1.0..=32767.0).contains(&h)
+                || w * h > 64_000_000.0
+            {
+                return Err(FliqError::InvalidDimensions);
+            }
+            let pixels = page
+                .render_with_config(&config)
+                .map_err(pdf_error)?
+                .as_image()
+                .map_err(pdf_error)?;
+            let path = stage.join(format!("page-{:03}.{}", index + 1, to.extension()));
+            encode(pixels, to, opts, &mut File::create_new(path)?)?;
+        }
+        Ok(())
+    })
 }
 
 pub(super) fn pages(
@@ -282,6 +291,16 @@ pub(super) fn pages(
     to: Format,
     opts: &ImageOptions,
     windowed: bool,
+) -> Result<PathBuf> {
+    staged_pages(input, "-pages", |dir| {
+        render(input, to, opts, windowed, dir)
+    })
+}
+
+pub(super) fn staged_pages(
+    input: &Path,
+    suffix: &str,
+    write: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<PathBuf> {
     let parent = input
         .parent()
@@ -291,7 +310,7 @@ pub(super) fn pages(
     // as in output::publish. The user still sees the path they passed.
     let directory = parent.canonicalize()?;
     let stage = tempfile::tempdir_in(&directory)?;
-    render(input, to, opts, windowed, stage.path())?;
+    write(stage.path())?;
     // Windows never replaces a directory in a rename. Publish only once
     // every page has encoded, retrying collisions with other workers.
     for i in 0..=999 {
@@ -299,7 +318,7 @@ pub(super) fn pages(
             .file_stem()
             .ok_or(FliqError::UnsupportedFormat)?
             .to_owned();
-        stem.push("-pages");
+        stem.push(suffix);
         if i != 0 {
             stem.push(format!(" ({i})"));
         }

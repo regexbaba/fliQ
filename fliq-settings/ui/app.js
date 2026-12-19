@@ -24,6 +24,17 @@
     "ui-jpeg-quality": "JPEG quality",
     "ui-webp-quality": "WebP quality",
     "ui-webp-lossless": "Lossless WebP",
+    "ui-media-tools": "Video & PDF",
+    "ui-video-quality": "Video quality",
+    "ui-small": "Small file",
+    "ui-balanced": "Balanced",
+    "ui-high": "High quality",
+    "ui-video-kb": "Video limit (KB)",
+    "ui-video-hint": "25,000 KB = 25 MB",
+    "ui-pdf-pages": "PDF pages to extract",
+    "ui-pdf-hint": "Example 1,3-5. Numbering starts at 1.",
+    "ui-invalid-pages": "Enter page numbers or ascending ranges, e.g. 1,3-5.",
+    "ui-invalid-video": "Enter a video limit between 1 and 10000000 KB.",
     "ui-resize": "Resize",
     "ui-resize-hint": "Maximum width × height in pixels, or 1–100%. Never enlarges.",
     "ui-target-kb": "File size limit (KB)",
@@ -68,6 +79,9 @@
       webp_quality: 85,
       webp_lossless: false,
       resize: "1920x1080",
+      video_quality: "balanced",
+      video_target_kb: 25000,
+      pdf_pages: "1",
       target_kb: 1000,
       compress_jpeg_quality: 82,
       max_threads: 0,
@@ -102,6 +116,9 @@
     webpQualityValue: document.getElementById("webp-quality-value"),
     webpLossless: document.getElementById("webp-lossless"),
     resize: document.getElementById("resize"),
+    videoQuality: document.getElementById("video-quality"),
+    videoKb: document.getElementById("video-kb"),
+    pdfPages: document.getElementById("pdf-pages"),
     targetKb: document.getElementById("target-kb"),
     compressJpegQuality: document.getElementById("compress-jpeg-quality"),
     compressJpegQualityValue: document.getElementById("compress-jpeg-quality-value"),
@@ -269,6 +286,16 @@
     const box = /^(\d{1,5})[xX×](\d{1,5})$/.exec(size);
     const valid = box ? box.slice(1).every(n => Number(n) > 0 && Number(n) <= 65535)
       : /^(?:[1-9]\d?|100)%$/.test(size);
+    const videoKb = Number(state.config.video_target_kb);
+    if (!Number.isInteger(videoKb) || videoKb < 1 || videoKb > 10000000) {
+      throw new Error(t("ui-invalid-video"));
+    }
+    const pages = state.config.pdf_pages.trim().replace(/\s*([,-])\s*/g, "$1");
+    if (!pages.split(",").every(part => {
+      const range = /^([1-9]\d*)(?:-([1-9]\d*))?$/.exec(part);
+      return range && Number(range[2] || range[1]) >= Number(range[1]) &&
+        Number(range[2] || range[1]) <= 65535;
+    })) throw new Error(t("ui-invalid-pages"));
     const kb = Number(state.config.target_kb);
     if (!valid || !Number.isInteger(kb) || kb < 1 || kb > 1000000) {
       throw new Error(t("ui-invalid-size"));
@@ -278,6 +305,9 @@
       webp_quality: clampInt(state.config.webp_quality, 0, 100, 85),
       webp_lossless: Boolean(state.config.webp_lossless),
       resize: size,
+      video_quality: state.config.video_quality,
+      video_target_kb: videoKb,
+      pdf_pages: pages,
       target_kb: Number(state.config.target_kb),
       compress_jpeg_quality: clampInt(state.config.compress_jpeg_quality, 1, 100, 82),
       max_threads: clampInt(state.config.max_threads, 0, 64, 0),
@@ -356,6 +386,9 @@
     el.webpLossless.checked = Boolean(state.config.webp_lossless);
 
     el.resize.value = state.config.resize;
+    el.videoQuality.value = state.config.video_quality;
+    el.videoKb.value = state.config.video_target_kb;
+    el.pdfPages.value = state.config.pdf_pages;
     el.targetKb.value = String(state.config.target_kb);
     el.compressJpegQuality.value = String(state.config.compress_jpeg_quality);
     el.compressJpegQualityValue.textContent = String(state.config.compress_jpeg_quality);
@@ -764,6 +797,9 @@
     });
 
     el.resize.addEventListener("input", () => { state.config.resize = el.resize.value; });
+    el.videoQuality.addEventListener("change", () => { state.config.video_quality = el.videoQuality.value; });
+    el.videoKb.addEventListener("input", () => { state.config.video_target_kb = el.videoKb.value; });
+    el.pdfPages.addEventListener("input", () => { state.config.pdf_pages = el.pdfPages.value; });
     el.targetKb.addEventListener("input", () => { state.config.target_kb = el.targetKb.value; });
 
     el.maxThreads.addEventListener("input", () => {

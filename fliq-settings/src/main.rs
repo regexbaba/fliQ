@@ -50,6 +50,7 @@ fn sanitize_config(mut config: Config, defaults: &BTreeMap<String, Menu>) -> Con
         .parse::<fliq::convert::size::Resize>()
         .unwrap_or_default()
         .to_string();
+    config.video_target_kb = config.video_target_kb.clamp(1, 10_000_000);
     config.target_kb = config.target_kb.clamp(1, 1_000_000);
     config.language = normalize_locale(&config.language).to_owned();
 
@@ -216,6 +217,9 @@ mod tests {
             webp_quality: 150,
             webp_lossless: true,
             resize: "0%".into(),
+            video_quality: Default::default(),
+            video_target_kb: 25000,
+            pdf_pages: "1".to_owned(),
             target_kb: 0,
             compress_jpeg_quality: 255,
             max_threads: 4,

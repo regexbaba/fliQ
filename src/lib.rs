@@ -69,6 +69,48 @@ fn dispatch(
             Format::from_extension_str(&to).map(Operation::Convert),
             windowed,
         ),
+        Command::CompressVideo { files, quality } => {
+            let mut config = Config::load();
+            if let Some(q) = quality {
+                config.video_quality = q;
+            }
+            process_config(
+                files,
+                Some(Operation::Action(Action::CompressVideo)),
+                windowed,
+                config,
+            )
+        }
+        Command::FitVideo { files, kb } => {
+            let mut config = Config::load();
+            if let Some(kb) = kb {
+                config.video_target_kb = kb;
+            }
+            process_config(
+                files,
+                Some(Operation::Action(Action::FitVideo)),
+                windowed,
+                config,
+            )
+        }
+        Command::ExtractPages { files, pages } => {
+            let mut config = Config::load();
+            if let Some(pages) = pages {
+                config.pdf_pages = pages;
+            }
+            process_config(
+                files,
+                Some(Operation::Action(Action::ExtractPages)),
+                windowed,
+                config,
+            )
+        }
+        Command::MergePdf { files } => {
+            process(files, Some(Operation::Action(Action::MergePdf)), windowed)
+        }
+        Command::SplitPdf { files } => {
+            process(files, Some(Operation::Action(Action::SplitPdf)), windowed)
+        }
         Command::CombinePdf { files } => {
             process(files, Some(Operation::Action(Action::Combine)), windowed)
         }
@@ -142,6 +184,11 @@ fn read_shell_batch(input: impl std::io::Read) -> Result<Cli> {
         .map_err(|e| FliqError::Ipc(e.to_string()))?;
     match &cli.command {
         Command::Convert { files, .. }
+        | Command::CompressVideo { files, .. }
+        | Command::FitVideo { files, .. }
+        | Command::MergePdf { files, .. }
+        | Command::SplitPdf { files, .. }
+        | Command::ExtractPages { files, .. }
         | Command::CombinePdf { files }
         | Command::ExtractAudio { files }
         | Command::Resize { files, .. }
@@ -183,8 +230,13 @@ fn process_config(
     }
     #[cfg(not(windows))]
     let _ = windowed;
-    if target == Some(Operation::Action(Action::Combine)) {
-        return match documents::combine(files) {
+    if let Some(Operation::Action(action @ (Action::Combine | Action::MergePdf))) = target {
+        let result = if action == Action::MergePdf {
+            documents::edit::merge(&files, false)
+        } else {
+            documents::combine(files)
+        };
+        return match result {
             Ok(path) => {
                 writeln!(std::io::stdout(), "✓ Combined into {}", path.display())?;
                 Ok(ExitCode::SUCCESS)
@@ -275,7 +327,15 @@ mod tests {
     fn shell_batch_only_accepts_absolute_file_operations() {
         assert!(read_shell_batch(&br#"["register"]"#[..]).is_err());
         assert!(read_shell_batch(&br#"["strip","relative.png"]"#[..]).is_err());
-        for command in ["resize", "fit-size"] {
+        for command in [
+            "resize",
+            "fit-size",
+            "merge-pdf",
+            "split-pdf",
+            "extract-pages",
+            "compress-video",
+            "fit-video",
+        ] {
             let batch = serde_json::to_vec(&[command, r"C:\test folder\photo.png"]).unwrap();
             assert!(read_shell_batch(batch.as_slice()).is_ok());
         }
