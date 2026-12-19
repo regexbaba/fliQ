@@ -76,6 +76,7 @@ impl Translator {
             Action::Combine => "menu-combine",
             Action::Extract => "menu-extract",
             Action::CompressVideo => "menu-compress-video",
+            Action::Profile => "ui-profiles",
             Action::FitVideo => "menu-fit-video",
             Action::MergePdf => "menu-merge-pdf",
             Action::SplitPdf => "menu-split-pdf",

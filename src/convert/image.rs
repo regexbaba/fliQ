@@ -17,6 +17,8 @@ use std::{
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ImageOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<crate::profiles::Profile>,
     pub resize: super::size::Resize,
     pub video_quality: crate::config::VideoQuality,
     pub video_target_kb: u32,
@@ -30,6 +32,7 @@ pub struct ImageOptions {
 impl Default for ImageOptions {
     fn default() -> Self {
         Self {
+            profile: None,
             resize: Default::default(),
             video_quality: Default::default(),
             video_target_kb: 25000,

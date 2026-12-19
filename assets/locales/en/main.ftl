@@ -80,3 +80,17 @@ ui-invalid-size = Enter 1–100% or a box up to 65535x65535, and 1–1000000 KB.
 ui-action-strip = { menu-strip }
 ui-action-combine = { menu-combine }
 ui-action-extract = { menu-extract }
+
+ui-profiles = Image profiles
+ui-profile-hint = Static JPEG, PNG and WebP. Saves a new copy without metadata. Re-register to update the classic Windows menu.
+ui-profile-web = Web · WebP · max width 1920 px · 80%
+ui-profile-email = Email · JPEG · 1280 × 1280 · 75%
+ui-profile-social = Social media · JPEG · 1080 × 1350 · 85%
+ui-profile-add = Add profile
+ui-profile-name = Profile name
+ui-profile-format = Format
+ui-profile-width = Max width (px)
+ui-profile-height = Max height (px)
+ui-profile-quality = Quality (%)
+ui-profile-remove = Remove
+ui-profile-error = Use unique profile names, dimensions from 1 to 65535 and quality from 1 to 100.

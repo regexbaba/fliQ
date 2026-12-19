@@ -25,6 +25,7 @@ pub(crate) struct Task {
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 enum Request {
+    Profile(Option<crate::profiles::Profile>),
     Resize(crate::convert::size::Resize),
     FitSize(u32),
     Pages(String),
@@ -34,6 +35,7 @@ enum Request {
 
 fn request(to: Operation, opts: &ImageOptions) -> Request {
     match to {
+        Operation::Action(Action::Profile) => Request::Profile(opts.profile.clone()),
         Operation::Action(Action::Resize) => Request::Resize(opts.resize),
         Operation::Action(Action::FitSize) => Request::FitSize(opts.target_kb),
         Operation::Action(Action::ExtractPages) => Request::Pages(opts.pdf_pages.clone()),
@@ -166,6 +168,20 @@ mod tests {
             }
         }
         assert_eq!(queue.start(D::from_secs(1)).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn profile_jobs_coalesce_only_identical_settings() {
+        let mut queue = Queue::default();
+        for p in crate::profiles::all(&[], "en") {
+            for _ in 0..2 {
+                let mut j = job(Format::Png);
+                j.to = Operation::Action(Action::Profile);
+                j.opts.profile = Some(p.clone());
+                queue.push(j, D::ZERO);
+            }
+        }
+        assert_eq!(queue.start(D::from_secs(1)).unwrap().len(), 3);
     }
 
     #[test]

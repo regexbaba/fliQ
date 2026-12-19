@@ -80,3 +80,17 @@ ui-invalid-size = 1–100% veya en çok 65535x65535 ve 1–1000000 KB girin.
 ui-action-strip = { menu-strip }
 ui-action-combine = { menu-combine }
 ui-action-extract = { menu-extract }
+
+ui-profiles = Görsel profilleri
+ui-profile-hint = Durağan JPEG, PNG ve WebP için meta verisiz bir kopya kaydeder. Klasik Windows menüsünü güncellemek için menüyü yeniden kaydedin.
+ui-profile-web = Web · WebP · en fazla 1920 px genişlik · %80
+ui-profile-email = E-posta · JPEG · 1280 × 1280 · %75
+ui-profile-social = Sosyal medya · JPEG · 1080 × 1350 · %85
+ui-profile-add = Profil ekle
+ui-profile-name = Profil adı
+ui-profile-format = Biçim
+ui-profile-width = Maks. genişlik (px)
+ui-profile-height = Maks. yükseklik (px)
+ui-profile-quality = Kalite (%)
+ui-profile-remove = Kaldır
+ui-profile-error = Benzersiz profil adları, 1–65535 arası boyut ve 1–100 arası kalite girin.

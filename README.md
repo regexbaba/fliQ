@@ -164,6 +164,26 @@ ICO files include 16, 32, 48 and 256 pixel frames with transparent padding. The 
 The command exits with 0 on success or 1 if any file fails. Invalid command syntax returns 2.
 The console runs its own parallel conversions without the Explorer queue. It reports results in argument order.
 
+## Image profiles (development build)
+
+Select one or more static JPEG, PNG or WebP files in Windows Explorer and choose a profile under fliQ. Each profile applies orientation, fits the image without cropping or enlarging, and writes a new copy without the original metadata. JPEG uses a white background for transparency. Existing files are preserved.
+
+| Profile | Output | Maximum dimensions | Quality |
+| --- | --- | --- | --- |
+| Web | WebP | 1920 px wide | 80 |
+| Email | JPEG | 1280 × 1280 px | 75 |
+| Social media | JPEG | 1080 × 1350 px | 85 |
+
+In **Settings → Image profiles**, add up to four custom profiles. Choose a name, output format, maximum width and height, and quality. PNG is lossless. Save settings and use **Re-register menu** to refresh the classic Explorer menu. The modern Explorer menu reads saved profiles when opened.
+
+The CLI also supports profiles. Use the saved ID from the corresponding `[[profiles]]` entry in `config.toml` for a custom profile. Each output name includes the ID, for example `photo-web.webp`.
+
+```text
+fliq profile --id web photo.jpg
+fliq profile --id email photo.png scan.webp
+fliq profile --id social portrait.jpg
+```
+
 ## Compress and remove metadata
 
 ```powershell

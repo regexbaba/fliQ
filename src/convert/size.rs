@@ -117,7 +117,7 @@ fn fit(image: &DynamicImage, format: Format, cap: usize) -> Result<Option<Vec<u8
     Ok(best)
 }
 
-pub(super) fn transform(path: &Path, opts: &ImageOptions, limit: bool) -> Result<PathBuf> {
+fn static_format(path: &Path) -> Result<Format> {
     let format = detect(path)?;
     let reader = || File::open(path).map(BufReader::new);
     match format {
@@ -130,6 +130,38 @@ pub(super) fn transform(path: &Path, opts: &ImageOptions, limit: bool) -> Result
         Format::Jpeg | Format::Png | Format::Webp => {}
         _ => return Err(FliqError::UnsupportedFormat),
     }
+    Ok(format)
+}
+
+pub(super) fn profile(path: &Path, opts: &ImageOptions) -> Result<PathBuf> {
+    let p = opts.profile.as_ref().ok_or(FliqError::InvalidProfile)?;
+    // Revalidate queued input before using an ID in a filename.
+    if !crate::profiles::valid(std::slice::from_ref(p))
+        && !crate::profiles::all(&[], "en").contains(p)
+    {
+        return Err(FliqError::InvalidProfile);
+    }
+    let to = Format::from_extension_str(&p.format).ok_or(FliqError::InvalidProfile)?;
+    static_format(path)?;
+    let mut image = decode(path)?;
+    let (w, h) = (image.width(), image.height());
+    let (x, y) = Resize::Box(p.width.into(), p.height.into()).dimensions(w, h)?;
+    if (x, y) != (w, h) {
+        image = image.resize_exact(x, y, FilterType::Lanczos3);
+    }
+    let options = ImageOptions {
+        jpeg_quality: p.quality,
+        webp_quality: p.quality,
+        webp_lossless: false,
+        ..Default::default()
+    };
+    crate::output::write_variant_with(path, to, &format!("-{}", p.id), |file| {
+        super::image::encode(image, to, &options, file)
+    })
+}
+
+pub(super) fn transform(path: &Path, opts: &ImageOptions, limit: bool) -> Result<PathBuf> {
+    let format = static_format(path)?;
     if limit && !(1..=1_000_000).contains(&opts.target_kb) {
         return Err(FliqError::SizeLimit);
     }

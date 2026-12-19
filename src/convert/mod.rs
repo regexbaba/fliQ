@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Action {
+    Profile,
     #[serde(rename = "compress-video")]
     CompressVideo,
     #[serde(rename = "fit-video")]
@@ -35,6 +36,7 @@ impl Action {
     /// The CLI subcommand that runs this action.
     pub fn verb(self) -> &'static str {
         match self {
+            Self::Profile => "profile",
             Self::Combine => "combine-pdf",
             Self::Extract => "extract-audio",
             Self::CompressVideo => "compress-video",
@@ -108,6 +110,7 @@ impl Operation {
 
     pub(crate) fn options(self, config: &Config) -> ImageOptions {
         ImageOptions {
+            profile: config.active_profile.clone(),
             jpeg_quality: if self == Self::Action(Action::Compress) {
                 config.compress_jpeg_quality
             } else {
@@ -200,6 +203,7 @@ impl Operation {
             | Self::Action(Action::Extract | Action::Combine | Action::MergePdf) => {
                 Err(crate::error::FliqError::UnsupportedFormat)
             }
+            Self::Action(Action::Profile) => size::profile(path, opts),
             Self::Action(Action::Compress) => compress::compress(path, opts),
             Self::Action(Action::Resize | Action::FitSize) => {
                 size::transform(path, opts, self == Self::Action(Action::FitSize))
@@ -217,7 +221,7 @@ impl Operation {
         match self {
             Self::Convert(to) => format!("already {}", to.display_name()),
             Self::Action(Action::Compress) => "already optimised".into(),
-            Self::Action(Action::Resize) => "already within dimensions".into(),
+            Self::Action(Action::Profile | Action::Resize) => "already within dimensions".into(),
             Self::Action(Action::FitSize) => "already within size limit".into(),
             Self::Action(Action::Strip) => "already clean".into(),
             Self::Action(Action::CompressVideo) => "no size reduction".into(),

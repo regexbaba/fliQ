@@ -4,6 +4,8 @@ pub type Result<T> = std::result::Result<T, FliqError>;
 
 #[derive(Debug, Error)]
 pub enum FliqError {
+    #[error("unknown or invalid image profile")]
+    InvalidProfile,
     #[error("document conversion failed: {0}")]
     Document(String),
     #[error("Install {0} from {1} and retry.")]

@@ -100,6 +100,9 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
   const row = (page, fmt) => page.locator('[data-target="' + fmt + '"]');
   await settings(opts, async page => {
     const original = fs.readFileSync(config, "utf8");
+    await page.locator("#profile-add").click();
+    await page.locator('.profile-row [name="name"]').fill("Özel & Küçük");
+    await page.locator('.profile-row [name="width"]').fill("321");
     await page.locator("#resize").fill("%50");
     await page.locator("#target-kb").fill("500");
     await page.locator("#video-quality").selectOption("high");
@@ -135,6 +138,9 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
   });
   await settings(opts, async page => {
     assert.equal(await page.title(), "fliQ Ayarları");
+    assert.equal(await page.locator("#heading-profiles").textContent(), "Görsel profilleri");
+    assert.equal(await page.locator('.profile-row [name="name"]').inputValue(), "Özel & Küçük");
+    assert.equal(await page.locator('.profile-row [name="width"]').inputValue(), "321");
     assert.equal(await page.locator("#resize").inputValue(), "50%");
     assert.equal(await page.locator("#target-kb").inputValue(), "500");
     assert.equal(await page.locator("#video-quality").inputValue(), "high");
@@ -146,6 +152,14 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
     assert.equal(await row(page, "gif").locator("input").isChecked(), false);
     assert.equal(await page.locator(".target-row").first().getAttribute("data-target"), "jpg");
   });
+  // Send the saved custom profile through the same batch path used by Explorer.
+  const id = fs.readFileSync(config, "utf8").match(/id = "(custom-[a-z0-9]+)"/)[1];
+  const source = join(opts.cwd, "düğün fotoğrafı.png");
+  fs.copyFileSync(join(fixtures, "sample.png"), source);
+  execFileSync(join(bin, "fliqw.exe"), ["shell-batch"], {
+    ...opts, input: JSON.stringify(["profile", "--id", id, source]), timeout: 30000
+  });
+  checkImage(join(opts.cwd, "düğün fotoğrafı-" + id + ".webp"), "webp");
 });
 
 const formats = {

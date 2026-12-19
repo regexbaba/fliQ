@@ -22,6 +22,10 @@ pub enum VideoQuality {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<crate::profiles::Profile>,
+    #[serde(skip)]
+    pub active_profile: Option<crate::profiles::Profile>,
     pub jpeg_quality: u8,
     pub webp_quality: u8,
     pub webp_lossless: bool,
@@ -44,6 +48,8 @@ impl Default for Config {
     fn default() -> Self {
         let image = ImageOptions::default();
         Self {
+            profiles: vec![],
+            active_profile: None,
             jpeg_quality: image.jpeg_quality,
             webp_quality: image.webp_quality,
             webp_lossless: image.webp_lossless,
@@ -132,6 +138,11 @@ impl Config {
             };
         }
         let quality = |q: &u8| (1..=100).contains(q);
+        read!(
+            profiles,
+            Vec<crate::profiles::Profile>,
+            crate::profiles::valid
+        );
         read!(jpeg_quality, u8, quality);
         read!(webp_quality, u8, |q: &u8| *q <= 100);
         read!(compress_jpeg_quality, u8, quality);
@@ -178,6 +189,9 @@ impl Config {
     }
 
     pub fn save_to(&self, path: &Path) -> Result<()> {
+        if !crate::profiles::valid(&self.profiles) {
+            return Err(crate::error::FliqError::InvalidProfile);
+        }
         let data = toml::to_string(self).map_err(io::Error::other)?;
         write_atomic(path, data.as_bytes())?;
         Ok(())

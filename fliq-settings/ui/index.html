@@ -181,6 +181,34 @@
         </section>
       </div>
 
+      <section class="card profiles-card" aria-labelledby="heading-profiles">
+        <div class="card-header">
+          <h2 id="heading-profiles" data-i18n="ui-profiles"></h2>
+          <p class="section-hint" data-i18n="ui-profile-hint"></p>
+        </div>
+        <div class="card-body">
+          <div class="profile-presets">
+            <span data-i18n="ui-profile-web"></span>
+            <span data-i18n="ui-profile-email"></span>
+            <span data-i18n="ui-profile-social"></span>
+          </div>
+          <div id="profile-list"></div>
+          <template id="profile-template">
+            <div class="profile-row">
+              <label><span data-i18n="ui-profile-name"></span><input class="number-input" name="name" maxlength="40"></label>
+              <label><span data-i18n="ui-profile-format"></span><select class="number-input" name="format">
+                <option value="webp">WebP</option><option value="jpg">JPEG</option><option value="png">PNG</option>
+              </select></label>
+              <label><span data-i18n="ui-profile-width"></span><input class="number-input" name="width" type="number" min="1" max="65535"></label>
+              <label><span data-i18n="ui-profile-height"></span><input class="number-input" name="height" type="number" min="1" max="65535"></label>
+              <label><span data-i18n="ui-profile-quality"></span><input class="number-input" name="quality" type="number" min="1" max="100"></label>
+              <button type="button" class="btn btn-ghost btn-sm" data-i18n="ui-profile-remove"></button>
+            </div>
+          </template>
+          <button type="button" id="profile-add" class="btn btn-secondary btn-sm" data-i18n="ui-profile-add"></button>
+        </div>
+      </section>
+
       <!-- Enabled Formats per Extension -->
       <section class="card formats-card" aria-labelledby="heading-formats">
         <div class="card-header formats-header">

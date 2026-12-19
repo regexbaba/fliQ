@@ -13,6 +13,7 @@ mod log;
 #[cfg(windows)]
 mod notify;
 pub mod output;
+pub mod profiles;
 #[cfg(any(windows, test))]
 mod queue;
 pub mod shell;
@@ -77,6 +78,21 @@ fn dispatch(
             process_config(
                 files,
                 Some(Operation::Action(Action::CompressVideo)),
+                windowed,
+                config,
+            )
+        }
+        Command::Profile { files, id } => {
+            let mut config = Config::load();
+            config.active_profile = Some(
+                profiles::all(&config.profiles, "en")
+                    .into_iter()
+                    .find(|p| p.id == id)
+                    .ok_or(FliqError::InvalidProfile)?,
+            );
+            process_config(
+                files,
+                Some(Operation::Action(Action::Profile)),
                 windowed,
                 config,
             )
@@ -185,6 +201,7 @@ fn read_shell_batch(input: impl std::io::Read) -> Result<Cli> {
     match &cli.command {
         Command::Convert { files, .. }
         | Command::CompressVideo { files, .. }
+        | Command::Profile { files, .. }
         | Command::FitVideo { files, .. }
         | Command::MergePdf { files, .. }
         | Command::SplitPdf { files, .. }

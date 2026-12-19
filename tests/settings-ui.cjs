@@ -40,6 +40,15 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   const row = target => page.locator('[data-target="' + target + '"]');
   const order = () => page.locator(".target-row").evaluateAll(nodes => nodes.map(n => n.dataset.target));
   await row("png").waitFor();
+  await page.locator("#profile-add").click();
+  const profile = page.locator(".profile-row");
+  await profile.locator('[name="name"]').fill("Çeşme & Web");
+  await profile.locator('[name="format"]').selectOption("png");
+  assert.ok(await profile.locator('[name="quality"]').isDisabled());
+  await profile.locator('[name="width"]').fill("0");
+  await page.locator("#save-btn").click();
+  assert.deepEqual(await page.evaluate(() => window.writes), []);
+  await profile.locator('[name="width"]').fill("640");
   await page.locator("#jpeg-quality").press("ArrowLeft");
   await page.locator("#notifications").press("Space");
   await row("gif").locator("input").uncheck();
@@ -87,6 +96,12 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   await page.locator("#reregister-btn").click();
   const writes = await page.evaluate(() => window.writes);
   assert.equal(writes.length, 2);
+  assert.match(writes[0].profiles[0].id, /^custom-[a-f0-9]{12}$/);
+  assert.deepEqual(writes[0].profiles, [{ id: writes[0].profiles[0].id, name: "Çeşme & Web",
+    width: 640, height: 1080, format: "png", quality: 100 }]);
+  await profile.locator("button").click();
+  await page.locator("#save-btn").click();
+  assert.deepEqual(await page.evaluate(() => window.writes.at(-1).profiles), []);
   assert.equal(writes[0].resize, "800x600");
   assert.equal(writes[0].target_kb, 500);
   assert.equal(writes[0].video_quality, "high");

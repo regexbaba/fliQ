@@ -6,6 +6,8 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ### Added
 
+- Add Web, Email and Social media profiles to the CLI and both Windows Explorer menus. Save up to four custom JPEG, PNG or WebP profiles in English or Turkish Settings. Apply orientation, resize and re-encode without source metadata while preserving originals and existing outputs.
+
 - Compress videos to H.264 MP4 on Windows with three quality levels or a measured decimal KB limit. Preserve optional audio and publish only qualifying outputs without overwriting source files.
 - Merge PDF files, split into individual pages and extract ordered page ranges through the shared PDFium engine. Stage outputs and preserve existing files and directories.
 - Add video and PDF commands to the CLI, compatible shell menus and bilingual Settings. Update the generated format table and test batch dispatch, menu visibility, presets, size budgeting, real H.264/AAC output, PDF page order, collisions and settings persistence.
@@ -18,6 +20,8 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 - Moved the local working copy off OneDrive and documented focused agent reviews and short test summaries while retaining the full verification suite.
 
 ### Tests
+
+- Cover profile validation, dimensions, transparency, metadata, filename collisions, Explorer commands, queue deduplication, Settings drafts and a WebView2 round trip through the Windows batch worker. Invoke the Web profile through the actual Explorer DLL using a selectable build directory.
 
 - Retry WebView2 port reads during startup when the file is locked or only partially written. Cover transient locks, incomplete lines, fallback paths and unexpected I/O errors.
 - Isolate the Unix menu test executable from the configuration directory to avoid a name collision on case-insensitive macOS volumes.

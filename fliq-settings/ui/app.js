@@ -35,6 +35,19 @@
     "ui-pdf-hint": "Example 1,3-5. Numbering starts at 1.",
     "ui-invalid-pages": "Enter page numbers or ascending ranges, e.g. 1,3-5.",
     "ui-invalid-video": "Enter a video limit between 1 and 10000000 KB.",
+    "ui-profiles": "Image profiles",
+    "ui-profile-hint": "Static JPEG, PNG and WebP. Saves a new copy without metadata. Re-register to update the classic Windows menu.",
+    "ui-profile-web": "Web · WebP · max width 1920 px · 80%",
+    "ui-profile-email": "Email · JPEG · 1280 × 1280 · 75%",
+    "ui-profile-social": "Social media · JPEG · 1080 × 1350 · 85%",
+    "ui-profile-add": "Add profile",
+    "ui-profile-name": "Profile name",
+    "ui-profile-format": "Format",
+    "ui-profile-width": "Max width (px)",
+    "ui-profile-height": "Max height (px)",
+    "ui-profile-quality": "Quality (%)",
+    "ui-profile-remove": "Remove",
+    "ui-profile-error": "Use unique profile names, dimensions from 1 to 65535 and quality from 1 to 100.",
     "ui-resize": "Resize",
     "ui-resize-hint": "Maximum width × height in pixels, or 1–100%. Never enlarges.",
     "ui-target-kb": "File size limit (KB)",
@@ -80,6 +93,7 @@
       webp_lossless: false,
       resize: "1920x1080",
       video_quality: "balanced",
+      profiles: [],
       video_target_kb: 25000,
       pdf_pages: "1",
       target_kb: 1000,
@@ -286,6 +300,19 @@
     const box = /^(\d{1,5})[xX×](\d{1,5})$/.exec(size);
     const valid = box ? box.slice(1).every(n => Number(n) > 0 && Number(n) <= 65535)
       : /^(?:[1-9]\d?|100)%$/.test(size);
+    const names = new Set();
+    const profiles = state.config.profiles.map(p => {
+      const name = p.name.trim();
+      const key = name.toLowerCase();
+      const inRange = (n, max) => Number.isInteger(n) && n >= 1 && n <= max;
+      const quality = p.format === "png" ? 100 : Number(p.quality);
+      if (!name || names.has(key) || !inRange(Number(p.width), 65535) ||
+          !inRange(Number(p.height), 65535) || !inRange(quality, 100)) {
+        throw new Error(t("ui-profile-error"));
+      }
+      names.add(key);
+      return { ...p, name, width: Number(p.width), height: Number(p.height), quality };
+    });
     const videoKb = Number(state.config.video_target_kb);
     if (!Number.isInteger(videoKb) || videoKb < 1 || videoKb > 10000000) {
       throw new Error(t("ui-invalid-video"));
@@ -306,6 +333,7 @@
       webp_lossless: Boolean(state.config.webp_lossless),
       resize: size,
       video_quality: state.config.video_quality,
+      profiles,
       video_target_kb: videoKb,
       pdf_pages: pages,
       target_kb: Number(state.config.target_kb),
@@ -344,6 +372,7 @@
       state.config = {
         ...state.config,
         ...payload.config,
+        profiles: payload.config.profiles || [],
         formats: payload.config.formats ? { ...payload.config.formats } : {}
       };
     }
@@ -704,7 +733,34 @@
     });
   }
 
+  function renderProfiles() {
+    const list = document.getElementById("profile-list");
+    const profiles = state.config.profiles;
+    list.replaceChildren();
+    document.getElementById("profile-add").disabled = profiles.length >= 4;
+    profiles.forEach((profile, index) => {
+      const row = document.getElementById("profile-template").content.firstElementChild.cloneNode(true);
+      const quality = row.querySelector('[name="quality"]');
+      quality.disabled = profile.format === "png";
+      row.querySelectorAll("[data-i18n]").forEach(node => { node.textContent = t(node.dataset.i18n); });
+      row.querySelectorAll("input, select").forEach(field => {
+        field.value = profile[field.name];
+        field.addEventListener("input", () => {
+          profile[field.name] = field.value;
+          quality.disabled = profile.format === "png";
+        });
+      });
+      row.querySelector("button").addEventListener("click", () => {
+        profiles.splice(index, 1);
+        renderProfiles();
+        document.getElementById("profile-add").focus();
+      });
+      list.append(row);
+    });
+  }
+
   function renderAll() {
+    renderProfiles();
     applyTranslations();
     renderControls();
     renderExtensionList();
@@ -767,6 +823,13 @@
   }
 
   function bindEvents() {
+    document.getElementById("profile-add").addEventListener("click", () => {
+      const id = "custom-" + Array.from(crypto.getRandomValues(new Uint8Array(6)),
+        n => n.toString(16).padStart(2, "0")).join("");
+      state.config.profiles.push({ id, name: "", format: "webp", width: 1920, height: 1080, quality: 80 });
+      renderProfiles();
+      document.querySelector("#profile-list > :last-child input").focus();
+    });
     // Native HTML dragging is enabled, but external drops must never navigate away.
     document.addEventListener("dragover", (event) => event.preventDefault());
     document.addEventListener("drop", (event) => {

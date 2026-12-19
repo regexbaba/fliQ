@@ -218,6 +218,8 @@ mod tests {
             webp_lossless: true,
             resize: "0%".into(),
             video_quality: Default::default(),
+            profiles: vec![],
+            active_profile: None,
             video_target_kb: 25000,
             pdf_pages: "1".to_owned(),
             target_kb: 0,

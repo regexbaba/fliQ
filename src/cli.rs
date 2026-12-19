@@ -15,6 +15,13 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Apply web, email, social or a saved custom image profile.
+    Profile {
+        #[arg(long)]
+        id: String,
+        #[arg(required=true,num_args=1..)]
+        files: Vec<PathBuf>,
+    },
     /// Compress JPEG, PNG or WebP files, keeping savings of at least 3%.
     Compress {
         #[arg(required = true, num_args = 1..)]
