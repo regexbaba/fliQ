@@ -38,8 +38,9 @@ Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\assets\logo.png"; DestDir: "{app}\assets"; Flags: ignoreversion
-Source: "..\assets\right-click.gif"; DestDir: "{app}\assets"; Flags: ignoreversion
+Source: "..\assets\fliq-light.svg"; DestDir: "{app}\assets"; Flags: ignoreversion
+Source: "..\assets\fliq-dark.svg"; DestDir: "{app}\assets"; Flags: ignoreversion
+Source: "..\assets\windows-explorer-webp-to-png.gif"; DestDir: "{app}\assets"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\fliQ"; Filename: "{app}\fliq-settings.exe"; WorkingDir: "{app}"; AppUserModelID: "fliQ.fliQ"

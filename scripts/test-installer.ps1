@@ -57,7 +57,7 @@ try {
     $result = Start-Process "$app\fliqw.exe" -WindowStyle Hidden -ArgumentList ('convert "' + $sample + '" --to png') -Wait -PassThru
     if ($result.ExitCode -or !(Test-Path "$env:RUNNER_TEMP\test image.png")) { throw 'Conversion failed' }
 
-    foreach ($file in 'README.md','THIRD_PARTY_LICENSES.md','assets\logo.png','assets\right-click.gif') {
+    foreach ($file in 'README.md','THIRD_PARTY_LICENSES.md','assets\fliq-light.svg','assets\fliq-dark.svg','assets\windows-explorer-webp-to-png.gif') {
         if (!(Test-Path "$app\$file")) { throw "Missing installed file $file" }
     }
     $config = "$env:APPDATA\fliQ\config.toml"

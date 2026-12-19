@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="560 454 1600 624" width="800" height="312" role="img" aria-label="fliQ">
+  <defs>
+    <linearGradient id="arrow" gradientUnits="userSpaceOnUse" x1="1420" y1="905" x2="1870" y2="645">
+      <stop stop-color="#703bff"/>
+      <stop offset=".52" stop-color="#4088ff"/>
+      <stop offset="1" stop-color="#00d1f8"/>
+    </linearGradient>
+  </defs>
+  <g fill="#ffffff">
+    <path d="M666 1043V754H582V663H666V644C666 540 730 479 827 479Q875 479 913 497L876 582Q854 571 830 571C789 571 770 594 770 643V663H885V754H770V1043Z"/>
+    <path d="M967 486H1070V1043H967ZM1160 663H1264V1043H1160Z"/>
+    <circle cx="1212" cy="546.5" r="60.5"/>
+  </g>
+  <path fill="url(#arrow)" fill-rule="evenodd" d="M1618 486C1781 486 1902 606 1902 769Q1902 866 1844 942C1900 980 1977 953 2001 886L1947 868L2086 774L2138 933L2085 915C2037 1056 1880 1087 1776 1005Q1706 1051 1618 1051C1455 1051 1335 931 1335 769S1455 486 1618 486ZM1618 585C1515 585 1441 665 1441 769S1515 953 1618 953Q1665 953 1703 931L1624 853L1687 790L1767 870Q1795 825 1795 769C1795 665 1721 585 1618 585Z"/>
+</svg>

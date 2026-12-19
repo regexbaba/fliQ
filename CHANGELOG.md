@@ -21,6 +21,7 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ### Changed
 
+- Use transparent light and dark theme wordmarks and a new GIF filename to avoid stale README previews. Include the new assets in the installer, portable ZIP and installer checks.
 - Redraw the README animation in Windows 11 File Explorer and clarify the classic context menu path, showing the converted PNG beside its WebP source.
 
 ### Tests
