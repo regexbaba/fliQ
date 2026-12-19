@@ -19,6 +19,10 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 - Moved the local working copy off OneDrive and documented focused agent reviews and short test summaries while retaining the full verification suite.
 
+### Changed
+
+- Redraw the README animation in Windows 11 File Explorer and clarify the classic context menu path, showing the converted PNG beside its WebP source.
+
 ### Tests
 
 - Cover profile validation, dimensions, transparency, metadata, filename collisions, Explorer commands, queue deduplication, Settings drafts and a WebView2 round trip through the Windows batch worker. Invoke the Web profile through the actual Explorer DLL using a selectable build directory.

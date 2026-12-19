@@ -2,9 +2,11 @@
 
 # fliQ
 
-Right-click files in Windows Explorer to convert video, audio, documents, PDFs, SVG, HEIC and raster images, combine images into PDF, compress images or remove image metadata. fliQ works locally, keeps your originals and writes each result beside its source.
+**Convert files directly in Windows File Explorer.** After setup, right-click a WebP image in its folder and choose **fliQ → Convert to PNG**. On Windows 11, choose **Show more options** first if fliQ is hidden. You never need to open a separate app or import files.
 
-![Illustrated right-click flow from a WebP file through the fliQ menu to a new PNG](assets/right-click.gif)
+![Windows 11 File Explorer illustration showing a right-click on lake.webp, Show more options, fliQ, Convert to PNG, and lake.png beside the original](assets/right-click.gif)
+
+fliQ works locally and saves each result next to the original. Convert images, videos, audio and documents, combine images into a PDF, compress images or remove metadata.
 
 ## Install
 
