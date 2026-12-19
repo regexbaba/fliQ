@@ -56,7 +56,7 @@ Explorer offers these common targets. The CLI accepts every pair of the seven im
 | GIF | .gif | PNG, JPEG, WebP | Combine into PDF |
 | HEIC | .heic, .heif | JPEG, PNG | Combine into PDF |
 | ICO | .ico | PNG | Combine into PDF |
-| JPEG | .jpg, .jfif, .jpeg | PNG, WebP, ICO | Compress, Remove metadata, Combine into PDF |
+| JPEG | .jpg, .jfif, .jpeg | PNG, WebP, ICO | Compress, Resize, Fit file size, Remove metadata, Combine into PDF |
 | M4A | .m4a | MP3, WAV, FLAC | — |
 | Markdown | .md | HTML, PDF, DOCX | — |
 | MKV | .mkv | MP4 | Extract audio |
@@ -66,13 +66,13 @@ Explorer offers these common targets. The CLI accepts every pair of the seven im
 | ODT | .odt | PDF | — |
 | OGG | .ogg | MP3, WAV, FLAC | — |
 | PDF | .pdf | PNG, JPEG | — |
-| PNG | .png | JPEG, WebP, ICO | Compress, Remove metadata, Combine into PDF |
+| PNG | .png | JPEG, WebP, ICO | Compress, Resize, Fit file size, Remove metadata, Combine into PDF |
 | PPTX | .pptx | PDF | — |
 | SVG | .svg | PNG, JPEG, ICO, PDF | Combine into PDF |
 | TIFF | .tiff, .tif | PNG, JPEG, WebP | Combine into PDF |
 | WAV | .wav | MP3, FLAC, OGG | — |
 | WebM | .webm | MP4, MP3 | Extract audio |
-| WebP | .webp | PNG, JPEG, GIF, ICO | Compress, Remove metadata, Combine into PDF |
+| WebP | .webp | PNG, JPEG, GIF, ICO | Compress, Resize, Fit file size, Remove metadata, Combine into PDF |
 | XLSX | .xlsx | PDF, CSV, JSON | — |
 <!-- formats:end -->
 
@@ -156,10 +156,19 @@ The console runs its own parallel conversions without the Explorer queue. It rep
 
 ```powershell
 fliq compress photo.jpeg picture.png image.webp
+fliq resize --size 3840x2160 photo.jpeg
+fliq resize --size 50% picture.png image.webp
+fliq fit-size --kb 500 photo.jpeg picture.png image.webp
 fliq strip photo.jpeg picture.png image.webp
 ```
 
 These actions are also available after the conversion options in the Explorer menu for JPEG, PNG and WebP.
+**Resize** and **Fit file size** work on static JPEG, PNG and WebP files. Both keep the original and write a numbered sibling if the output name already exists. Re-register the menu after upgrading. Set the menu defaults in Settings, or omit the CLI options to use the same defaults.
+
+- Resize fits the oriented image inside a width × height box without cropping or enlarging. Choose 3840x2160, 1920x1080, 1280x720, a custom box (1–65535 per side) or 1–100%. The output suffix is `-resized`.
+- Fit file size uses decimal KB (500, 1000 and 5000 correspond to 500 KB, 1 MB and 5 MB). Enter 1–1000000 KB. Files already within the limit are skipped. JPEG and WebP use lossy quality 45–95. PNG stays PNG. If necessary, the long edge decreases in steps down to 320 pixels. Smaller inputs keep their dimensions. An unreachable limit returns an error without creating an oversized file. The output suffix is `-fitted`.
+- These operations re-encode pixels and may remove metadata. Animated PNG and WebP are rejected to protect their frames.
+
 Compression creates a `-compressed` copy only if it saves at least 3%. Otherwise the CLI reports `already optimised`.
 JPEG compression applies EXIF orientation and uses MozJPEG. PNG optimisation is lossless. WebP compression preserves lossless mode or uses quality 80 for lossy input. Animated WebP compression is unsupported.
 
@@ -176,6 +185,8 @@ jpeg_quality = 90
 webp_quality = 85
 webp_lossless = false
 compress_jpeg_quality = 82
+resize = "1920x1080"
+target_kb = 1000
 max_threads = 0
 notifications = true
 language = "en"

@@ -72,10 +72,17 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   assert.equal(await row("gif").locator("input").isChecked(), false);
   assert.deepEqual(await order(), ["ico", "jpg", "png", "gif"]);
   assert.deepEqual(await page.evaluate(() => window.writes), []);
+  await page.locator("#resize").fill("0%");
+  await page.locator("#save-btn").click();
+  assert.deepEqual(await page.evaluate(() => window.writes), []);
+  await page.locator("#resize").fill("800×600");
+  await page.locator("#target-kb").fill("500");
   await page.locator("#save-btn").click();
   await page.locator("#reregister-btn").click();
   const writes = await page.evaluate(() => window.writes);
   assert.equal(writes.length, 2);
+  assert.equal(writes[0].resize, "800x600");
+  assert.equal(writes[0].target_kb, 500);
   assert.deepEqual(writes[0], writes[1]);
   assert.deepEqual(writes[0].formats.webp, ["ico", "jpg", "png"]);
   assert.equal(writes[0].language, "tr");

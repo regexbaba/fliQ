@@ -198,6 +198,8 @@ fn config_custom_formats_and_turkish_locale_propagate_to_macos_and_linux() {
     let tr_bundles = [
         "fliQ - PNG biçimine dönüştür.workflow",
         "fliQ - Sıkıştır.workflow",
+        "fliQ - Boyutlandır.workflow",
+        "fliQ - Hedef boyuta sıkıştır.workflow",
         "fliQ - PDF olarak birleştir.workflow",
     ];
     for name in tr_bundles {
@@ -254,6 +256,8 @@ fn config_custom_formats_and_turkish_locale_propagate_to_macos_and_linux() {
         "PNG biçimine dönüştür",
         "ICO biçimine dönüştür",
         "Sıkıştır",
+        "Boyutlandır",
+        "Hedef boyuta sıkıştır",
         "PDF olarak birleştir",
     ];
     for name in tr_scripts {

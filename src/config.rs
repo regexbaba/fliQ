@@ -14,6 +14,8 @@ pub struct Config {
     pub jpeg_quality: u8,
     pub webp_quality: u8,
     pub webp_lossless: bool,
+    pub resize: String,
+    pub target_kb: u32,
     pub compress_jpeg_quality: u8,
     pub max_threads: usize,
     pub notifications: bool,
@@ -31,6 +33,8 @@ impl Default for Config {
             jpeg_quality: image.jpeg_quality,
             webp_quality: image.webp_quality,
             webp_lossless: image.webp_lossless,
+            resize: image.resize.to_string(),
+            target_kb: image.target_kb,
             compress_jpeg_quality: 82,
             max_threads: 0,
             notifications: true,
@@ -114,6 +118,13 @@ impl Config {
         read!(jpeg_quality, u8, quality);
         read!(webp_quality, u8, |q: &u8| *q <= 100);
         read!(compress_jpeg_quality, u8, quality);
+        read!(resize, String, |s: &String| s
+            .parse::<crate::convert::size::Resize>()
+            .is_ok());
+        read!(target_kb, u32, |v: &u32| (1..=1_000_000).contains(v));
+        if let Ok(size) = config.resize.parse::<crate::convert::size::Resize>() {
+            config.resize = size.to_string();
+        }
         read!(webp_lossless, bool, |_: &bool| true);
         read!(max_threads, usize, |_: &usize| true);
         read!(notifications, bool, |_: &bool| true);
@@ -230,7 +241,9 @@ mod tests {
         assert!(data.contains("language = \"en\""));
         assert!(data.contains("adaptive_ordering = true"));
         assert!(!data.contains("formats"));
-        assert_eq!(data.lines().count(), 8);
+        assert!(data.contains("target_kb = 1000"));
+        assert!(data.contains("resize = \"1920x1080\""));
+        assert_eq!(data.lines().count(), 10);
         assert_eq!(Config::default().threads(4), 4);
     }
     #[test]

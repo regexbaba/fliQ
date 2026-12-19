@@ -22,6 +22,8 @@ static VERB_MAP: OnceLock<HashMap<String, Vec<Verb>>> = OnceLock::new();
 pub(crate) enum Verb {
     Convert(String),
     Compress,
+    Resize,
+    FitSize,
     Strip,
     Extract,
     Combine,
@@ -48,6 +50,8 @@ impl Verb {
                 args
             }
             Self::Compress => action_args("compress", paths),
+            Self::Resize => action_args("resize", paths),
+            Self::FitSize => action_args("fit-size", paths),
             Self::Strip => action_args("strip", paths),
             Self::Combine => action_args("combine-pdf", paths),
             Self::Extract => action_args("extract-audio", paths),
@@ -83,6 +87,8 @@ fn translate_verb(locale: &str, verb: &Verb) -> String {
     let (key, format_arg) = match verb {
         Verb::Convert(target) => ("menu-convert-to", Some(target.to_ascii_uppercase())),
         Verb::Compress => ("menu-compress", None),
+        Verb::Resize => ("menu-resize", None),
+        Verb::FitSize => ("menu-fit-size", None),
         Verb::Strip => ("menu-strip", None),
         Verb::Combine => ("menu-combine", None),
         Verb::Extract => ("menu-extract", None),
@@ -123,6 +129,9 @@ struct FormatEntry {
 #[serde(rename_all = "lowercase")]
 enum Action {
     Compress,
+    Resize,
+    #[serde(rename = "fit-size")]
+    FitSize,
     Strip,
     Extract,
     Combine,
@@ -195,6 +204,8 @@ fn parse_spec(json: &str) -> Option<ParsedSpec> {
         for action in entry.actions {
             let verb = match action {
                 Action::Compress => Verb::Compress,
+                Action::Resize => Verb::Resize,
+                Action::FitSize => Verb::FitSize,
                 Action::Strip => Verb::Strip,
                 Action::Combine => Verb::Combine,
                 Action::Extract => Verb::Extract,
@@ -424,6 +435,8 @@ mod tests {
             Verb::Convert("webp".into()),
             Verb::Convert("ico".into()),
             Verb::Compress,
+            Verb::Resize,
+            Verb::FitSize,
             Verb::Strip,
         ];
         assert_eq!(common(&[PathBuf::from("photo.JPG")]), jpg_verbs);
@@ -458,6 +471,8 @@ mod tests {
                 Verb::Convert("webp".into()),
                 Verb::Convert("ico".into()),
                 Verb::Compress,
+                Verb::Resize,
+                Verb::FitSize,
                 Verb::Strip,
                 Verb::Combine,
             ]
@@ -468,6 +483,8 @@ mod tests {
                 Verb::Convert("jpg".into()),
                 Verb::Convert("ico".into()),
                 Verb::Compress,
+                Verb::Resize,
+                Verb::FitSize,
                 Verb::Strip,
                 Verb::Combine,
             ]
@@ -672,6 +689,8 @@ mod tests {
                 Verb::Convert("ico".into()),
                 Verb::Convert("png".into()),
                 Verb::Compress,
+                Verb::Resize,
+                Verb::FitSize,
                 Verb::Strip,
             ]
         );
@@ -702,6 +721,8 @@ mod tests {
                 Verb::Convert("png".into()),
                 Verb::Convert("jpg".into()),
                 Verb::Compress,
+                Verb::Resize,
+                Verb::FitSize,
                 Verb::Strip,
             ]
         );

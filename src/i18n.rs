@@ -76,6 +76,8 @@ impl Translator {
             Action::Combine => "menu-combine",
             Action::Extract => "menu-extract",
             Action::Compress => "menu-compress",
+            Action::Resize => "menu-resize",
+            Action::FitSize => "menu-fit-size",
             Action::Strip => "menu-strip",
         })
     }

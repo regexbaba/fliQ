@@ -24,6 +24,11 @@
     "ui-jpeg-quality": "JPEG quality",
     "ui-webp-quality": "WebP quality",
     "ui-webp-lossless": "Lossless WebP",
+    "ui-resize": "Resize",
+    "ui-resize-hint": "Maximum width × height in pixels, or 1–100%. Never enlarges.",
+    "ui-target-kb": "File size limit (KB)",
+    "ui-target-hint": "1,000 KB = 1 MB. May reduce resolution.",
+    "ui-invalid-size": "Enter 1–100% or a box up to 65535x65535, and 1–1000000 KB.",
     "ui-compress-jpeg-quality": "Compress JPEG quality",
     "ui-max-threads": "Max threads",
     "ui-max-threads-hint": "0 uses all available CPU cores",
@@ -62,6 +67,8 @@
       jpeg_quality: 90,
       webp_quality: 85,
       webp_lossless: false,
+      resize: "1920x1080",
+      target_kb: 1000,
       compress_jpeg_quality: 82,
       max_threads: 0,
       notifications: true,
@@ -94,6 +101,8 @@
     webpQuality: document.getElementById("webp-quality"),
     webpQualityValue: document.getElementById("webp-quality-value"),
     webpLossless: document.getElementById("webp-lossless"),
+    resize: document.getElementById("resize"),
+    targetKb: document.getElementById("target-kb"),
     compressJpegQuality: document.getElementById("compress-jpeg-quality"),
     compressJpegQualityValue: document.getElementById("compress-jpeg-quality-value"),
     maxThreads: document.getElementById("max-threads"),
@@ -256,10 +265,20 @@
       }
     }
 
+    const size = state.config.resize.trim().replace(/^%(\d+)$/, "$1%").replace(/[X×]/, "x");
+    const box = /^(\d{1,5})[xX×](\d{1,5})$/.exec(size);
+    const valid = box ? box.slice(1).every(n => Number(n) > 0 && Number(n) <= 65535)
+      : /^(?:[1-9]\d?|100)%$/.test(size);
+    const kb = Number(state.config.target_kb);
+    if (!valid || !Number.isInteger(kb) || kb < 1 || kb > 1000000) {
+      throw new Error(t("ui-invalid-size"));
+    }
     return {
       jpeg_quality: clampInt(state.config.jpeg_quality, 1, 100, 90),
       webp_quality: clampInt(state.config.webp_quality, 0, 100, 85),
       webp_lossless: Boolean(state.config.webp_lossless),
+      resize: size,
+      target_kb: Number(state.config.target_kb),
       compress_jpeg_quality: clampInt(state.config.compress_jpeg_quality, 1, 100, 82),
       max_threads: clampInt(state.config.max_threads, 0, 64, 0),
       notifications: Boolean(state.config.notifications),
@@ -336,6 +355,8 @@
 
     el.webpLossless.checked = Boolean(state.config.webp_lossless);
 
+    el.resize.value = state.config.resize;
+    el.targetKb.value = String(state.config.target_kb);
     el.compressJpegQuality.value = String(state.config.compress_jpeg_quality);
     el.compressJpegQualityValue.textContent = String(state.config.compress_jpeg_quality);
 
@@ -741,6 +762,9 @@
       state.config.compress_jpeg_quality = value;
       el.compressJpegQualityValue.textContent = String(value);
     });
+
+    el.resize.addEventListener("input", () => { state.config.resize = el.resize.value; });
+    el.targetKb.addEventListener("input", () => { state.config.target_kb = el.targetKb.value; });
 
     el.maxThreads.addEventListener("input", () => {
       if (el.maxThreads.value.trim() === "") return;

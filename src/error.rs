@@ -46,6 +46,10 @@ pub enum FliqError {
     Png(#[from] oxipng::PngError),
     #[error("animated WebP compression is not supported")]
     AnimatedWebp,
+    #[error("animated images cannot be resized or fitted without losing frames")]
+    AnimatedImage,
+    #[error("cannot meet the file size limit without excessive quality or resolution loss")]
+    SizeLimit,
     #[error("invalid or unsupported image dimensions")]
     InvalidDimensions,
     #[error("WebP encoding failed: {0:?}")]

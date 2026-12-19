@@ -17,6 +17,8 @@ use std::{
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ImageOptions {
+    pub resize: super::size::Resize,
+    pub target_kb: u32,
     pub jpeg_quality: u8,
     pub webp_quality: u8,
     pub webp_lossless: bool,
@@ -25,6 +27,8 @@ pub struct ImageOptions {
 impl Default for ImageOptions {
     fn default() -> Self {
         Self {
+            resize: Default::default(),
+            target_kb: 1000,
             jpeg_quality: 90,
             webp_quality: 85,
             webp_lossless: false,

@@ -1,5 +1,6 @@
 mod compress;
 pub mod image;
+pub mod size;
 mod strip;
 
 use self::image::ImageOptions;
@@ -11,6 +12,9 @@ use std::path::{Path, PathBuf};
 #[serde(rename_all = "lowercase")]
 pub enum Action {
     Compress,
+    Resize,
+    #[serde(rename = "fit-size")]
+    FitSize,
     Strip,
     Extract,
     Combine,
@@ -23,6 +27,8 @@ impl Action {
             Self::Combine => "combine-pdf",
             Self::Extract => "extract-audio",
             Self::Compress => "compress",
+            Self::Resize => "resize",
+            Self::FitSize => "fit-size",
             Self::Strip => "strip",
         }
     }
@@ -91,6 +97,8 @@ impl Operation {
             } else {
                 config.jpeg_quality
             },
+            resize: config.resize.parse().unwrap_or_default(),
+            target_kb: config.target_kb,
             webp_quality: config.webp_quality,
             webp_lossless: config.webp_lossless,
         }
@@ -147,6 +155,9 @@ impl Operation {
                 Err(crate::error::FliqError::UnsupportedFormat)
             }
             Self::Action(Action::Compress) => compress::compress(path, opts),
+            Self::Action(Action::Resize | Action::FitSize) => {
+                size::transform(path, opts, self == Self::Action(Action::FitSize))
+            }
             Self::Action(Action::Strip) => strip::strip(path),
         }
         .map(|output| RunOutput {
@@ -160,6 +171,8 @@ impl Operation {
         match self {
             Self::Convert(to) => format!("already {}", to.display_name()),
             Self::Action(Action::Compress) => "already optimised".into(),
+            Self::Action(Action::Resize) => "already within dimensions".into(),
+            Self::Action(Action::FitSize) => "already within size limit".into(),
             Self::Action(Action::Strip) => "already clean".into(),
             Self::Action(Action::Combine) => "already combined".into(),
             Self::Action(Action::Extract) => "no audio".into(),

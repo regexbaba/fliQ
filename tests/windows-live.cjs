@@ -75,6 +75,8 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
   const row = (page, fmt) => page.locator('[data-target="' + fmt + '"]');
   await settings(opts, async page => {
     const original = fs.readFileSync(config, "utf8");
+    await page.locator("#resize").fill("%50");
+    await page.locator("#target-kb").fill("500");
     await page.locator("#jpeg-quality").fill("89");
     assert.equal(await page.locator("#jpeg-quality-value").textContent(), "89");
     await page.locator('label[for="notifications"]').click();
@@ -90,6 +92,8 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
     assert.equal(await page.locator("#ext-search").getAttribute("aria-label"), "Uzantıları filtrele");
     assert.equal(await page.locator(".ext-group-label").first().textContent(), "Görseller");
     assert.equal(await page.locator(".action-chip").first().textContent(), "Sıkıştır");
+    assert.equal(await page.locator('label[for="resize"]').textContent(), "Boyutlandır");
+    assert.ok((await page.locator(".action-chip").allTextContents()).includes("Hedef boyuta sıkıştır"));
     await page.locator("#ext-search").fill("zzz");
     assert.equal(await page.locator("#ext-list .empty-state").textContent(), "Eşleşen uzantı yok");
     await page.locator("#ext-search").fill("");
@@ -103,6 +107,8 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
   });
   await settings(opts, async page => {
     assert.equal(await page.title(), "fliQ Ayarları");
+    assert.equal(await page.locator("#resize").inputValue(), "50%");
+    assert.equal(await page.locator("#target-kb").inputValue(), "500");
     assert.equal(await page.locator("#jpeg-quality").inputValue(), "89");
     assert.equal(await page.locator("#notifications").isChecked(), false);
     assert.equal(await page.locator("#max-threads").inputValue(), "2");

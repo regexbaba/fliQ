@@ -62,7 +62,7 @@ fn parse(json: &str) -> Result<(BTreeMap<String, Menu>, Aliases)> {
         if entry.actions.iter().any(|action| match action {
             Action::Combine => !source.is_picture(),
             Action::Extract => !source.is_video(),
-            Action::Compress | Action::Strip => {
+            Action::Compress | Action::Strip | Action::Resize | Action::FitSize => {
                 !matches!(source, Format::Jpeg | Format::Webp | Format::Png)
             }
         }) || entry
@@ -505,7 +505,13 @@ mod tests {
             if matches!(ext.as_str(), "jpg" | "jpeg" | "jfif" | "png" | "webp") {
                 assert_eq!(
                     entry.actions,
-                    [Action::Compress, Action::Strip, Action::Combine]
+                    [
+                        Action::Compress,
+                        Action::Resize,
+                        Action::FitSize,
+                        Action::Strip,
+                        Action::Combine
+                    ]
                 );
             } else if Format::from_extension_str(ext).unwrap().is_video() {
                 assert_eq!(entry.actions, [Action::Extract]);
@@ -573,7 +579,13 @@ mod tests {
         assert!(menu["jpg"].targets.is_empty());
         assert_eq!(
             menu["jpg"].actions,
-            [Action::Compress, Action::Strip, Action::Combine]
+            [
+                Action::Compress,
+                Action::Resize,
+                Action::FitSize,
+                Action::Strip,
+                Action::Combine
+            ]
         );
         assert_eq!(menu["jpeg"], menu["jpg"]);
         assert_eq!(menu["jfif"], menu["jpg"]);

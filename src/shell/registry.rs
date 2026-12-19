@@ -363,6 +363,8 @@ mod tests {
                 "GIF biçimine dönüştür",
                 "ICO biçimine dönüştür",
                 "Sıkıştır",
+                "Boyutlandır",
+                "Hedef boyuta sıkıştır",
                 "Konum ve meta verileri kaldır",
                 "PDF olarak birleştir",
             ]
@@ -370,7 +372,7 @@ mod tests {
         // Commands and key names stay language independent.
         assert!(values
             .iter()
-            .any(|(path, _, value)| path.ends_with(r"07_combine-pdf\command")
+            .any(|(path, _, value)| path.ends_with(r"09_combine-pdf\command")
                 && text(value) == r#""C:\Test App\fliqw.exe" combine-pdf "%1""#));
     }
 

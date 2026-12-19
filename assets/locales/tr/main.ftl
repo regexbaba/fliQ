@@ -1,5 +1,7 @@
 # Explorer, Finder and file manager menu labels
 menu-convert-to = { $format } biçimine dönüştür
+menu-resize = Boyutlandır
+menu-fit-size = Hedef boyuta sıkıştır
 menu-compress = Sıkıştır
 menu-strip = Konum ve meta verileri kaldır
 menu-combine = PDF olarak birleştir
@@ -47,6 +49,13 @@ ui-enable = Etkinleştir
 ui-up = Yukarı taşı
 ui-down = Aşağı taşı
 ui-action-compress = { menu-compress }
+ui-action-resize = { menu-resize }
+ui-action-fit-size = { menu-fit-size }
+ui-resize = { menu-resize }
+ui-resize-hint = En fazla genişlik × yükseklik (piksel) veya %1–100. Görsel büyütülmez.
+ui-target-kb = Dosya boyutu sınırı (KB)
+ui-target-hint = 1.000 KB = 1 MB. Çözünürlük düşebilir.
+ui-invalid-size = 1–100% veya en çok 65535x65535 ve 1–1000000 KB girin.
 ui-action-strip = { menu-strip }
 ui-action-combine = { menu-combine }
 ui-action-extract = { menu-extract }

@@ -75,6 +75,30 @@ fn dispatch(
         Command::ExtractAudio { files } => {
             process(files, Some(Operation::Action(Action::Extract)), windowed)
         }
+        Command::Resize { files, size } => {
+            let mut config = Config::load();
+            if let Some(size) = size {
+                config.resize = size.to_string();
+            }
+            process_config(
+                files,
+                Some(Operation::Action(Action::Resize)),
+                windowed,
+                config,
+            )
+        }
+        Command::FitSize { files, kb } => {
+            let mut config = Config::load();
+            if let Some(kb) = kb {
+                config.target_kb = kb;
+            }
+            process_config(
+                files,
+                Some(Operation::Action(Action::FitSize)),
+                windowed,
+                config,
+            )
+        }
         Command::Compress { files } => {
             process(files, Some(Operation::Action(Action::Compress)), windowed)
         }
@@ -120,6 +144,8 @@ fn read_shell_batch(input: impl std::io::Read) -> Result<Cli> {
         Command::Convert { files, .. }
         | Command::CombinePdf { files }
         | Command::ExtractAudio { files }
+        | Command::Resize { files, .. }
+        | Command::FitSize { files, .. }
         | Command::Compress { files }
         | Command::Strip { files }
             if files.iter().all(|f| f.is_absolute()) =>
@@ -131,7 +157,15 @@ fn read_shell_batch(input: impl std::io::Read) -> Result<Cli> {
 }
 
 fn process(files: Vec<PathBuf>, target: Option<Operation>, windowed: bool) -> Result<ExitCode> {
-    let config = Config::load();
+    process_config(files, target, windowed, Config::load())
+}
+
+fn process_config(
+    files: Vec<PathBuf>,
+    target: Option<Operation>,
+    windowed: bool,
+    config: Config,
+) -> Result<ExitCode> {
     #[cfg(windows)]
     if windowed {
         let to = target.ok_or(FliqError::UnsupportedFormat)?;
@@ -241,6 +275,10 @@ mod tests {
     fn shell_batch_only_accepts_absolute_file_operations() {
         assert!(read_shell_batch(&br#"["register"]"#[..]).is_err());
         assert!(read_shell_batch(&br#"["strip","relative.png"]"#[..]).is_err());
+        for command in ["resize", "fit-size"] {
+            let batch = serde_json::to_vec(&[command, r"C:\test folder\photo.png"]).unwrap();
+            assert!(read_shell_batch(batch.as_slice()).is_ok());
+        }
         let mut args = vec!["convert".to_owned()];
         args.extend((0..2000).map(|i| format!(r"C:\test folder\photo {i}.webp")));
         args.extend(["--to".into(), "png".into()]);

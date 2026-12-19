@@ -4,6 +4,12 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Added
+
+- Resize static JPEG, PNG and WebP images by percentage or bounding box and fit them to a decimal KB limit with measured output sizes, bounded quality and resolution, and collision-safe sibling files.
+- Expose both commands in the CLI, classic and modern shell menus, and English and Turkish Settings. Keep distinct size requests separate in the worker queue.
+- Refresh the generated format table and cover image limits, menu dispatch, queue behavior and Settings persistence in tests.
+
 ### Development
 
 - Moved the local working copy off OneDrive and documented focused agent reviews and short test summaries while retaining the full verification suite.

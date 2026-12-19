@@ -1,9 +1,9 @@
 {
   "version": 2,
   "map": {
-    "webp": { "targets": ["png", "jpg", "gif", "ico"], "actions": ["compress", "strip", "combine"] },
-    "png": { "targets": ["jpg", "webp", "ico"], "actions": ["compress", "strip", "combine"] },
-    "jpg": { "targets": ["png", "webp", "ico"], "actions": ["compress", "strip", "combine"] },
+    "webp": { "targets": ["png", "jpg", "gif", "ico"], "actions": ["compress", "resize", "fit-size", "strip", "combine"] },
+    "png": { "targets": ["jpg", "webp", "ico"], "actions": ["compress", "resize", "fit-size", "strip", "combine"] },
+    "jpg": { "targets": ["png", "webp", "ico"], "actions": ["compress", "resize", "fit-size", "strip", "combine"] },
     "gif": { "targets": ["png", "jpg", "webp"], "actions": ["combine"] },
     "bmp": { "targets": ["png", "jpg", "webp"], "actions": ["combine"] },
     "tiff": { "targets": ["png", "jpg", "webp"], "actions": ["combine"] },

@@ -298,6 +298,8 @@ impl Batch {
             Some(Operation::Action(Action::Extract)) => {
                 (succeeded, "extracted to MP3", String::new())
             }
+            Some(Operation::Action(Action::Resize)) => (succeeded, "resized", String::new()),
+            Some(Operation::Action(Action::FitSize)) => (succeeded, "compressed", String::new()),
             Some(Operation::Action(Action::Strip)) => (succeeded, "cleaned", String::new()),
             Some(Operation::Action(Action::Compress)) => (succeeded, "compressed", String::new()),
             Some(Operation::Convert(to)) => (

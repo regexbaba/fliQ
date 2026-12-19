@@ -288,6 +288,11 @@ input[type="range"] {
   user-select: text;
 }
 
+.number-input.image-limit {
+  width: 146px;
+  flex-shrink: 0;
+}
+
 .number-input:focus {
   outline: 2px solid var(--accent-border);
   outline-offset: 1px;

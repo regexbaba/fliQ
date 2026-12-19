@@ -23,11 +23,26 @@ pub(crate) struct Task {
     pub opts: ImageOptions,
 }
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Request {
+    Resize(crate::convert::size::Resize),
+    FitSize(u32),
+    Other(Operation),
+}
+
+fn request(to: Operation, opts: ImageOptions) -> Request {
+    match to {
+        Operation::Action(Action::Resize) => Request::Resize(opts.resize),
+        Operation::Action(Action::FitSize) => Request::FitSize(opts.target_kb),
+        _ => Request::Other(to),
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Queue {
     pending: Vec<Task>,
-    known: HashSet<(PathBuf, Operation)>,
-    running: Vec<(PathBuf, Operation)>,
+    known: HashSet<(PathBuf, Request)>,
+    running: Vec<(PathBuf, Request)>,
     ready_at: Duration,
     idle_since: Duration,
 }
@@ -62,7 +77,7 @@ impl Queue {
             return;
         }
         for file in job.files {
-            if self.known.insert((file.clone(), job.to)) {
+            if self.known.insert((file.clone(), request(job.to, job.opts))) {
                 self.pending.push(Task {
                     group: Vec::new(),
                     file,
@@ -78,8 +93,11 @@ impl Queue {
             return None;
         }
         let tasks = std::mem::take(&mut self.pending);
-        self.running
-            .extend(tasks.iter().map(|t| (t.file.clone(), t.to)));
+        self.running.extend(
+            tasks
+                .iter()
+                .map(|t| (t.file.clone(), request(t.to, t.opts))),
+        );
         Some(tasks)
     }
 
@@ -120,6 +138,18 @@ mod tests {
             to: Operation::Convert(to),
             opts: ImageOptions::default(),
         }
+    }
+
+    #[test]
+    fn distinct_limits_are_not_duplicates() {
+        let mut q = Queue::default();
+        for kb in [500, 1000, 500] {
+            let mut j = job(Format::Png);
+            j.to = Operation::Action(Action::FitSize);
+            j.opts.target_kb = kb;
+            q.push(j, D::ZERO);
+        }
+        assert_eq!(q.start(D::from_secs(1)).unwrap().len(), 2);
     }
 
     #[test]

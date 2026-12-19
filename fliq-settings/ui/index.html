@@ -70,6 +70,30 @@
 
             <div class="number-row">
               <div class="field-copy">
+                <label for="resize" data-i18n="ui-resize">Resize</label>
+                <p id="resize-hint" class="field-hint" data-i18n="ui-resize-hint">Maximum width × height in pixels, or 1–100%. Never enlarges.</p>
+              </div>
+              <input id="resize" class="number-input image-limit" list="sizes" required maxlength="11" aria-describedby="resize-hint" />
+              <datalist id="sizes">
+                <option value="3840x2160">4K</option>
+                <option value="1920x1080">1080p</option>
+                <option value="1280x720">720p</option>
+                <option value="75%"></option><option value="50%"></option><option value="25%"></option>
+              </datalist>
+            </div>
+            <div class="number-row">
+              <div class="field-copy">
+                <label for="target-kb" data-i18n="ui-target-kb">File size limit (KB)</label>
+                <p id="target-hint" class="field-hint" data-i18n="ui-target-hint">1,000 KB = 1 MB. May reduce resolution.</p>
+              </div>
+              <input id="target-kb" class="number-input image-limit" type="number" required min="1" max="1000000" list="limits" aria-describedby="target-hint" />
+              <datalist id="limits">
+                <option value="500">500 KB</option><option value="1000">1 MB</option><option value="5000">5 MB</option>
+              </datalist>
+            </div>
+
+            <div class="number-row">
+              <div class="field-copy">
                 <label for="max-threads" data-i18n="ui-max-threads">Max threads</label>
                 <p class="field-hint" data-i18n="ui-max-threads-hint">0 uses all available CPU cores</p>
               </div>

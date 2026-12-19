@@ -20,6 +20,20 @@ pub enum Command {
         #[arg(required = true, num_args = 1..)]
         files: Vec<PathBuf>,
     },
+    /// Fit static JPEG, PNG or WebP images inside a box or scale by percentage.
+    Resize {
+        #[arg(long, value_name = "WIDTHxHEIGHT|PERCENT")]
+        size: Option<crate::convert::size::Resize>,
+        #[arg(required = true, num_args = 1..)]
+        files: Vec<PathBuf>,
+    },
+    /// Reduce static images to at most the specified decimal kilobytes.
+    FitSize {
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=1_000_000))]
+        kb: Option<u32>,
+        #[arg(required = true, num_args = 1..)]
+        files: Vec<PathBuf>,
+    },
     /// Remove location and metadata without re-encoding image pixels.
     Strip {
         #[arg(required = true, num_args = 1..)]

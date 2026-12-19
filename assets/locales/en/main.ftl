@@ -1,5 +1,7 @@
 # Explorer, Finder and file manager menu labels
 menu-convert-to = Convert to { $format }
+menu-resize = Resize
+menu-fit-size = Fit file size
 menu-compress = Compress
 menu-strip = Remove location & metadata
 menu-combine = Combine into PDF
@@ -47,6 +49,13 @@ ui-enable = Enable
 ui-up = Move up
 ui-down = Move down
 ui-action-compress = { menu-compress }
+ui-action-resize = { menu-resize }
+ui-action-fit-size = { menu-fit-size }
+ui-resize = { menu-resize }
+ui-resize-hint = Maximum width × height in pixels, or 1–100%. Never enlarges.
+ui-target-kb = File size limit (KB)
+ui-target-hint = 1,000 KB = 1 MB. May reduce resolution.
+ui-invalid-size = Enter 1–100% or a box up to 65535x65535, and 1–1000000 KB.
 ui-action-strip = { menu-strip }
 ui-action-combine = { menu-combine }
 ui-action-extract = { menu-extract }
