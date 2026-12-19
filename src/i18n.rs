@@ -1,50 +1,22 @@
 //! Fluent translations for menu labels and the settings window.
 
 use crate::convert::Action;
-use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
+pub use crate::locales::normalize_locale;
+use crate::locales::EN;
+use fluent_bundle::FluentArgs;
 use std::collections::BTreeMap;
-use unic_langid::LanguageIdentifier;
 
 pub const SUPPORTED_LOCALES: &[&str] = &["en", "tr"];
 
-const EN: &str = include_str!("../assets/locales/en/main.ftl");
-const TR: &str = include_str!("../assets/locales/tr/main.ftl");
-
-/// Map a user or system locale code to a supported locale, defaulting to English.
-pub fn normalize_locale(code: &str) -> &'static str {
-    let language = code.trim().split(['-', '_']).next().unwrap_or_default();
-    if language.eq_ignore_ascii_case("tr") {
-        "tr"
-    } else {
-        "en"
-    }
-}
-
-fn source(locale: &str) -> &'static str {
-    match locale {
-        "tr" => TR,
-        _ => EN,
-    }
-}
-
 pub struct Translator {
-    bundle: FluentBundle<FluentResource>,
     locale: &'static str,
 }
 
 impl Translator {
     pub fn new(locale: &str) -> Self {
-        let locale = normalize_locale(locale);
-        let language = locale.parse::<LanguageIdentifier>().unwrap_or_default();
-        let mut bundle = FluentBundle::new(vec![language]);
-        // Registry values, file names and desktop entries must not contain
-        // invisible BiDi isolation marks around { $format }.
-        bundle.set_use_isolating(false);
-        let resource =
-            FluentResource::try_new(source(locale).to_owned()).unwrap_or_else(|(res, _)| res);
-        // Embedded resources define every id once, so no override error occurs.
-        let _ = bundle.add_resource(resource);
-        Self { bundle, locale }
+        Self {
+            locale: normalize_locale(locale),
+        }
     }
 
     pub fn locale(&self) -> &'static str {
@@ -52,13 +24,7 @@ impl Translator {
     }
 
     fn format(&self, key: &str, args: Option<&FluentArgs>) -> String {
-        let Some(pattern) = self.bundle.get_message(key).and_then(|m| m.value()) else {
-            return key.to_owned();
-        };
-        let mut errors = Vec::new();
-        self.bundle
-            .format_pattern(pattern, args, &mut errors)
-            .into_owned()
+        crate::locales::format(self.locale, key, args)
     }
 
     pub fn text(&self, key: &str) -> String {

@@ -9,6 +9,7 @@ pub mod formats;
 pub mod i18n;
 #[cfg(windows)]
 mod ipc;
+mod locales;
 mod log;
 #[cfg(windows)]
 mod notify;
@@ -85,8 +86,7 @@ fn dispatch(
         Command::Profile { files, id } => {
             let mut config = Config::load();
             config.active_profile = Some(
-                profiles::all(&config.profiles, "en")
-                    .into_iter()
+                profiles::all(&config.profiles)
                     .find(|p| p.id == id)
                     .ok_or(FliqError::InvalidProfile)?,
             );
@@ -280,15 +280,19 @@ fn console(files: Vec<PathBuf>, target: Option<Operation>, config: &Config) -> R
     for (index, file) in files.iter().enumerate() {
         groups.entry(file).or_insert_with(Vec::new).push(index);
     }
+    let request = target.map(|to| (to, to.options(config)));
+    let request = request.as_ref();
     let mut results: Vec<_> = pool(config)?.install(|| {
         groups
             .into_par_iter()
             .flat_map_iter(|(file, indices)| {
                 indices.into_iter().map(move |index| {
-                    let result = target.ok_or(FliqError::UnsupportedFormat).and_then(|to| {
-                        to.run(file, &to.options(config), None)
-                            .map(|outcome| (outcome, to))
-                    });
+                    let result =
+                        request
+                            .ok_or(FliqError::UnsupportedFormat)
+                            .and_then(|(to, options)| {
+                                to.run(file, options, None).map(|outcome| (outcome, *to))
+                            });
                     (index, result)
                 })
             })

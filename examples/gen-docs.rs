@@ -81,9 +81,6 @@ fn main() -> Result<()> {
         );
     } else {
         fs::write("README.md", updated)?;
-        if env::args().any(|arg| arg == "--logo") {
-            image::open("logo.jpeg")?.save("assets/logo.png")?;
-        }
     }
     Ok(())
 }

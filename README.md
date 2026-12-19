@@ -15,17 +15,17 @@ fliQ works locally and saves each result next to the original. Convert images, v
 
 ## Install
 
-**Preview v0.2.0-preview.1** for Windows x64. Prefer the [stable v0.1.0 release](https://github.com/regexbaba/fliQ/releases/tag/v0.1.0) if you do not want to test preview features.
+**Preview v0.2.0-preview.2** for Windows x64. Prefer the [stable v0.1.0 release](https://github.com/regexbaba/fliQ/releases/tag/v0.1.0) if you do not want to test preview features.
 
 Choose one installation method for Windows 10 or 11 x64.
 
 ### Installer
 
-Download [fliq-0.2.0-preview.1-setup-x64.exe](https://github.com/regexbaba/fliQ/releases/download/v0.2.0-preview.1/fliq-0.2.0-preview.1-setup-x64.exe). Setup installs for your user under `%LOCALAPPDATA%\Programs\fliQ` and registers the classic Explorer menu. Run a newer installer to upgrade in place.
+Download [fliq-0.2.0-preview.2-setup-x64.exe](https://github.com/regexbaba/fliQ/releases/download/v0.2.0-preview.2/fliq-0.2.0-preview.2-setup-x64.exe). Setup installs for your user under `%LOCALAPPDATA%\Programs\fliQ` and registers the classic Explorer menu. Run a newer installer to upgrade in place.
 
 ### Portable ZIP
 
-Extract [the portable ZIP](https://github.com/regexbaba/fliQ/releases/download/v0.2.0-preview.1/fliq-0.2.0-preview.1-portable-x64.zip) to a permanent folder. In that folder, run `.\fliq.exe register` from PowerShell. The CLI works without registration.
+Extract [the portable ZIP](https://github.com/regexbaba/fliQ/releases/download/v0.2.0-preview.2/fliq-0.2.0-preview.2-portable-x64.zip) to a permanent folder. In that folder, run `.\fliq.exe register` from PowerShell. The CLI works without registration.
 
 ### WinGet
 
@@ -37,10 +37,10 @@ winget install --id fliQ.fliQ --exact --scope user
 
 ### SmartScreen and download verification
 
-Version 0.2.0-preview.1 is unsigned. Microsoft Defender SmartScreen may warn about an unknown publisher. Download only from the [GitHub release](https://github.com/regexbaba/fliQ/releases/tag/v0.2.0-preview.1). Compare the output below with the matching entry in [SHA256SUMS.txt](https://github.com/regexbaba/fliQ/releases/download/v0.2.0-preview.1/SHA256SUMS.txt). Stop if the source or checksum differs.
+Version 0.2.0-preview.2 is unsigned. Microsoft Defender SmartScreen may warn about an unknown publisher. Download only from the [GitHub release](https://github.com/regexbaba/fliQ/releases/tag/v0.2.0-preview.2). Compare the output below with the matching entry in [SHA256SUMS.txt](https://github.com/regexbaba/fliQ/releases/download/v0.2.0-preview.2/SHA256SUMS.txt). Stop if the source or checksum differs.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\fliq-0.2.0-preview.1-setup-x64.exe
+Get-FileHash -Algorithm SHA256 .\fliq-0.2.0-preview.2-setup-x64.exe
 ```
 
 ### Uninstall
@@ -83,7 +83,7 @@ Explorer offers these common targets. The CLI accepts every pair of the seven im
 | XLSX | .xlsx | PDF, CSV, JSON | — |
 <!-- formats:end -->
 
-## Video and audio (development build)
+## Video and audio
 
 Video and audio support is available in this preview. Re-register the menu after a portable upgrade. Image jobs never need FFmpeg.
 
@@ -108,7 +108,7 @@ After installing the video and PDFium packs, run `cargo test -p fliq --lib real_
 
 For Explorer jobs with notifications enabled, choose **Cancel** on the progress notification to stop that conversion. fliQ removes unfinished output and keeps the source. For a local end-to-end test after installing the pack, run `cargo test --test media -- --include-ignored`.
 
-## Documents, HEIC and SVG (development build)
+## Documents, HEIC and SVG
 
 Document, PDF, spreadsheet, SVG and HEIC support is available in this preview. Re-register the menu after a portable upgrade.
 
@@ -171,7 +171,7 @@ ICO files include 16, 32, 48 and 256 pixel frames with transparent padding. The 
 The command exits with 0 on success or 1 if any file fails. Invalid command syntax returns 2.
 The console runs its own parallel conversions without the Explorer queue. It reports results in argument order.
 
-## Image profiles (development build)
+## Image profiles
 
 Select one or more static JPEG, PNG or WebP files in Windows Explorer and choose a profile under fliQ. Each profile applies orientation, fits the image without cropping or enlarging, and writes a new copy without the original metadata. JPEG uses a white background for transparency. Existing files are preserved.
 
@@ -243,7 +243,7 @@ Conversion counts for adaptive ordering are stored locally in `usage.json` next 
 
 Unknown keys are ignored. Invalid settings fall back to defaults and are logged. If the TOML syntax is invalid, the entire file is ignored until corrected. Changes to worker limits and notifications take effect when the next worker starts.
 
-## Settings app, adaptive ordering and languages (development build)
+## Settings app, adaptive ordering and languages
 
 - **Windows preview**. After setup, open **fliQ** from Start. The developer shortcut is **fliQ (dev)**. In the portable ZIP, keep all three executables together and open `fliq-settings.exe`. The settings window needs the Microsoft Edge WebView2 Runtime. Close it before upgrading. The published v0.1.0 packages predate this window.
 - **Settings desktop UI (`fliq-settings`)**. Drag a target by its grip, use the arrow buttons or press Alt+Up/Down on a focused row. Switching between English and Turkish previews the language. **Reset usage history** clears counts immediately and keeps pending edits. **Save settings** writes the draft to `config.toml`. **Re-register menu** saves and refreshes the file manager menus.
@@ -301,7 +301,7 @@ cargo test
 The workspace builds `fliq.exe`, `fliqw.exe` and the Windows 11 COM extension `fliq_shell.dll`.
 
 To regenerate the multi-size Windows icon from the original square mark, run `.\scripts\make-icon.ps1`.
-To package a release, build the release workspace and run `.\scripts\package.ps1 -Tag v0.2.0-preview.1 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'` with the tag matching Cargo.toml and CHANGELOG.md.
+To package a release, build the release workspace and run `.\scripts\package.ps1 -Tag v0.2.0-preview.2 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'` with the tag matching Cargo.toml and CHANGELOG.md.
 
 Run `.\scripts\dev-install.ps1` to install both binaries and a Start menu shortcut for the current user. Run `.\scripts\dev-uninstall.ps1` to remove them.
 

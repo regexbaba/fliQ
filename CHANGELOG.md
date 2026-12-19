@@ -4,10 +4,15 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+## [0.2.0-preview.2] - 2026-12-20
+
+This unsigned Windows x64 preview adds image profiles, resizing, video compression and PDF page tools. Install the setup executable for the classic Explorer menu, or extract the portable ZIP and run `.\fliq.exe register` from that folder. On Windows 11, choose **Show more options** if necessary.
+
+Check the SHA-256 of your download against `SHA256SUMS.txt`. The [stable v0.1.0 release](https://github.com/regexbaba/fliQ/releases/tag/v0.1.0) remains available. Video and PDF operations may prompt for optional local tools.
+
 ### Added
 
 - Add Web, Email and Social media profiles to the CLI and both Windows Explorer menus. Save up to four custom JPEG, PNG or WebP profiles in English or Turkish Settings. Apply orientation, resize and re-encode without source metadata while preserving originals and existing outputs.
-
 - Compress videos to H.264 MP4 on Windows with three quality levels or a measured decimal KB limit. Preserve optional audio and publish only qualifying outputs without overwriting source files.
 - Merge PDF files, split into individual pages and extract ordered page ranges through the shared PDFium engine. Stage outputs and preserve existing files and directories.
 - Add video and PDF commands to the CLI, compatible shell menus and bilingual Settings. Update the generated format table and test batch dispatch, menu visibility, presets, size budgeting, real H.264/AAC output, PDF page order, collisions and settings persistence.
@@ -15,19 +20,18 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 - Expose both commands in the CLI, classic and modern shell menus, and English and Turkish Settings. Keep distinct size requests separate in the worker queue.
 - Refresh the generated format table and cover image limits, menu dispatch, queue behavior and Settings persistence in tests.
 
-### Development
-
-- Moved the local working copy off OneDrive and documented focused agent reviews and short test summaries while retaining the full verification suite.
-
 ### Changed
 
+- Reuse parsed translations across Explorer commands and share the locale handling code between the Windows extension and the application. Prepare conversion settings once per CLI batch and validate built-in profiles without allocating the entire preset list for each file.
+- Move the original artwork into assets and remove the unused raster wordmark and its generator. Verify the README and its three illustrations when packaging portable builds.
 - Use transparent light and dark theme wordmarks and a new GIF filename to avoid stale README previews. Include the new assets in the installer, portable ZIP and installer checks.
 - Redraw the README animation in Windows 11 File Explorer and clarify the classic context menu path, showing the converted PNG beside its WebP source.
 
-### Tests
+### Tests and packaging
 
+- Test that a modified built-in profile cannot pass worker validation.
+- Update workspace versions, the dependency license report and Windows download links for preview.2.
 - Cover profile validation, dimensions, transparency, metadata, filename collisions, Explorer commands, queue deduplication, Settings drafts and a WebView2 round trip through the Windows batch worker. Invoke the Web profile through the actual Explorer DLL using a selectable build directory.
-
 - Retry WebView2 port reads during startup when the file is locked or only partially written. Cover transient locks, incomplete lines, fallback paths and unexpected I/O errors.
 - Isolate the Unix menu test executable from the configuration directory to avoid a name collision on case-insensitive macOS volumes.
 - Enable WebView2 loopback debugging for fliq-settings.exe during the hosted Windows CI test, remove the temporary override afterward, and report process and profile diagnostics on startup timeout.

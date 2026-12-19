@@ -22,13 +22,13 @@ cargo test
 
 ## Generated files
 
-Run `cargo run --example gen-docs` after editing assets/formats.json. The documentation task uses the crate's existing dependencies and keeps the two shipping binaries separate. Pass `-- --logo` only to derive assets/logo.png from logo.jpeg. CI runs the task with `-- --check`.
+Run `cargo run --example gen-docs` after editing assets/formats.json. The documentation task uses the crate's existing dependencies and keeps the two shipping binaries separate. The README uses the transparent wordmarks in `assets/fliq-light.svg` and `assets/fliq-dark.svg`. The original artwork is in `assets/logo.jpeg`. CI runs the task with `-- --check`.
 
 Install cargo-about 0.9.3 and run `.\scripts\check-licenses.ps1` from the repository root. Commit the generated THIRD_PARTY_LICENSES.md. Review license changes before updating dependencies. CI runs `.\scripts\check-licenses.ps1 -Check` for all Windows x64 workspace members. Use `-Offline` with a populated Cargo cache. The release job stops if the report differs or a dependency requires an unapproved license. Keep THIRD-PARTY-NOTICES.txt and THIRD_PARTY_LICENSES.md with each distribution.
 
 The project stays MIT. See about.toml for the individual IJG and Unicode exceptions. The MPL-2.0 exception covers only the unchanged Tauri dependencies `option-ext`, `cssparser`, `cssparser-macros`, `dtoa-short` and `selectors`. The generated report includes their license and versioned source archive links. Verify each archive against Cargo.lock when updating these dependencies. Revisit the notices before shipping patched sources.
 
-For Windows packaging, run `cargo build --workspace --locked --release` and `.\scripts\package.ps1 -Tag v0.2.0-preview.1` with Inno Setup 6 available. Use the tag matching Cargo.toml. Pass `-OutputDirectory` to keep a local build separate from release artifacts. Packaging checks the ZIP against the built executables and license files. The hosted release test also checks the installed binaries, Start shortcut, notification identity, upgrade and removal.
+For Windows packaging, run `cargo build --workspace --locked --release` and `.\scripts\package.ps1 -Tag v0.2.0-preview.2` with Inno Setup 6 available. Use the tag matching Cargo.toml. Pass `-OutputDirectory` to keep a local build separate from release artifacts. Packaging checks the ZIP against the built executables and license files. The hosted release test also checks the installed binaries, Start shortcut, notification identity, upgrade and removal.
 
 ## Submit to WinGet
 

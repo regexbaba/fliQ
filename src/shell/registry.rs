@@ -97,7 +97,7 @@ fn profile_entries(
     use Value::{Dword, Text};
     let mut values = Vec::new();
     if menu.actions.contains(&crate::convert::Action::Resize) {
-        for (i, p) in crate::profiles::all(profiles, locale).iter().enumerate() {
+        for (i, p) in crate::profiles::all(profiles).enumerate() {
             let index = menu.targets.len() + menu.actions.len() + 1 + i;
             let key = format!(r"{}\shell\{index:02}_profile_{}", root(ext), p.id);
             if i == 0 {
@@ -106,7 +106,7 @@ fn profile_entries(
             values.push((
                 key.clone(),
                 "MUIVerb",
-                Text(crate::profiles::label(p, locale)),
+                Text(crate::profiles::label(&p, locale)),
             ));
             values.push((key.clone(), "MultiSelectModel", Text("Player".into())));
             values.push((

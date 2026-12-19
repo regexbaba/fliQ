@@ -133,11 +133,32 @@ fn static_format(path: &Path) -> Result<Format> {
     Ok(format)
 }
 
+#[test]
+fn queued_profile_must_match_the_builtin_before_opening_input() {
+    let mut web = crate::profiles::all(&[]).next().unwrap();
+    web.quality -= 1;
+    let opts = ImageOptions {
+        profile: Some(web),
+        ..Default::default()
+    };
+    assert!(matches!(
+        profile(Path::new("missing.png"), &opts),
+        Err(FliqError::InvalidProfile)
+    ));
+}
+
 pub(super) fn profile(path: &Path, opts: &ImageOptions) -> Result<PathBuf> {
     let p = opts.profile.as_ref().ok_or(FliqError::InvalidProfile)?;
     // Revalidate queued input before using an ID in a filename.
     if !crate::profiles::valid(std::slice::from_ref(p))
-        && !crate::profiles::all(&[], "en").contains(p)
+        && !crate::profiles::BUILTINS.contains(&(
+            p.id.as_str(),
+            p.name.as_str(),
+            p.format.as_str(),
+            p.width,
+            p.height,
+            p.quality,
+        ))
     {
         return Err(FliqError::InvalidProfile);
     }

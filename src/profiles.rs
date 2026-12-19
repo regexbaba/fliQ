@@ -31,43 +31,34 @@ pub fn valid(list: &[Profile]) -> bool {
         })
 }
 
-pub fn all(custom: &[Profile], locale: &str) -> Vec<Profile> {
-    let tr = locale == "tr";
-    let mut profiles = [
-        ("web", "Web", "webp", 1920, u16::MAX, 80),
-        (
-            "email",
-            if tr { "E-posta" } else { "Email" },
-            "jpg",
-            1280,
-            1280,
-            75,
-        ),
-        (
-            "social",
-            if tr { "Sosyal medya" } else { "Social media" },
-            "jpg",
-            1080,
-            1350,
-            85,
-        ),
-    ]
-    .map(|(id, name, format, width, height, quality)| Profile {
-        id: id.into(),
-        name: name.into(),
-        format: format.into(),
-        width,
-        height,
-        quality,
-    })
-    .to_vec();
-    if valid(custom) {
-        profiles.extend_from_slice(custom);
-    }
-    profiles
+// Keep the wire representation independent of the display language.
+type Preset<'a> = (&'a str, &'a str, &'a str, u16, u16, u8);
+pub const BUILTINS: [Preset<'static>; 3] = [
+    ("web", "Web", "webp", 1920, u16::MAX, 80),
+    ("email", "Email", "jpg", 1280, 1280, 75),
+    ("social", "Social media", "jpg", 1080, 1350, 85),
+];
+
+pub fn all(custom: &[Profile]) -> impl Iterator<Item = Profile> + '_ {
+    BUILTINS
+        .into_iter()
+        .map(|(id, name, format, width, height, quality)| Profile {
+            id: id.into(),
+            name: name.into(),
+            format: format.into(),
+            width,
+            height,
+            quality,
+        })
+        .chain(custom.iter().cloned())
 }
 
 pub fn label(p: &Profile, locale: &str) -> String {
     let prefix = if locale == "tr" { "Profil" } else { "Profile" };
-    format!("{prefix} · {}", p.name.replace('&', "&&"))
+    let name = match (locale, p.id.as_str()) {
+        ("tr", "email") => "E-posta",
+        ("tr", "social") => "Sosyal medya",
+        _ => p.name.as_str(),
+    };
+    format!("{prefix} · {}", name.replace('&', "&&"))
 }

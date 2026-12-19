@@ -173,7 +173,7 @@ mod tests {
     #[test]
     fn profile_jobs_coalesce_only_identical_settings() {
         let mut queue = Queue::default();
-        for p in crate::profiles::all(&[], "en") {
+        for p in crate::profiles::all(&[]) {
             for _ in 0..2 {
                 let mut j = job(Format::Png);
                 j.to = Operation::Action(Action::Profile);

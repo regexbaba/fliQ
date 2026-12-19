@@ -5,7 +5,7 @@ resolver = "2"
 
 [package]
 name = "fliq"
-version = "0.2.0-preview.1"
+version = "0.2.0-preview.2"
 edition = "2021"
 license = "MIT"
 default-run = "fliq"

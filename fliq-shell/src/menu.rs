@@ -1,7 +1,10 @@
 #[path = "../../src/profiles.rs"]
 mod profiles;
 
-use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
+#[path = "../../src/locales.rs"]
+mod locales;
+use fluent_bundle::FluentArgs;
+use locales::normalize_locale;
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -10,11 +13,8 @@ use std::{
     path::{Path, PathBuf},
     sync::OnceLock,
 };
-use unic_langid::LanguageIdentifier;
 
 const EMBEDDED_FORMATS: &str = include_str!("../../assets/formats.json");
-const EN_FTL: &str = include_str!("../../assets/locales/en/main.ftl");
-const TR_FTL: &str = include_str!("../../assets/locales/tr/main.ftl");
 const ADAPTIVE_THRESHOLD: u64 = 5;
 
 static SPEC: OnceLock<Option<ParsedSpec>> = OnceLock::new();
@@ -86,24 +86,7 @@ fn action_args(subcommand: &str, paths: &[PathBuf]) -> Vec<OsString> {
     args
 }
 
-fn normalize_locale(code: &str) -> &'static str {
-    let primary = code.trim().split(['-', '_']).next().unwrap_or_default();
-    if primary.eq_ignore_ascii_case("tr") {
-        "tr"
-    } else {
-        "en"
-    }
-}
-
 fn translate_verb(locale: &str, verb: &Verb) -> String {
-    let locale = normalize_locale(locale);
-    let lang = locale.parse::<LanguageIdentifier>().unwrap_or_default();
-    let mut bundle = FluentBundle::new(vec![lang]);
-    bundle.set_use_isolating(false);
-    let src = if locale == "tr" { TR_FTL } else { EN_FTL };
-    let resource = FluentResource::try_new(src.to_owned()).unwrap_or_else(|(res, _)| res);
-    let _ = bundle.add_resource(resource);
-
     let (key, format_arg) = match verb {
         Verb::Profile(_, label) => return label.clone(),
         Verb::Convert(target) => ("menu-convert-to", Some(target.to_ascii_uppercase())),
@@ -119,21 +102,12 @@ fn translate_verb(locale: &str, verb: &Verb) -> String {
         Verb::Combine => ("menu-combine", None),
         Verb::Extract => ("menu-extract", None),
     };
-    let Some(pattern) = bundle.get_message(key).and_then(|m| m.value()) else {
-        return key.to_owned();
-    };
-    let mut errors = Vec::new();
-    if let Some(format_name) = format_arg {
+    let args = format_arg.map(|target| {
         let mut args = FluentArgs::new();
-        args.set("format", format_name);
-        bundle
-            .format_pattern(pattern, Some(&args), &mut errors)
-            .into_owned()
-    } else {
-        bundle
-            .format_pattern(pattern, None, &mut errors)
-            .into_owned()
-    }
+        args.set("format", target);
+        args
+    });
+    locales::format(normalize_locale(locale), key, args.as_ref())
 }
 
 #[derive(Deserialize)]
@@ -386,7 +360,11 @@ fn load_prefs(config_dir: &Path) -> UserPrefs {
     };
     let mut prefs = UserPrefs::default();
     if let Some(value) = table.get("profiles") {
-        prefs.profiles = value.clone().try_into().unwrap_or_default();
+        if let Ok(custom) = value.clone().try_into::<Vec<profiles::Profile>>() {
+            if profiles::valid(&custom) {
+                prefs.profiles = custom;
+            }
+        }
     }
     if let Some(lang) = table.get("language").and_then(toml::Value::as_str) {
         prefs.language = normalize_locale(lang).to_owned();
@@ -444,14 +422,10 @@ pub(crate) fn common_with_prefs(
         verbs.retain(|v| !matches!(v, Verb::Combine | Verb::MergePdf));
     }
     if verbs.contains(&Verb::Resize) {
-        verbs.extend(
-            profiles::all(&prefs.profiles, &locale)
-                .into_iter()
-                .map(|p| {
-                    let label = profiles::label(&p, &locale);
-                    Verb::Profile(p.id, label)
-                }),
-        );
+        verbs.extend(profiles::all(&prefs.profiles).map(|p| {
+            let label = profiles::label(&p, &locale);
+            Verb::Profile(p.id, label)
+        }));
     }
     (verbs, locale)
 }
