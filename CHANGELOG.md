@@ -11,7 +11,7 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 ### Tests
 
 - Isolate the Unix menu test executable from the configuration directory to avoid a name collision on case-insensitive macOS volumes.
-- Probe WebView2 on a dynamically selected loopback port and report child process and isolated profile diagnostics on timeout.
+- Enable WebView2 loopback debugging for fliq-settings.exe during the hosted Windows CI test, remove the temporary override afterward, and report process and profile diagnostics on startup timeout.
 
 ## [0.2.0-preview.1] - 2026-12-18
 

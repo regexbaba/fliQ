@@ -18,43 +18,24 @@ function profile(t) {
   return { env, cwd, windowsHide: true };
 }
 
-// WebView2 may start without publishing DevToolsActivePort.
-async function loopbackPort() {
-  const server = require("node:net").createServer();
-  server.listen(0, "127.0.0.1");
-  await require("node:events").once(server, "listening");
-  const { port } = server.address();
-  await new Promise(resolve => server.close(resolve));
-  return port;
-}
-
 async function settings(options, check) {
-  const port = await loopbackPort();
-  const endpoint = "http://127.0.0.1:" + port;
   const folder = fs.mkdtempSync(join(options.cwd, "webview-"));
   const app = spawn(join(bin, "fliq-settings.exe"), [], {
     ...options, stdio: "ignore",
     env: { ...options.env, WEBVIEW2_USER_DATA_FOLDER: folder,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1` },
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1" },
   });
   let browser;
   try {
-    const deadline = Date.now() + 60000;
-    let ready = false;
-    while (Date.now() < deadline) {
+    const candidates = [join(folder, "EBWebView", "DevToolsActivePort"), join(folder, "DevToolsActivePort")];
+    let portFile;
+    for (let i = 0; i < 600; i++) {
+      portFile = candidates.find(file => fs.existsSync(file) && fs.statSync(file).size > 0);
+      if (portFile) break;
       assert.equal(app.exitCode, null, "Settings exited during startup");
-      try {
-        const response = await fetch(endpoint + "/json/version", {
-          signal: AbortSignal.timeout(1000), redirect: "error"
-        });
-        if (response.ok && (await response.json()).webSocketDebuggerUrl) {
-          ready = true;
-          break;
-        }
-      } catch { /* The endpoint may still be starting. */ }
       await delay(100);
     }
-    if (!ready) {
+    if (!portFile) {
       // Inspect the isolated profile and this app's children before cleanup.
       let runtime = "unknown";
       try {
@@ -66,9 +47,12 @@ async function settings(options, check) {
         try { return fs.readdirSync(dir).length; } catch { return "unavailable"; }
       });
       assert.fail("WebView2 did not expose its debugging port within 60 seconds. " +
-        `Runtime children: ${runtime}, profile/EBWebView entry counts: ${profileState.join("/")}`);
+        `Runtime children: ${runtime}, profile/EBWebView entry counts: ${profileState.join("/")}, ` +
+        `port files present: ${candidates.map(file => fs.existsSync(file)).join("/")}`);
     }
-    browser = await chromium.connectOverCDP(endpoint, { timeout: 15000 });
+    const port = Number(fs.readFileSync(portFile, "utf8").split("\n")[0]);
+    assert.ok(port > 0 && port <= 65535);
+    browser = await chromium.connectOverCDP("http://127.0.0.1:" + port, { timeout: 15000 });
     const context = browser.contexts()[0];
     const page = context.pages()[0] || await context.waitForEvent("page", { timeout: 15000 });
     page.setDefaultTimeout(10000);
