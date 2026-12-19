@@ -4,6 +4,15 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Development
+
+- Moved the local working copy off OneDrive and documented focused agent reviews and short test summaries while retaining the full verification suite.
+
+### Tests
+
+- Isolate the Unix menu test executable from the configuration directory to avoid a name collision on case-insensitive macOS volumes.
+- Report WebView2 child process and isolated profile diagnostics before cleaning up a timed-out Windows settings test.
+
 ## [0.2.0-preview.1] - 2026-12-18
 
 This Windows x64 preview includes the latest conversion engine and the new Settings window. Choose the installer for the Explorer menu or extract the portable ZIP and run `.\fliq.exe register` from that folder. Keep all three executables together.

@@ -35,7 +35,21 @@ async function settings(options, check) {
       assert.equal(app.exitCode, null, "Settings exited during startup");
       await delay(100);
     }
-    assert.ok(portFile, "WebView2 did not expose its debugging port within 60 seconds");
+    if (!portFile) {
+      // Inspect the isolated profile and this app's children before cleanup.
+      let runtime = "unknown";
+      try {
+        runtime = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+          `@(Get-CimInstance Win32_Process -Filter "ParentProcessId=${app.pid} AND Name='msedgewebview2.exe'").Count`],
+          { encoding: "utf8", timeout: 5000, windowsHide: true }).trim();
+      } catch { /* Keep the original timeout if process inspection is unavailable. */ }
+      const profileState = [folder, join(folder, "EBWebView")].map(dir => {
+        try { return fs.readdirSync(dir).length; } catch { return "unavailable"; }
+      });
+      assert.fail("WebView2 did not expose its debugging port within 60 seconds. " +
+        `Runtime children: ${runtime}, profile/EBWebView entry counts: ${profileState.join("/")}, ` +
+        `port files present: ${candidates.map(file => fs.existsSync(file)).join("/")}`);
+    }
     const port = Number(fs.readFileSync(portFile, "utf8").split("\n")[0]);
     assert.ok(port > 0 && port <= 65535);
     browser = await chromium.connectOverCDP("http://127.0.0.1:" + port, { timeout: 15000 });
