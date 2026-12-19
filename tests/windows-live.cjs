@@ -18,6 +18,33 @@ function profile(t) {
   return { env, cwd, windowsHide: true };
 }
 
+// WebView2 may publish the file before releasing its write lock. Read the
+// port inside the retry loop, only after the first line is complete.
+function readDebugPort(candidates, read = fs.readFileSync) {
+  for (const file of candidates) {
+    try {
+      const match = /^(\d{1,5})\r?\n/.exec(read(file, "utf8"));
+      if (match && Number(match[1]) > 0 && Number(match[1]) <= 65535) {
+        return Number(match[1]);
+      }
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "EBUSY") throw error;
+    }
+  }
+  return null;
+}
+
+test("WebView2 port discovery tolerates startup locks and incomplete writes", () => {
+  const candidates = ["profile", "fallback"];
+  const fail = code => { throw Object.assign(new Error(code), { code }); };
+  const reads = [() => fail("ENOENT"), () => fail("EBUSY"), () => "493", () => "49321\r\n/devtools/browser/id"];
+  const read = file => file === "profile" ? reads.shift()() : fail("ENOENT");
+  for (let i = 0; i < 3; i++) assert.equal(readDebugPort(candidates, read), null);
+  assert.equal(readDebugPort(candidates, read), 49321);
+  assert.equal(readDebugPort(candidates, file => file === "profile" ? "65536\n" : "9222\n"), 9222);
+  assert.throws(() => readDebugPort(candidates, () => fail("EIO")), { code: "EIO" });
+});
+
 async function settings(options, check) {
   const folder = fs.mkdtempSync(join(options.cwd, "webview-"));
   const app = spawn(join(bin, "fliq-settings.exe"), [], {
@@ -28,16 +55,28 @@ async function settings(options, check) {
   let browser;
   try {
     const candidates = [join(folder, "EBWebView", "DevToolsActivePort"), join(folder, "DevToolsActivePort")];
-    let portFile;
+    let port;
     for (let i = 0; i < 600; i++) {
-      portFile = candidates.find(file => fs.existsSync(file) && fs.statSync(file).size > 0);
-      if (portFile) break;
+      port = readDebugPort(candidates);
+      if (port !== null) break;
       assert.equal(app.exitCode, null, "Settings exited during startup");
       await delay(100);
     }
-    assert.ok(portFile, "WebView2 did not expose its debugging port within 60 seconds");
-    const port = Number(fs.readFileSync(portFile, "utf8").split("\n")[0]);
-    assert.ok(port > 0 && port <= 65535);
+    if (port === null) {
+      // Inspect the isolated profile and this app's children before cleanup.
+      let runtime = "unknown";
+      try {
+        runtime = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+          `@(Get-CimInstance Win32_Process -Filter "ParentProcessId=${app.pid} AND Name='msedgewebview2.exe'").Count`],
+          { encoding: "utf8", timeout: 5000, windowsHide: true }).trim();
+      } catch { /* Keep the original timeout if process inspection is unavailable. */ }
+      const profileState = [folder, join(folder, "EBWebView")].map(dir => {
+        try { return fs.readdirSync(dir).length; } catch { return "unavailable"; }
+      });
+      assert.fail("WebView2 did not expose its debugging port within 60 seconds. " +
+        `Runtime children: ${runtime}, profile/EBWebView entry counts: ${profileState.join("/")}, ` +
+        `port files present: ${candidates.map(file => fs.existsSync(file)).join("/")}`);
+    }
     browser = await chromium.connectOverCDP("http://127.0.0.1:" + port, { timeout: 15000 });
     const context = browser.contexts()[0];
     const page = context.pages()[0] || await context.waitForEvent("page", { timeout: 15000 });
@@ -61,6 +100,14 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
   const row = (page, fmt) => page.locator('[data-target="' + fmt + '"]');
   await settings(opts, async page => {
     const original = fs.readFileSync(config, "utf8");
+    await page.locator("#profile-add").click();
+    await page.locator('.profile-row [name="name"]').fill("Özel & Küçük");
+    await page.locator('.profile-row [name="width"]').fill("321");
+    await page.locator("#resize").fill("%50");
+    await page.locator("#target-kb").fill("500");
+    await page.locator("#video-quality").selectOption("high");
+    await page.locator("#video-kb").fill("5000");
+    await page.locator("#pdf-pages").fill("1, 3-5");
     await page.locator("#jpeg-quality").fill("89");
     assert.equal(await page.locator("#jpeg-quality-value").textContent(), "89");
     await page.locator('label[for="notifications"]').click();
@@ -76,6 +123,8 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
     assert.equal(await page.locator("#ext-search").getAttribute("aria-label"), "Uzantıları filtrele");
     assert.equal(await page.locator(".ext-group-label").first().textContent(), "Görseller");
     assert.equal(await page.locator(".action-chip").first().textContent(), "Sıkıştır");
+    assert.equal(await page.locator('label[for="resize"]').textContent(), "Boyutlandır");
+    assert.ok((await page.locator(".action-chip").allTextContents()).includes("Hedef boyuta sıkıştır"));
     await page.locator("#ext-search").fill("zzz");
     assert.equal(await page.locator("#ext-list .empty-state").textContent(), "Eşleşen uzantı yok");
     await page.locator("#ext-search").fill("");
@@ -89,12 +138,28 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
   });
   await settings(opts, async page => {
     assert.equal(await page.title(), "fliQ Ayarları");
+    assert.equal(await page.locator("#heading-profiles").textContent(), "Görsel profilleri");
+    assert.equal(await page.locator('.profile-row [name="name"]').inputValue(), "Özel & Küçük");
+    assert.equal(await page.locator('.profile-row [name="width"]').inputValue(), "321");
+    assert.equal(await page.locator("#resize").inputValue(), "50%");
+    assert.equal(await page.locator("#target-kb").inputValue(), "500");
+    assert.equal(await page.locator("#video-quality").inputValue(), "high");
+    assert.equal(await page.locator("#video-kb").inputValue(), "5000");
+    assert.equal(await page.locator("#pdf-pages").inputValue(), "1,3-5");
     assert.equal(await page.locator("#jpeg-quality").inputValue(), "89");
     assert.equal(await page.locator("#notifications").isChecked(), false);
     assert.equal(await page.locator("#max-threads").inputValue(), "2");
     assert.equal(await row(page, "gif").locator("input").isChecked(), false);
     assert.equal(await page.locator(".target-row").first().getAttribute("data-target"), "jpg");
   });
+  // Send the saved custom profile through the same batch path used by Explorer.
+  const id = fs.readFileSync(config, "utf8").match(/id = "(custom-[a-z0-9]+)"/)[1];
+  const source = join(opts.cwd, "düğün fotoğrafı.png");
+  fs.copyFileSync(join(fixtures, "sample.png"), source);
+  execFileSync(join(bin, "fliqw.exe"), ["shell-batch"], {
+    ...opts, input: JSON.stringify(["profile", "--id", id, source]), timeout: 30000
+  });
+  checkImage(join(opts.cwd, "düğün fotoğrafı-" + id + ".webp"), "webp");
 });
 
 const formats = {

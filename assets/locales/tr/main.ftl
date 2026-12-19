@@ -1,5 +1,17 @@
 # Explorer, Finder and file manager menu labels
 menu-convert-to = { $format } biçimine dönüştür
+menu-resize = Boyutlandır
+menu-fit-size = Hedef boyuta sıkıştır
+menu-compress-video = Videoyu sıkıştır
+ui-action-compress-video = { menu-compress-video }
+menu-fit-video = Videoyu hedef boyuta sıkıştır
+ui-action-fit-video = { menu-fit-video }
+menu-merge-pdf = PDF dosyalarını birleştir
+ui-action-merge-pdf = { menu-merge-pdf }
+menu-split-pdf = PDF dosyasını böl
+ui-action-split-pdf = { menu-split-pdf }
+menu-extract-pages = PDF sayfalarını çıkar
+ui-action-extract-pages = { menu-extract-pages }
 menu-compress = Sıkıştır
 menu-strip = Konum ve meta verileri kaldır
 menu-combine = PDF olarak birleştir
@@ -47,6 +59,38 @@ ui-enable = Etkinleştir
 ui-up = Yukarı taşı
 ui-down = Aşağı taşı
 ui-action-compress = { menu-compress }
+ui-action-resize = { menu-resize }
+ui-action-fit-size = { menu-fit-size }
+ui-media-tools = Video ve PDF
+ui-video-quality = Video kalitesi
+ui-small = Küçük dosya
+ui-balanced = Dengeli
+ui-high = Yüksek kalite
+ui-video-kb = Video sınırı (KB)
+ui-video-hint = 25.000 KB = 25 MB
+ui-pdf-pages = Çıkarılacak PDF sayfaları
+ui-pdf-hint = Örnek 1,3-5. Sayfalar 1’den başlar.
+ui-invalid-pages = Sayfa numarası veya artan aralık girin. Örnek 1,3-5.
+ui-invalid-video = 1 ile 10000000 KB arasında video sınırı girin.
+ui-resize = { menu-resize }
+ui-resize-hint = En fazla genişlik × yükseklik (piksel) veya %1–100. Görsel büyütülmez.
+ui-target-kb = Dosya boyutu sınırı (KB)
+ui-target-hint = 1.000 KB = 1 MB. Çözünürlük düşebilir.
+ui-invalid-size = 1–100% veya en çok 65535x65535 ve 1–1000000 KB girin.
 ui-action-strip = { menu-strip }
 ui-action-combine = { menu-combine }
 ui-action-extract = { menu-extract }
+
+ui-profiles = Görsel profilleri
+ui-profile-hint = Durağan JPEG, PNG ve WebP için meta verisiz bir kopya kaydeder. Klasik Windows menüsünü güncellemek için menüyü yeniden kaydedin.
+ui-profile-web = Web · WebP · en fazla 1920 px genişlik · %80
+ui-profile-email = E-posta · JPEG · 1280 × 1280 · %75
+ui-profile-social = Sosyal medya · JPEG · 1080 × 1350 · %85
+ui-profile-add = Profil ekle
+ui-profile-name = Profil adı
+ui-profile-format = Biçim
+ui-profile-width = Maks. genişlik (px)
+ui-profile-height = Maks. yükseklik (px)
+ui-profile-quality = Kalite (%)
+ui-profile-remove = Kaldır
+ui-profile-error = Benzersiz profil adları, 1–65535 arası boyut ve 1–100 arası kalite girin.

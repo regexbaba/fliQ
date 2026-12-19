@@ -228,3 +228,20 @@ fn lossy_webp_stays_lossy_and_repeated_compression_does_not_overwrite() {
         b"old"
     );
 }
+
+#[test]
+fn web_profile_clears_metadata_after_orientation_and_keeps_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = metadata_fixture("jpg");
+    let input = dir.path().join("photo.jpg");
+    fs::write(&input, &bytes).unwrap();
+    let (w, h) = image::image_dimensions(&input).unwrap();
+    cli(dir.path(), &["profile", "--id", "web", "photo.jpg"]);
+    let output = dir.path().join("photo-web.webp");
+    assert_eq!(image::image_dimensions(&output).unwrap(), (h, w));
+    assert_eq!(fs::read(input).unwrap(), bytes);
+    let clean = fs::read(output).unwrap();
+    assert!(!clean.windows(16).any(|w| w == b"private-location"));
+    let after = DynImage::from_bytes(clean.into()).unwrap().unwrap();
+    assert!(after.exif().is_none() && after.icc_profile().is_none());
+}

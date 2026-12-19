@@ -1,0 +1,318 @@
+use super::{encoders, execute, manager, probe_input};
+use crate::{
+    config::VideoQuality,
+    error::{FliqError, Result},
+    formats::Format,
+    notify::MediaProgress,
+    output::write_media_variant,
+};
+use std::path::{Path, PathBuf};
+
+/// Encoder retries after the first attempt when a size cap is not met.
+const RETRIES: usize = 3;
+/// Lowest video bitrate (kbit/s) considered watchable.
+const MIN_VIDEO_KBPS: u64 = 32;
+
+struct Preset {
+    crf: u8,
+    speed: &'static str,
+    audio_kbps: u64,
+    /// Fallback fraction of the source bitrate for encoders without CRF.
+    ratio: f64,
+}
+
+fn preset(quality: VideoQuality) -> Preset {
+    let (crf, speed, audio_kbps, ratio) = match quality {
+        VideoQuality::Small => (30, "medium", 96, 0.35),
+        VideoQuality::Balanced => (26, "medium", 128, 0.55),
+        VideoQuality::High => (22, "slow", 160, 0.75),
+    };
+    Preset {
+        crf,
+        speed,
+        audio_kbps,
+        ratio,
+    }
+}
+
+fn has_encoder(listing: &str, name: &str) -> bool {
+    listing
+        .lines()
+        .any(|line| line.split_whitespace().nth(1) == Some(name))
+}
+
+/// Video bitrate (kbit/s) that fits `cap` bytes, reserving audio and ~4% mux overhead.
+fn video_kbps(cap: u64, duration: f64, audio_kbps: u64) -> Option<u64> {
+    if !duration.is_finite() || duration <= 0.0 {
+        return None;
+    }
+    let total = cap as f64 * 8.0 * 0.96 / duration / 1000.0;
+    let video = total - audio_kbps as f64;
+    (video >= MIN_VIDEO_KBPS as f64).then_some((video as u64).min(200_000))
+}
+
+/// Scale the bitrate by the measured overshoot, always dropping at least 10%.
+fn next_kbps(current: u64, actual: u64, cap: u64) -> Option<u64> {
+    if actual == 0 {
+        return None;
+    }
+    let scaled = (current as f64 * cap as f64 / actual as f64 * 0.95) as u64;
+    let next = scaled.min(current.saturating_mul(9) / 10);
+    (next >= MIN_VIDEO_KBPS).then_some(next)
+}
+
+fn enough_savings(input: u64, output: u64) -> bool {
+    input > 0 && u128::from(output) * 100 <= u128::from(input) * 97
+}
+
+fn video_args(encoder: &str, preset: &Preset, kbps: Option<u64>) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "-map", "0:V:0", "-map", "0:a:0?", "-sn", "-dn", "-c:v", encoder,
+    ]
+    .map(String::from)
+    .into();
+    match (encoder, kbps) {
+        ("libx264", None) => {
+            args.extend(["-preset", preset.speed, "-crf"].map(String::from));
+            args.push(preset.crf.to_string());
+        }
+        (_, Some(k)) => {
+            if encoder == "libx264" {
+                args.extend(["-preset".into(), preset.speed.into()]);
+            }
+            args.extend([
+                "-b:v".into(),
+                format!("{k}k"),
+                "-maxrate".into(),
+                format!("{k}k"),
+                "-bufsize".into(),
+                format!("{}k", k * 2),
+            ]);
+        }
+        (_, None) => {}
+    }
+    args.extend(
+        [
+            "-vf",
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+        ]
+        .map(String::from),
+    );
+    args.push(format!("{}k", preset.audio_kbps));
+    args.extend(["-movflags", "+faststart", "-f", "mp4"].map(String::from));
+    args
+}
+
+pub(crate) fn compress(
+    input: &Path,
+    quality: VideoQuality,
+    target_kb: Option<u32>,
+    notifications: Option<bool>,
+) -> Result<PathBuf> {
+    let preset = preset(quality);
+    let size = std::fs::metadata(input)?.len();
+    let cap = match target_kb {
+        Some(0) => return Err(FliqError::SizeLimit),
+        Some(kb) => Some(u64::from(kb) * 1000),
+        None => None,
+    };
+    if cap.is_some_and(|cap| size <= cap) {
+        return Ok(input.to_owned());
+    }
+    let pack = manager::get(notifications.is_some())?;
+    let absolute = std::path::absolute(input)?;
+    let info = probe_input(pack, &absolute)?;
+    if !info.duration.is_finite() || info.duration <= 0.0 {
+        return Err(FliqError::Media("Unknown video duration".into()));
+    }
+    if info.video_codec.is_none() {
+        return Err(FliqError::UnsupportedFormat);
+    }
+    let listing = encoders(pack)?;
+    let encoder = ["libx264", "libopenh264"]
+        .into_iter()
+        .find(|name| has_encoder(listing, name))
+        .ok_or_else(|| FliqError::Media("No H.264 software encoder available".into()))?;
+    let audio = if info.audio_codec.is_some() {
+        preset.audio_kbps
+    } else {
+        0
+    };
+    let mut kbps = match cap {
+        Some(cap) => Some(video_kbps(cap, info.duration, audio).ok_or(FliqError::SizeLimit)?),
+        // Without CRF support, derive a bitrate from the source's average rate.
+        None if encoder != "libx264" => {
+            let source = size as f64 * 8.0 / info.duration.max(0.001) / 1000.0;
+            let video = ((source * preset.ratio) as u64).saturating_sub(audio);
+            Some(video.clamp(MIN_VIDEO_KBPS, 200_000))
+        }
+        None => None,
+    };
+    let mut progress = MediaProgress::new(
+        &input.file_name().unwrap_or_default().to_string_lossy(),
+        notifications == Some(true),
+    );
+    let mut skipped = false;
+    let output = write_media_variant(
+        input,
+        Format::Mp4,
+        if cap.is_some() {
+            "-fitted"
+        } else {
+            "-compressed"
+        },
+        |temp| {
+            for attempt in 0..=RETRIES {
+                let mut cmd = pack.command("ffmpeg.exe");
+                cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-nostats"])
+                    .args([
+                        "-progress",
+                        "pipe:1",
+                        "-y",
+                        "-protocol_whitelist",
+                        "file",
+                        "-i",
+                    ])
+                    .arg(&absolute)
+                    .args(video_args(encoder, &preset, kbps))
+                    .arg(temp);
+                let span = if cap.is_some() { RETRIES + 1 } else { 1 };
+                execute(&mut cmd, info.duration, |percent| {
+                    progress.update((attempt * 100 + percent) / span);
+                    progress.cancelled()
+                })?;
+                if progress.cancelled() {
+                    return Err(FliqError::Cancelled);
+                }
+                let actual = std::fs::metadata(temp)?.len();
+                let fits = cap.is_none_or(|cap| actual <= cap);
+                if fits {
+                    if cap.is_none() && !enough_savings(size, actual) {
+                        skipped = true;
+                        return Err(FliqError::Cancelled);
+                    }
+                    return Ok(());
+                }
+                let (Some(cap), Some(current)) = (cap, kbps) else {
+                    break;
+                };
+                kbps = Some(next_kbps(current, actual, cap).ok_or(FliqError::SizeLimit)?);
+            }
+            Err(FliqError::SizeLimit)
+        },
+    );
+    match output {
+        Err(FliqError::Cancelled) if skipped => Ok(input.to_owned()),
+        Ok(path) => {
+            progress.update(100);
+            Ok(path)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires the pinned video pack installed under LOCALAPPDATA"]
+    fn real_video_limit_and_collision() {
+        let pack = manager::get(false).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("video sample.mp4");
+        let status = pack
+            .command("ffmpeg.exe")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=640x360:rate=24:duration=4",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=4",
+                "-c:v",
+                "mpeg4",
+                "-q:v",
+                "2",
+                "-c:a",
+                "aac",
+            ])
+            .arg(&input)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let original = std::fs::read(&input).unwrap();
+        assert!(original.len() > 200_000);
+        let quality = VideoQuality::Balanced;
+        assert!(matches!(
+            compress(&input, quality, Some(1), None),
+            Err(FliqError::SizeLimit)
+        ));
+        let existing = dir.path().join("video sample-fitted.mp4");
+        assert!(!existing.exists());
+        std::fs::write(&existing, b"keep").unwrap();
+        let output = compress(&input, quality, Some(200), None).unwrap();
+        assert_ne!(output, existing);
+        assert!(std::fs::metadata(&output).unwrap().len() <= 200_000);
+        let probe = probe_input(pack, &output).unwrap();
+        assert_eq!(probe.video_codec.as_deref(), Some("h264"));
+        assert_eq!(probe.audio_codec.as_deref(), Some("aac"));
+        assert!((probe.duration - 4.0).abs() < 0.15);
+        assert_eq!(std::fs::read(&existing).unwrap(), b"keep");
+        assert_eq!(std::fs::read(&input).unwrap(), original);
+    }
+
+    #[test]
+    fn presets_map_quality_levels() {
+        assert_eq!(preset(VideoQuality::Small).crf, 30);
+        assert_eq!(preset(VideoQuality::Balanced).crf, 26);
+        assert_eq!(preset(VideoQuality::High).crf, 22);
+    }
+
+    #[test]
+    fn bitrate_uses_decimal_kb_and_reserves_audio() {
+        // 1000 KB over 10 s = 800 kbit/s total, 768 after overhead, minus 128 audio.
+        assert_eq!(video_kbps(1_000_000, 10.0, 128), Some(640));
+        assert_eq!(video_kbps(10_000, 60.0, 128), None);
+        assert_eq!(video_kbps(1_000_000, 0.0, 128), None);
+    }
+
+    #[test]
+    fn retry_bitrate_always_shrinks() {
+        assert_eq!(next_kbps(1000, 1_100_000, 1_000_000), Some(863));
+        assert_eq!(next_kbps(1000, 1_010_000, 1_000_000), Some(900));
+        assert_eq!(next_kbps(33, 2_000_000, 1_000_000), None);
+        assert_eq!(next_kbps(1000, 0, 1), None);
+    }
+
+    #[test]
+    fn savings_and_encoder_detection() {
+        assert!(enough_savings(1000, 970));
+        assert!(!enough_savings(1000, 971));
+        assert!(!enough_savings(0, 0));
+        let listing = " V....D libx264              libx264 H.264\n A....D aac  AAC";
+        assert!(has_encoder(listing, "libx264"));
+        assert!(!has_encoder(listing, "libopenh264"));
+    }
+
+    #[test]
+    fn args_switch_between_crf_and_bitrate() {
+        let p = preset(VideoQuality::Balanced);
+        let crf = video_args("libx264", &p, None);
+        assert!(crf.windows(2).any(|w| w == ["-crf", "26"]));
+        assert!(crf.windows(2).any(|w| w == ["-map", "0:a:0?"]));
+        let abr = video_args("libopenh264", &p, Some(500));
+        assert!(abr.windows(2).any(|w| w == ["-b:v", "500k"]));
+        assert!(!abr.iter().any(|a| a == "-crf"));
+    }
+}

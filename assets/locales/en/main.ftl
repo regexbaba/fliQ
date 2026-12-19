@@ -1,5 +1,17 @@
 # Explorer, Finder and file manager menu labels
 menu-convert-to = Convert to { $format }
+menu-resize = Resize
+menu-fit-size = Fit file size
+menu-compress-video = Compress video
+ui-action-compress-video = { menu-compress-video }
+menu-fit-video = Fit video to size
+ui-action-fit-video = { menu-fit-video }
+menu-merge-pdf = Merge PDFs
+ui-action-merge-pdf = { menu-merge-pdf }
+menu-split-pdf = Split PDF
+ui-action-split-pdf = { menu-split-pdf }
+menu-extract-pages = Extract PDF pages
+ui-action-extract-pages = { menu-extract-pages }
 menu-compress = Compress
 menu-strip = Remove location & metadata
 menu-combine = Combine into PDF
@@ -47,6 +59,38 @@ ui-enable = Enable
 ui-up = Move up
 ui-down = Move down
 ui-action-compress = { menu-compress }
+ui-action-resize = { menu-resize }
+ui-action-fit-size = { menu-fit-size }
+ui-media-tools = Video & PDF
+ui-video-quality = Video quality
+ui-small = Small file
+ui-balanced = Balanced
+ui-high = High quality
+ui-video-kb = Video limit (KB)
+ui-video-hint = 25,000 KB = 25 MB
+ui-pdf-pages = PDF pages to extract
+ui-pdf-hint = Example 1,3-5. Numbering starts at 1.
+ui-invalid-pages = Enter page numbers or ascending ranges, e.g. 1,3-5.
+ui-invalid-video = Enter a video limit between 1 and 10000000 KB.
+ui-resize = { menu-resize }
+ui-resize-hint = Maximum width × height in pixels, or 1–100%. Never enlarges.
+ui-target-kb = File size limit (KB)
+ui-target-hint = 1,000 KB = 1 MB. May reduce resolution.
+ui-invalid-size = Enter 1–100% or a box up to 65535x65535, and 1–1000000 KB.
 ui-action-strip = { menu-strip }
 ui-action-combine = { menu-combine }
 ui-action-extract = { menu-extract }
+
+ui-profiles = Image profiles
+ui-profile-hint = Static JPEG, PNG and WebP. Saves a new copy without metadata. Re-register to update the classic Windows menu.
+ui-profile-web = Web · WebP · max width 1920 px · 80%
+ui-profile-email = Email · JPEG · 1280 × 1280 · 75%
+ui-profile-social = Social media · JPEG · 1080 × 1350 · 85%
+ui-profile-add = Add profile
+ui-profile-name = Profile name
+ui-profile-format = Format
+ui-profile-width = Max width (px)
+ui-profile-height = Max height (px)
+ui-profile-quality = Quality (%)
+ui-profile-remove = Remove
+ui-profile-error = Use unique profile names, dimensions from 1 to 65535 and quality from 1 to 100.

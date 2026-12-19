@@ -1,5 +1,6 @@
 mod compress;
 pub mod image;
+pub mod size;
 mod strip;
 
 use self::image::ImageOptions;
@@ -10,7 +11,22 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Action {
+    Profile,
+    #[serde(rename = "compress-video")]
+    CompressVideo,
+    #[serde(rename = "fit-video")]
+    FitVideo,
+    #[serde(rename = "merge-pdf")]
+    MergePdf,
+    #[serde(rename = "split-pdf")]
+    SplitPdf,
+    #[serde(rename = "extract-pages")]
+    ExtractPages,
+
     Compress,
+    Resize,
+    #[serde(rename = "fit-size")]
+    FitSize,
     Strip,
     Extract,
     Combine,
@@ -20,9 +36,17 @@ impl Action {
     /// The CLI subcommand that runs this action.
     pub fn verb(self) -> &'static str {
         match self {
+            Self::Profile => "profile",
             Self::Combine => "combine-pdf",
             Self::Extract => "extract-audio",
+            Self::CompressVideo => "compress-video",
+            Self::FitVideo => "fit-video",
+            Self::MergePdf => "merge-pdf",
+            Self::SplitPdf => "split-pdf",
+            Self::ExtractPages => "extract-pages",
             Self::Compress => "compress",
+            Self::Resize => "resize",
+            Self::FitSize => "fit-size",
             Self::Strip => "strip",
         }
     }
@@ -86,11 +110,17 @@ impl Operation {
 
     pub(crate) fn options(self, config: &Config) -> ImageOptions {
         ImageOptions {
+            profile: config.active_profile.clone(),
             jpeg_quality: if self == Self::Action(Action::Compress) {
                 config.compress_jpeg_quality
             } else {
                 config.jpeg_quality
             },
+            resize: config.resize.parse().unwrap_or_default(),
+            video_quality: config.video_quality,
+            video_target_kb: config.video_target_kb,
+            pdf_pages: config.pdf_pages.clone(),
+            target_kb: config.target_kb,
             webp_quality: config.webp_quality,
             webp_lossless: config.webp_lossless,
         }
@@ -143,10 +173,41 @@ impl Operation {
             return convert_detected(path, source, to, opts, notifications.is_some());
         }
         match self {
-            Self::Convert(_) | Self::Action(Action::Extract | Action::Combine) => {
+            Self::Action(Action::CompressVideo | Action::FitVideo) => {
+                #[cfg(windows)]
+                {
+                    if !crate::formats::detect(path)?.is_video() {
+                        return Err(crate::error::FliqError::UnsupportedFormat);
+                    }
+                    let target =
+                        (self == Self::Action(Action::FitVideo)).then_some(opts.video_target_kb);
+                    crate::ffmpeg::compress::compress(
+                        path,
+                        opts.video_quality,
+                        target,
+                        notifications,
+                    )
+                }
+                #[cfg(not(windows))]
+                {
+                    Err(crate::error::FliqError::WindowsOnly)
+                }
+            }
+            Self::Action(Action::SplitPdf) => {
+                crate::documents::edit::split(path, notifications.is_some())
+            }
+            Self::Action(Action::ExtractPages) => {
+                crate::documents::edit::extract(path, &opts.pdf_pages, notifications.is_some())
+            }
+            Self::Convert(_)
+            | Self::Action(Action::Extract | Action::Combine | Action::MergePdf) => {
                 Err(crate::error::FliqError::UnsupportedFormat)
             }
+            Self::Action(Action::Profile) => size::profile(path, opts),
             Self::Action(Action::Compress) => compress::compress(path, opts),
+            Self::Action(Action::Resize | Action::FitSize) => {
+                size::transform(path, opts, self == Self::Action(Action::FitSize))
+            }
             Self::Action(Action::Strip) => strip::strip(path),
         }
         .map(|output| RunOutput {
@@ -160,8 +221,13 @@ impl Operation {
         match self {
             Self::Convert(to) => format!("already {}", to.display_name()),
             Self::Action(Action::Compress) => "already optimised".into(),
+            Self::Action(Action::Profile | Action::Resize) => "already within dimensions".into(),
+            Self::Action(Action::FitSize) => "already within size limit".into(),
             Self::Action(Action::Strip) => "already clean".into(),
-            Self::Action(Action::Combine) => "already combined".into(),
+            Self::Action(Action::CompressVideo) => "no size reduction".into(),
+            Self::Action(Action::FitVideo) => "already within video limit".into(),
+            Self::Action(Action::SplitPdf | Action::ExtractPages) => "no pages changed".into(),
+            Self::Action(Action::Combine | Action::MergePdf) => "already combined".into(),
             Self::Action(Action::Extract) => "no audio".into(),
         }
     }

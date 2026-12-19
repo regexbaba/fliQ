@@ -288,6 +288,23 @@ input[type="range"] {
   user-select: text;
 }
 
+.media-heading {
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-strong);
+  font-size: 14px;
+}
+
+#video-quality {
+  font-family: inherit;
+  text-align: left;
+}
+
+.number-input.image-limit {
+  width: 146px;
+  flex-shrink: 0;
+}
+
 .number-input:focus {
   outline: 2px solid var(--accent-border);
   outline-offset: 1px;
@@ -468,6 +485,17 @@ input[type="range"] {
   font-size: 12px;
   border-radius: 6px;
 }
+
+.profiles-card { flex: none; }
+.profile-presets, .profile-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.profile-presets span { background: var(--surface-subtle); padding: 6px 9px; border-radius: var(--radius-sm); font-size: 12px; }
+.profile-row { padding: 10px 0; border-top: 1px solid var(--border); }
+.profile-row label { flex: 1 1 100px; font-size: 12px; }
+.profile-row label:first-child { flex: 2 1 140px; }
+.profile-row .number-input { display: block; width: 100%; margin-top: 4px; }
+.profile-row [name="name"], .profile-row select { font-family: inherit; text-align: left; }
+.profile-row :disabled { opacity: .5; }
+#profile-add { align-self: flex-start; }
 
 /* Formats Master-Detail Workspace */
 .formats-card {

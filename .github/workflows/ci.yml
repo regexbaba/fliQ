@@ -52,7 +52,18 @@ jobs:
           if ($LASTEXITCODE) { throw 'Could not install Playwright.' }
           $env:NODE_PATH = "$env:RUNNER_TEMP\ui\node_modules"
           $env:FLIQ_BROWSER_CHANNEL = 'msedge'
-          node --test --test-concurrency=1 tests/settings-ui.cjs tests/windows-live.cjs
+          # Elevated WebView2 hosts ignore browser flags from the environment.
+          # Scope the override to this executable on the disposable hosted runner.
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          $app = 'fliq-settings.exe'
+          if (!(Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+          if ((Get-Item $key).GetValueNames() -contains $app) { throw 'Existing WebView2 override' }
+          New-ItemProperty -Path $key -Name $app -PropertyType String -Value '--remote-debugging-port=0 --remote-debugging-address=127.0.0.1' | Out-Null
+          try {
+            node --test --test-concurrency=1 tests/settings-ui.cjs tests/windows-live.cjs
+          } finally {
+            Remove-ItemProperty -Path $key -Name $app
+          }
       - name: Load the shell DLL and invoke a batch without registration
         run: cargo test --locked -p fliq-shell --test activation -- --ignored
       - name: Build a development identity package without trusting or installing it

@@ -75,7 +75,15 @@ impl Translator {
         self.text(match action {
             Action::Combine => "menu-combine",
             Action::Extract => "menu-extract",
+            Action::CompressVideo => "menu-compress-video",
+            Action::Profile => "ui-profiles",
+            Action::FitVideo => "menu-fit-video",
+            Action::MergePdf => "menu-merge-pdf",
+            Action::SplitPdf => "menu-split-pdf",
+            Action::ExtractPages => "menu-extract-pages",
             Action::Compress => "menu-compress",
+            Action::Resize => "menu-resize",
+            Action::FitSize => "menu-fit-size",
             Action::Strip => "menu-strip",
         })
     }

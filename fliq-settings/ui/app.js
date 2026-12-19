@@ -24,6 +24,35 @@
     "ui-jpeg-quality": "JPEG quality",
     "ui-webp-quality": "WebP quality",
     "ui-webp-lossless": "Lossless WebP",
+    "ui-media-tools": "Video & PDF",
+    "ui-video-quality": "Video quality",
+    "ui-small": "Small file",
+    "ui-balanced": "Balanced",
+    "ui-high": "High quality",
+    "ui-video-kb": "Video limit (KB)",
+    "ui-video-hint": "25,000 KB = 25 MB",
+    "ui-pdf-pages": "PDF pages to extract",
+    "ui-pdf-hint": "Example 1,3-5. Numbering starts at 1.",
+    "ui-invalid-pages": "Enter page numbers or ascending ranges, e.g. 1,3-5.",
+    "ui-invalid-video": "Enter a video limit between 1 and 10000000 KB.",
+    "ui-profiles": "Image profiles",
+    "ui-profile-hint": "Static JPEG, PNG and WebP. Saves a new copy without metadata. Re-register to update the classic Windows menu.",
+    "ui-profile-web": "Web · WebP · max width 1920 px · 80%",
+    "ui-profile-email": "Email · JPEG · 1280 × 1280 · 75%",
+    "ui-profile-social": "Social media · JPEG · 1080 × 1350 · 85%",
+    "ui-profile-add": "Add profile",
+    "ui-profile-name": "Profile name",
+    "ui-profile-format": "Format",
+    "ui-profile-width": "Max width (px)",
+    "ui-profile-height": "Max height (px)",
+    "ui-profile-quality": "Quality (%)",
+    "ui-profile-remove": "Remove",
+    "ui-profile-error": "Use unique profile names, dimensions from 1 to 65535 and quality from 1 to 100.",
+    "ui-resize": "Resize",
+    "ui-resize-hint": "Maximum width × height in pixels, or 1–100%. Never enlarges.",
+    "ui-target-kb": "File size limit (KB)",
+    "ui-target-hint": "1,000 KB = 1 MB. May reduce resolution.",
+    "ui-invalid-size": "Enter 1–100% or a box up to 65535x65535, and 1–1000000 KB.",
     "ui-compress-jpeg-quality": "Compress JPEG quality",
     "ui-max-threads": "Max threads",
     "ui-max-threads-hint": "0 uses all available CPU cores",
@@ -62,6 +91,12 @@
       jpeg_quality: 90,
       webp_quality: 85,
       webp_lossless: false,
+      resize: "1920x1080",
+      video_quality: "balanced",
+      profiles: [],
+      video_target_kb: 25000,
+      pdf_pages: "1",
+      target_kb: 1000,
       compress_jpeg_quality: 82,
       max_threads: 0,
       notifications: true,
@@ -94,6 +129,11 @@
     webpQuality: document.getElementById("webp-quality"),
     webpQualityValue: document.getElementById("webp-quality-value"),
     webpLossless: document.getElementById("webp-lossless"),
+    resize: document.getElementById("resize"),
+    videoQuality: document.getElementById("video-quality"),
+    videoKb: document.getElementById("video-kb"),
+    pdfPages: document.getElementById("pdf-pages"),
+    targetKb: document.getElementById("target-kb"),
     compressJpegQuality: document.getElementById("compress-jpeg-quality"),
     compressJpegQualityValue: document.getElementById("compress-jpeg-quality-value"),
     maxThreads: document.getElementById("max-threads"),
@@ -256,10 +296,47 @@
       }
     }
 
+    const size = state.config.resize.trim().replace(/^%(\d+)$/, "$1%").replace(/[X×]/, "x");
+    const box = /^(\d{1,5})[xX×](\d{1,5})$/.exec(size);
+    const valid = box ? box.slice(1).every(n => Number(n) > 0 && Number(n) <= 65535)
+      : /^(?:[1-9]\d?|100)%$/.test(size);
+    const names = new Set();
+    const profiles = state.config.profiles.map(p => {
+      const name = p.name.trim();
+      const key = name.toLowerCase();
+      const inRange = (n, max) => Number.isInteger(n) && n >= 1 && n <= max;
+      const quality = p.format === "png" ? 100 : Number(p.quality);
+      if (!name || names.has(key) || !inRange(Number(p.width), 65535) ||
+          !inRange(Number(p.height), 65535) || !inRange(quality, 100)) {
+        throw new Error(t("ui-profile-error"));
+      }
+      names.add(key);
+      return { ...p, name, width: Number(p.width), height: Number(p.height), quality };
+    });
+    const videoKb = Number(state.config.video_target_kb);
+    if (!Number.isInteger(videoKb) || videoKb < 1 || videoKb > 10000000) {
+      throw new Error(t("ui-invalid-video"));
+    }
+    const pages = state.config.pdf_pages.trim().replace(/\s*([,-])\s*/g, "$1");
+    if (!pages.split(",").every(part => {
+      const range = /^([1-9]\d*)(?:-([1-9]\d*))?$/.exec(part);
+      return range && Number(range[2] || range[1]) >= Number(range[1]) &&
+        Number(range[2] || range[1]) <= 65535;
+    })) throw new Error(t("ui-invalid-pages"));
+    const kb = Number(state.config.target_kb);
+    if (!valid || !Number.isInteger(kb) || kb < 1 || kb > 1000000) {
+      throw new Error(t("ui-invalid-size"));
+    }
     return {
       jpeg_quality: clampInt(state.config.jpeg_quality, 1, 100, 90),
       webp_quality: clampInt(state.config.webp_quality, 0, 100, 85),
       webp_lossless: Boolean(state.config.webp_lossless),
+      resize: size,
+      video_quality: state.config.video_quality,
+      profiles,
+      video_target_kb: videoKb,
+      pdf_pages: pages,
+      target_kb: Number(state.config.target_kb),
       compress_jpeg_quality: clampInt(state.config.compress_jpeg_quality, 1, 100, 82),
       max_threads: clampInt(state.config.max_threads, 0, 64, 0),
       notifications: Boolean(state.config.notifications),
@@ -295,6 +372,7 @@
       state.config = {
         ...state.config,
         ...payload.config,
+        profiles: payload.config.profiles || [],
         formats: payload.config.formats ? { ...payload.config.formats } : {}
       };
     }
@@ -336,6 +414,11 @@
 
     el.webpLossless.checked = Boolean(state.config.webp_lossless);
 
+    el.resize.value = state.config.resize;
+    el.videoQuality.value = state.config.video_quality;
+    el.videoKb.value = state.config.video_target_kb;
+    el.pdfPages.value = state.config.pdf_pages;
+    el.targetKb.value = String(state.config.target_kb);
     el.compressJpegQuality.value = String(state.config.compress_jpeg_quality);
     el.compressJpegQualityValue.textContent = String(state.config.compress_jpeg_quality);
 
@@ -650,7 +733,34 @@
     });
   }
 
+  function renderProfiles() {
+    const list = document.getElementById("profile-list");
+    const profiles = state.config.profiles;
+    list.replaceChildren();
+    document.getElementById("profile-add").disabled = profiles.length >= 4;
+    profiles.forEach((profile, index) => {
+      const row = document.getElementById("profile-template").content.firstElementChild.cloneNode(true);
+      const quality = row.querySelector('[name="quality"]');
+      quality.disabled = profile.format === "png";
+      row.querySelectorAll("[data-i18n]").forEach(node => { node.textContent = t(node.dataset.i18n); });
+      row.querySelectorAll("input, select").forEach(field => {
+        field.value = profile[field.name];
+        field.addEventListener("input", () => {
+          profile[field.name] = field.value;
+          quality.disabled = profile.format === "png";
+        });
+      });
+      row.querySelector("button").addEventListener("click", () => {
+        profiles.splice(index, 1);
+        renderProfiles();
+        document.getElementById("profile-add").focus();
+      });
+      list.append(row);
+    });
+  }
+
   function renderAll() {
+    renderProfiles();
     applyTranslations();
     renderControls();
     renderExtensionList();
@@ -713,6 +823,13 @@
   }
 
   function bindEvents() {
+    document.getElementById("profile-add").addEventListener("click", () => {
+      const id = "custom-" + Array.from(crypto.getRandomValues(new Uint8Array(6)),
+        n => n.toString(16).padStart(2, "0")).join("");
+      state.config.profiles.push({ id, name: "", format: "webp", width: 1920, height: 1080, quality: 80 });
+      renderProfiles();
+      document.querySelector("#profile-list > :last-child input").focus();
+    });
     // Native HTML dragging is enabled, but external drops must never navigate away.
     document.addEventListener("dragover", (event) => event.preventDefault());
     document.addEventListener("drop", (event) => {
@@ -741,6 +858,12 @@
       state.config.compress_jpeg_quality = value;
       el.compressJpegQualityValue.textContent = String(value);
     });
+
+    el.resize.addEventListener("input", () => { state.config.resize = el.resize.value; });
+    el.videoQuality.addEventListener("change", () => { state.config.video_quality = el.videoQuality.value; });
+    el.videoKb.addEventListener("input", () => { state.config.video_target_kb = el.videoKb.value; });
+    el.pdfPages.addEventListener("input", () => { state.config.pdf_pages = el.pdfPages.value; });
+    el.targetKb.addEventListener("input", () => { state.config.target_kb = el.targetKb.value; });
 
     el.maxThreads.addEventListener("input", () => {
       if (el.maxThreads.value.trim() === "") return;

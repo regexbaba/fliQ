@@ -46,6 +46,13 @@ fn render(readme: &str, data: &str) -> Result<String> {
                 "combine" => "Combine into PDF",
                 "extract" => "Extract audio",
                 "strip" => "Remove metadata",
+                "resize" => "Resize",
+                "fit-size" => "Fit file size",
+                "compress-video" => "Compress video",
+                "fit-video" => "Fit video to size",
+                "merge-pdf" => "Merge PDFs",
+                "split-pdf" => "Split PDF",
+                "extract-pages" => "Extract PDF pages",
                 "compress" => "Compress",
                 _ => bail!("unknown action {action}"),
             });

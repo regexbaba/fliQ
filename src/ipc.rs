@@ -203,7 +203,12 @@ async fn serve(
                         let tx = tx.clone();
                         pool.spawn(move || {
                             let result = if !task.group.is_empty() {
-                                crate::documents::combine(task.group.clone()).map(|output| {
+                                let result=if task.to==crate::convert::Operation::Action(crate::convert::Action::MergePdf){
+                                    let mut files=task.group.clone();
+                                    files.sort();
+                                    crate::documents::edit::merge(&files,true)
+                                }else{crate::documents::combine(task.group.clone())};
+                                result.map(|output| {
                                     RunOutput {
                                         output,
                                         remux: false,

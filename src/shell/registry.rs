@@ -87,6 +87,38 @@ fn entries(ext: &str, menu: &Menu, exe: &str, translator: &Translator) -> Vec<En
     values
 }
 
+fn profile_entries(
+    ext: &str,
+    menu: &Menu,
+    exe: &str,
+    locale: &str,
+    profiles: &[crate::profiles::Profile],
+) -> Vec<Entry> {
+    use Value::{Dword, Text};
+    let mut values = Vec::new();
+    if menu.actions.contains(&crate::convert::Action::Resize) {
+        for (i, p) in crate::profiles::all(profiles, locale).iter().enumerate() {
+            let index = menu.targets.len() + menu.actions.len() + 1 + i;
+            let key = format!(r"{}\shell\{index:02}_profile_{}", root(ext), p.id);
+            if i == 0 {
+                values.push((key.clone(), "CommandFlags", Dword(0x20)));
+            }
+            values.push((
+                key.clone(),
+                "MUIVerb",
+                Text(crate::profiles::label(p, locale)),
+            ));
+            values.push((key.clone(), "MultiSelectModel", Text("Player".into())));
+            values.push((
+                format!(r"{key}\command"),
+                "",
+                Text(format!(r#""{exe}" profile --id {} "%1""#, p.id)),
+            ));
+        }
+    }
+    values
+}
+
 /// Delete a fliQ menu key. With `exe`, only a key pointing at that binary is removed.
 fn remove(hkcu: &RegKey, path: &str, exe: Option<&str>) -> Result<bool> {
     match hkcu.open_subkey(path) {
@@ -207,14 +239,26 @@ pub(crate) fn update(register: bool) -> Result<usize> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let mut count = 0;
     if register {
-        let (menu, translator) = current_menu()?;
+        let config = crate::config::Config::load();
+        let (menu, translator) = current_menu(&config)?;
+        let profiles = config.profiles;
         for (ext, entry) in &menu {
             // Rewrite from scratch so disabled or reordered targets leave no stale verbs.
             remove(&hkcu, &root(ext), None)?;
             if entry.targets.is_empty() && entry.actions.is_empty() {
                 continue;
             }
-            for (key, name, value) in entries(ext, entry, exe, &translator) {
+            for (key, name, value) in
+                entries(ext, entry, exe, &translator)
+                    .into_iter()
+                    .chain(profile_entries(
+                        ext,
+                        entry,
+                        exe,
+                        translator.locale(),
+                        &profiles,
+                    ))
+            {
                 let key = hkcu.create_subkey(key)?.0;
                 match value {
                     Value::Text(text) => key.set_value(name, &text)?,
@@ -326,6 +370,18 @@ mod tests {
     }
 
     #[test]
+    fn classic_profile_commands_quote_paths_and_exclude_labels() {
+        let menus = load(EMBEDDED).unwrap();
+        let exe = r"C:\Test App\fliqw.exe";
+        let entries = profile_entries("jpeg", &menus["jpeg"], exe, "tr", &[]);
+        assert!(entries
+            .iter()
+            .any(|(_, _, v)| matches!(v,Value::Text(t) if t=="Profil · E-posta")));
+        assert!(entries.iter().any(|(_,_,v)|matches!(v,Value::Text(t) if t==r#""C:\Test App\fliqw.exe" profile --id web "%1""#)));
+        assert!(profile_entries("gif", &menus["gif"], exe, "en", &[]).is_empty());
+    }
+
+    #[test]
     fn webp_registry_snapshot() {
         let menu = load(EMBEDDED).unwrap();
         let values = entries("webp", &menu["webp"], r"C:\Test App\fliqw.exe", &en());
@@ -363,6 +419,8 @@ mod tests {
                 "GIF biçimine dönüştür",
                 "ICO biçimine dönüştür",
                 "Sıkıştır",
+                "Boyutlandır",
+                "Hedef boyuta sıkıştır",
                 "Konum ve meta verileri kaldır",
                 "PDF olarak birleştir",
             ]
@@ -370,7 +428,7 @@ mod tests {
         // Commands and key names stay language independent.
         assert!(values
             .iter()
-            .any(|(path, _, value)| path.ends_with(r"07_combine-pdf\command")
+            .any(|(path, _, value)| path.ends_with(r"09_combine-pdf\command")
                 && text(value) == r#""C:\Test App\fliqw.exe" combine-pdf "%1""#));
     }
 

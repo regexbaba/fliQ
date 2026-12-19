@@ -4,6 +4,29 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Added
+
+- Add Web, Email and Social media profiles to the CLI and both Windows Explorer menus. Save up to four custom JPEG, PNG or WebP profiles in English or Turkish Settings. Apply orientation, resize and re-encode without source metadata while preserving originals and existing outputs.
+
+- Compress videos to H.264 MP4 on Windows with three quality levels or a measured decimal KB limit. Preserve optional audio and publish only qualifying outputs without overwriting source files.
+- Merge PDF files, split into individual pages and extract ordered page ranges through the shared PDFium engine. Stage outputs and preserve existing files and directories.
+- Add video and PDF commands to the CLI, compatible shell menus and bilingual Settings. Update the generated format table and test batch dispatch, menu visibility, presets, size budgeting, real H.264/AAC output, PDF page order, collisions and settings persistence.
+- Resize static JPEG, PNG and WebP images by percentage or bounding box and fit them to a decimal KB limit with measured output sizes, bounded quality and resolution, and collision-safe sibling files.
+- Expose both commands in the CLI, classic and modern shell menus, and English and Turkish Settings. Keep distinct size requests separate in the worker queue.
+- Refresh the generated format table and cover image limits, menu dispatch, queue behavior and Settings persistence in tests.
+
+### Development
+
+- Moved the local working copy off OneDrive and documented focused agent reviews and short test summaries while retaining the full verification suite.
+
+### Tests
+
+- Cover profile validation, dimensions, transparency, metadata, filename collisions, Explorer commands, queue deduplication, Settings drafts and a WebView2 round trip through the Windows batch worker. Invoke the Web profile through the actual Explorer DLL using a selectable build directory.
+
+- Retry WebView2 port reads during startup when the file is locked or only partially written. Cover transient locks, incomplete lines, fallback paths and unexpected I/O errors.
+- Isolate the Unix menu test executable from the configuration directory to avoid a name collision on case-insensitive macOS volumes.
+- Enable WebView2 loopback debugging for fliq-settings.exe during the hosted Windows CI test, remove the temporary override afterward, and report process and profile diagnostics on startup timeout.
+
 ## [0.2.0-preview.1] - 2026-12-18
 
 This Windows x64 preview includes the latest conversion engine and the new Settings window. Choose the installer for the Explorer menu or extract the portable ZIP and run `.\fliq.exe register` from that folder. Keep all three executables together.

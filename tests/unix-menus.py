@@ -14,7 +14,10 @@ def verify(binary):
     fixture = (Path(__file__).parent / "fixtures/sample.webp").read_bytes()
     with tempfile.TemporaryDirectory(prefix="fliQ user's ") as tmp:
         home = Path(tmp)
-        exe = Path(shutil.copy2(binary, home / "fliq"))
+        # On case-insensitive volumes, APPDATA/fliQ must not alias the executable.
+        bindir = home / "bin"
+        bindir.mkdir()
+        exe = Path(shutil.copy2(binary, bindir / "fliq"))
         data = home / "data"
         env = dict(os.environ, HOME=tmp, XDG_DATA_HOME=str(data), APPDATA=tmp,
                    XDG_CONFIG_HOME=tmp, LOCALAPPDATA=tmp)

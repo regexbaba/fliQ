@@ -45,6 +45,13 @@ fn sanitize_config(mut config: Config, defaults: &BTreeMap<String, Menu>) -> Con
     config.jpeg_quality = config.jpeg_quality.clamp(1, 100);
     config.webp_quality = config.webp_quality.min(100);
     config.compress_jpeg_quality = config.compress_jpeg_quality.clamp(1, 100);
+    config.resize = config
+        .resize
+        .parse::<fliq::convert::size::Resize>()
+        .unwrap_or_default()
+        .to_string();
+    config.video_target_kb = config.video_target_kb.clamp(1, 10_000_000);
+    config.target_kb = config.target_kb.clamp(1, 1_000_000);
     config.language = normalize_locale(&config.language).to_owned();
 
     let mut clean_formats = BTreeMap::new();
@@ -209,6 +216,13 @@ mod tests {
             jpeg_quality: 0,
             webp_quality: 150,
             webp_lossless: true,
+            resize: "0%".into(),
+            video_quality: Default::default(),
+            profiles: vec![],
+            active_profile: None,
+            video_target_kb: 25000,
+            pdf_pages: "1".to_owned(),
+            target_kb: 0,
             compress_jpeg_quality: 255,
             max_threads: 4,
             notifications: false,
@@ -220,6 +234,8 @@ mod tests {
         let clean = sanitize_config(dirty, &defaults);
         assert_eq!(clean.jpeg_quality, 1);
         assert_eq!(clean.webp_quality, 100);
+        assert_eq!(clean.resize, "1920x1080");
+        assert_eq!(clean.target_kb, 1);
         assert_eq!(clean.compress_jpeg_quality, 100);
         assert_eq!(clean.language, "tr");
         assert!(!clean.formats.contains_key("webp"));

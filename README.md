@@ -48,7 +48,7 @@ Explorer offers these common targets. The CLI accepts every pair of the seven im
 <!-- formats:start -->
 | Input | Extensions | Explorer conversions | Other actions |
 | --- | --- | --- | --- |
-| AVI | .avi | MP4 | Extract audio |
+| AVI | .avi | MP4 | Extract audio, Compress video, Fit video to size |
 | BMP | .bmp | PNG, JPEG, WebP | Combine into PDF |
 | CSV | .csv | XLSX | — |
 | DOCX | .docx | PDF | — |
@@ -56,23 +56,23 @@ Explorer offers these common targets. The CLI accepts every pair of the seven im
 | GIF | .gif | PNG, JPEG, WebP | Combine into PDF |
 | HEIC | .heic, .heif | JPEG, PNG | Combine into PDF |
 | ICO | .ico | PNG | Combine into PDF |
-| JPEG | .jpg, .jfif, .jpeg | PNG, WebP, ICO | Compress, Remove metadata, Combine into PDF |
+| JPEG | .jpg, .jfif, .jpeg | PNG, WebP, ICO | Compress, Resize, Fit file size, Remove metadata, Combine into PDF |
 | M4A | .m4a | MP3, WAV, FLAC | — |
 | Markdown | .md | HTML, PDF, DOCX | — |
-| MKV | .mkv | MP4 | Extract audio |
-| MOV | .mov | MP4 | Extract audio |
+| MKV | .mkv | MP4 | Extract audio, Compress video, Fit video to size |
+| MOV | .mov | MP4 | Extract audio, Compress video, Fit video to size |
 | MP3 | .mp3 | WAV, OGG | — |
-| MP4 | .mp4 | MP3, GIF, WebM, MOV | Extract audio |
+| MP4 | .mp4 | MP3, GIF, WebM, MOV | Extract audio, Compress video, Fit video to size |
 | ODT | .odt | PDF | — |
 | OGG | .ogg | MP3, WAV, FLAC | — |
-| PDF | .pdf | PNG, JPEG | — |
-| PNG | .png | JPEG, WebP, ICO | Compress, Remove metadata, Combine into PDF |
+| PDF | .pdf | PNG, JPEG | Merge PDFs, Split PDF, Extract PDF pages |
+| PNG | .png | JPEG, WebP, ICO | Compress, Resize, Fit file size, Remove metadata, Combine into PDF |
 | PPTX | .pptx | PDF | — |
 | SVG | .svg | PNG, JPEG, ICO, PDF | Combine into PDF |
 | TIFF | .tiff, .tif | PNG, JPEG, WebP | Combine into PDF |
 | WAV | .wav | MP3, FLAC, OGG | — |
-| WebM | .webm | MP4, MP3 | Extract audio |
-| WebP | .webp | PNG, JPEG, GIF, ICO | Compress, Remove metadata, Combine into PDF |
+| WebM | .webm | MP4, MP3 | Extract audio, Compress video, Fit video to size |
+| WebP | .webp | PNG, JPEG, GIF, ICO | Compress, Resize, Fit file size, Remove metadata, Combine into PDF |
 | XLSX | .xlsx | PDF, CSV, JSON | — |
 <!-- formats:end -->
 
@@ -86,10 +86,18 @@ The first Explorer media job asks to download an optional ~80 MB [Win64 LGPL bui
 .\fliq.exe convert "home movie.mkv" --to mp4
 .\fliq.exe convert "home movie.mp4" --to gif
 .\fliq.exe extract-audio "home movie.mp4"
+.\fliq.exe compress-video --quality balanced "home movie.mp4"
+.\fliq.exe fit-video --kb 25000 "home movie.mp4"
 .\fliq.exe convert recording.wav --to mp3
 ```
 
+**Compress video** writes an H.264 MP4 with the first video track and optional AAC audio. Choose `small`, `balanced` or `high` in Settings or with `--quality`. The Windows video pack targets approximately 35%, 55% or 75% of the source bitrate respectively. Only savings of at least 3% produce a `-compressed.mp4` copy. Extra audio tracks and subtitles are omitted. Originals remain in place.
+
+**Fit video to size** accepts 1–10,000,000 decimal KB. The default is 25,000 KB (25 MB). It budgets for audio when present, measures the encoded file, and retries at lower bitrates up to three times. It skips inputs already within the limit. If the target cannot be met, no oversized `-fitted.mp4` copy is published.
+
 **Extract audio** creates an MP3 copy. The first video and audio streams are used. Additional tracks and subtitles are omitted. Compatible H.264 or HEVC video with AAC or no audio is copied into MP4 or MOV without re-encoding. The summary labels copied streams **remuxed (lossless)**. H.264 encoding tries NVIDIA, Intel, AMD and then OpenH264. GIF conversion creates a palette first and uses it in a second pass at up to 15 fps and 720 pixels wide.
+
+After installing the video and PDFium packs, run `cargo test -p fliq --lib real_video_limit_and_collision -- --ignored` and `cargo test -p fliq --lib merge_split_and_extract -- --ignored` to verify size limits, media streams, page order and output collisions.
 
 For Explorer jobs with notifications enabled, choose **Cancel** on the progress notification to stop that conversion. fliQ removes unfinished output and keeps the source. For a local end-to-end test after installing the pack, run `cargo test --test media -- --include-ignored`.
 
@@ -100,6 +108,7 @@ Document, PDF, spreadsheet, SVG and HEIC support is available in this preview. R
 - **Markdown** uses [Pandoc](https://pandoc.org/installing.html) with Lua support for HTML, DOCX and PDF. PDF export also needs a PDF engine such as Typst. fliQ uses Pandoc's sandbox and replaces image references with their descriptions before export. Raw markup and YAML metadata are disabled to prevent documents from supplying renderer instructions.
 - **Office documents** use [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/) in headless mode for DOCX, ODT, PPTX and XLSX to PDF. Each conversion uses a separate profile.
 - Install external tools separately. If a tool is missing, fliQ provides its download link. External conversions run in a private temporary directory with a 120-second timeout. fliQ publishes the completed file beside the original. To exercise both tools with long paths and real files, put Pandoc on PATH, install a PDF engine and LibreOffice, then run `cargo test -p fliq --test external_documents -- --ignored`.
+- **PDF tools** use the same PDFium runtime as rendering. Merge at least two PDFs in CLI argument order or sorted Explorer path order. Split writes one file per page under `<stem>-split`. Extract copies pages in the requested order, including repeats. Enter a comma-separated selection such as `3,1-2` in Settings or pass `--pages`. Page numbering starts at 1. The default selection is the first page. The output limit is 65,535 pages. These tools copy PDF pages without rasterizing them. Document-level bookmarks, signatures and interactive forms may not carry over. Check the output before sharing.
 - **PDF to images**: Converting `pdf` to PNG or JPEG renders pages into a `<stem>-pages\` folder beside the source using an on-demand ~4 MB hash-verified [PDFium](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8206) build cached in `%LOCALAPPDATA%\fliQ\pdfium`. For a local end-to-end test after installing the pack, run `cargo test --test documents -- --include-ignored`.
 - **Spreadsheets**: `csv` ↔ `xlsx` and `xlsx` → `json` conversions are built in. They operate on the first worksheet, preserve leading zeros in text values and avoid formula injection.
 - **SVG**: `svg` → PNG, JPEG, ICO and PDF conversions are built in and render drawings with `resvg` at 2× their default size.
@@ -114,6 +123,9 @@ Document, PDF, spreadsheet, SVG and HEIC support is available in this preview. R
 .\fliq.exe convert logo.svg --to png
 .\fliq.exe convert photo.heic --to jpg
 .\fliq.exe combine-pdf page1.jpg page2.png diagram.svg
+.\fliq.exe merge-pdf cover.pdf report.pdf
+.\fliq.exe split-pdf manual.pdf
+.\fliq.exe extract-pages --pages "1,3-5" manual.pdf
 ```
 
 ## Explorer menu
@@ -152,14 +164,43 @@ ICO files include 16, 32, 48 and 256 pixel frames with transparent padding. The 
 The command exits with 0 on success or 1 if any file fails. Invalid command syntax returns 2.
 The console runs its own parallel conversions without the Explorer queue. It reports results in argument order.
 
+## Image profiles (development build)
+
+Select one or more static JPEG, PNG or WebP files in Windows Explorer and choose a profile under fliQ. Each profile applies orientation, fits the image without cropping or enlarging, and writes a new copy without the original metadata. JPEG uses a white background for transparency. Existing files are preserved.
+
+| Profile | Output | Maximum dimensions | Quality |
+| --- | --- | --- | --- |
+| Web | WebP | 1920 px wide | 80 |
+| Email | JPEG | 1280 × 1280 px | 75 |
+| Social media | JPEG | 1080 × 1350 px | 85 |
+
+In **Settings → Image profiles**, add up to four custom profiles. Choose a name, output format, maximum width and height, and quality. PNG is lossless. Save settings and use **Re-register menu** to refresh the classic Explorer menu. The modern Explorer menu reads saved profiles when opened.
+
+The CLI also supports profiles. Use the saved ID from the corresponding `[[profiles]]` entry in `config.toml` for a custom profile. Each output name includes the ID, for example `photo-web.webp`.
+
+```text
+fliq profile --id web photo.jpg
+fliq profile --id email photo.png scan.webp
+fliq profile --id social portrait.jpg
+```
+
 ## Compress and remove metadata
 
 ```powershell
 fliq compress photo.jpeg picture.png image.webp
+fliq resize --size 3840x2160 photo.jpeg
+fliq resize --size 50% picture.png image.webp
+fliq fit-size --kb 500 photo.jpeg picture.png image.webp
 fliq strip photo.jpeg picture.png image.webp
 ```
 
 These actions are also available after the conversion options in the Explorer menu for JPEG, PNG and WebP.
+**Resize** and **Fit file size** work on static JPEG, PNG and WebP files. Both keep the original and write a numbered sibling if the output name already exists. Re-register the menu after upgrading. Set the menu defaults in Settings, or omit the CLI options to use the same defaults.
+
+- Resize fits the oriented image inside a width × height box without cropping or enlarging. Choose 3840x2160, 1920x1080, 1280x720, a custom box (1–65535 per side) or 1–100%. The output suffix is `-resized`.
+- Fit file size uses decimal KB (500, 1000 and 5000 correspond to 500 KB, 1 MB and 5 MB). Enter 1–1000000 KB. Files already within the limit are skipped. JPEG and WebP use lossy quality 45–95. PNG stays PNG. If necessary, the long edge decreases in steps down to 320 pixels. Smaller inputs keep their dimensions. An unreachable limit returns an error without creating an oversized file. The output suffix is `-fitted`.
+- These operations re-encode pixels and may remove metadata. Animated PNG and WebP are rejected to protect their frames.
+
 Compression creates a `-compressed` copy only if it saves at least 3%. Otherwise the CLI reports `already optimised`.
 JPEG compression applies EXIF orientation and uses MozJPEG. PNG optimisation is lossless. WebP compression preserves lossless mode or uses quality 80 for lossy input. Animated WebP compression is unsupported.
 
@@ -176,6 +217,11 @@ jpeg_quality = 90
 webp_quality = 85
 webp_lossless = false
 compress_jpeg_quality = 82
+resize = "1920x1080"
+target_kb = 1000
+video_quality = "balanced"
+video_target_kb = 25000
+pdf_pages = "1"
 max_threads = 0
 notifications = true
 language = "en"

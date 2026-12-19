@@ -142,7 +142,10 @@ fn kde_entry(exe: &str, all: &[Item], translator: &Translator) -> String {
 }
 
 fn nemo_action(exe: &str, item: &Item, translator: &Translator) -> String {
-    let selection = if item.operation == Operation::Action(Action::Combine) {
+    let selection = if matches!(
+        item.operation,
+        Operation::Action(Action::Combine | Action::MergePdf)
+    ) {
         "m"
     } else {
         "any"
@@ -683,7 +686,7 @@ mod tests {
         };
         assert_eq!(
             actions(&menu),
-            "to-png;to-jpg;to-gif;to-ico;compress;strip;combine-pdf;"
+            "to-png;to-jpg;to-gif;to-ico;compress;resize;fit-size;strip;combine-pdf;"
         );
         let mut usage = Usage::default();
         usage
@@ -696,7 +699,7 @@ mod tests {
         assert_eq!(entry.targets[0], Format::Ico);
         assert_eq!(
             actions(&menu),
-            "to-ico;to-png;to-jpg;to-gif;compress;strip;combine-pdf;"
+            "to-ico;to-png;to-jpg;to-gif;compress;resize;fit-size;strip;combine-pdf;"
         );
     }
 

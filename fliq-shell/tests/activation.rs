@@ -25,7 +25,7 @@ use windows::{
 };
 
 #[test]
-#[ignore = "build the release workspace before loading the actual shell DLL"]
+#[ignore = "build the workspace first and set FLIQ_WINDOWS_BIN or use target/release"]
 fn selection_to_worker() {
     if env::var_os("FLIQ_ACTIVATION_CHILD").is_none() {
         let temp = tempfile::tempdir().unwrap();
@@ -44,7 +44,10 @@ fn selection_to_worker() {
         .parent()
         .unwrap()
         .to_owned();
-    let dll = root.join("target").join("release").join("fliq_shell.dll");
+    let dll = env::var_os("FLIQ_WINDOWS_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target").join("release"))
+        .join("fliq_shell.dll");
     let dir = PathBuf::from(env::var_os("LOCALAPPDATA").unwrap());
     // SAFETY: the class factory signature is the COM ABI. Release all returned
     // objects before unloading the DLL, and free every PIDL with CoTaskMemFree.
@@ -96,6 +99,37 @@ fn selection_to_worker() {
                     }
                     assert!(start.elapsed() < Duration::from_secs(30), "{log}");
                     thread::sleep(Duration::from_millis(100));
+                }
+                if count == 2 {
+                    let commands = root_cmd.EnumSubCommands().unwrap();
+                    loop {
+                        let mut item = [None];
+                        assert_eq!(commands.Next(&mut item, None), S_OK, "missing Web profile");
+                        let command = item[0].as_ref().unwrap();
+                        let title = command.GetTitle(&selection).unwrap();
+                        let label = title.to_string().unwrap();
+                        CoTaskMemFree(Some(title.0.cast()));
+                        if label == "Profile · Web" {
+                            command.Invoke(&selection, None).unwrap();
+                            break;
+                        }
+                    }
+                    let start = Instant::now();
+                    for file in &files {
+                        let output = file.with_file_name(format!(
+                            "{}-web.webp",
+                            file.file_stem().unwrap().to_string_lossy()
+                        ));
+                        while !output.is_file() {
+                            assert!(
+                                start.elapsed() < Duration::from_secs(30),
+                                "missing {}",
+                                output.display()
+                            );
+                            thread::sleep(Duration::from_millis(100));
+                        }
+                        assert_eq!(&fs::read(output).unwrap()[8..12], b"WEBP");
+                    }
                 }
                 for file in files {
                     assert!(file.with_extension("png").is_file());

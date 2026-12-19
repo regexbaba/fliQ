@@ -60,9 +60,11 @@ fn parse(json: &str) -> Result<(BTreeMap<String, Menu>, Aliases)> {
             return Err(FliqError::InvalidMap(format!("invalid targets for {ext}")));
         }
         if entry.actions.iter().any(|action| match action {
+            Action::Profile => true, // Requires a dynamic ID.
             Action::Combine => !source.is_picture(),
-            Action::Extract => !source.is_video(),
-            Action::Compress | Action::Strip => {
+            Action::Extract | Action::CompressVideo | Action::FitVideo => !source.is_video(),
+            Action::MergePdf | Action::SplitPdf | Action::ExtractPages => source != Format::Pdf,
+            Action::Compress | Action::Strip | Action::Resize | Action::FitSize => {
                 !matches!(source, Format::Jpeg | Format::Webp | Format::Png)
             }
         }) || entry
@@ -167,9 +169,8 @@ pub(crate) fn refresh_adaptive(before: &Usage, after: &Usage) -> Result<()> {
 
 /// The configured menu and translator for the current user.
 #[cfg(windows)]
-pub(crate) fn current_menu() -> Result<(BTreeMap<String, Menu>, Translator)> {
-    let config = Config::load();
-    let menu = effective_menu(&config, &Usage::load())?;
+pub(crate) fn current_menu(config: &Config) -> Result<(BTreeMap<String, Menu>, Translator)> {
+    let menu = effective_menu(config, &Usage::load())?;
     Ok((menu, Translator::new(&config.language)))
 }
 
@@ -505,10 +506,24 @@ mod tests {
             if matches!(ext.as_str(), "jpg" | "jpeg" | "jfif" | "png" | "webp") {
                 assert_eq!(
                     entry.actions,
-                    [Action::Compress, Action::Strip, Action::Combine]
+                    [
+                        Action::Compress,
+                        Action::Resize,
+                        Action::FitSize,
+                        Action::Strip,
+                        Action::Combine
+                    ]
                 );
             } else if Format::from_extension_str(ext).unwrap().is_video() {
-                assert_eq!(entry.actions, [Action::Extract]);
+                assert_eq!(
+                    entry.actions,
+                    [Action::Extract, Action::CompressVideo, Action::FitVideo]
+                );
+            } else if ext == "pdf" {
+                assert_eq!(
+                    entry.actions,
+                    [Action::MergePdf, Action::SplitPdf, Action::ExtractPages]
+                );
             } else if Format::from_extension_str(ext).unwrap().is_picture() {
                 assert_eq!(entry.actions, [Action::Combine]);
             } else {
@@ -573,7 +588,13 @@ mod tests {
         assert!(menu["jpg"].targets.is_empty());
         assert_eq!(
             menu["jpg"].actions,
-            [Action::Compress, Action::Strip, Action::Combine]
+            [
+                Action::Compress,
+                Action::Resize,
+                Action::FitSize,
+                Action::Strip,
+                Action::Combine
+            ]
         );
         assert_eq!(menu["jpeg"], menu["jpg"]);
         assert_eq!(menu["jfif"], menu["jpg"]);

@@ -435,6 +435,19 @@ mod tests {
                 let copy = commands.Clone()?;
                 commands.Reset()?;
                 commands.Skip(5)?;
+                for expected in [
+                    "Resize",
+                    "Fit file size",
+                    "Remove location & metadata",
+                    "Profile · Web",
+                    "Profile · Email",
+                ] {
+                    let mut item = [None];
+                    assert_eq!(commands.Next(&mut item, None), S_OK);
+                    let title = item[0].as_ref().unwrap().GetTitle(&items)?;
+                    assert_eq!(title.to_string()?, expected);
+                    CoTaskMemFree(Some(title.0.cast()));
+                }
                 let mut buffer = [None, None];
                 let mut n = 0;
                 assert_eq!(commands.Next(&mut buffer, Some(&mut n)), S_FALSE);

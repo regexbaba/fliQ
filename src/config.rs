@@ -8,12 +8,32 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, clap::ValueEnum,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoQuality {
+    Small,
+    #[default]
+    Balanced,
+    High,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<crate::profiles::Profile>,
+    #[serde(skip)]
+    pub active_profile: Option<crate::profiles::Profile>,
     pub jpeg_quality: u8,
     pub webp_quality: u8,
     pub webp_lossless: bool,
+    pub resize: String,
+    pub video_quality: crate::config::VideoQuality,
+    pub video_target_kb: u32,
+    pub pdf_pages: String,
+    pub target_kb: u32,
     pub compress_jpeg_quality: u8,
     pub max_threads: usize,
     pub notifications: bool,
@@ -28,9 +48,16 @@ impl Default for Config {
     fn default() -> Self {
         let image = ImageOptions::default();
         Self {
+            profiles: vec![],
+            active_profile: None,
             jpeg_quality: image.jpeg_quality,
             webp_quality: image.webp_quality,
             webp_lossless: image.webp_lossless,
+            resize: image.resize.to_string(),
+            video_quality: image.video_quality,
+            video_target_kb: image.video_target_kb,
+            pdf_pages: image.pdf_pages,
+            target_kb: image.target_kb,
             compress_jpeg_quality: 82,
             max_threads: 0,
             notifications: true,
@@ -111,9 +138,26 @@ impl Config {
             };
         }
         let quality = |q: &u8| (1..=100).contains(q);
+        read!(
+            profiles,
+            Vec<crate::profiles::Profile>,
+            crate::profiles::valid
+        );
         read!(jpeg_quality, u8, quality);
         read!(webp_quality, u8, |q: &u8| *q <= 100);
         read!(compress_jpeg_quality, u8, quality);
+        read!(resize, String, |s: &String| s
+            .parse::<crate::convert::size::Resize>()
+            .is_ok());
+        read!(video_quality, VideoQuality, |_: &VideoQuality| true);
+        read!(video_target_kb, u32, |v: &u32| (1..=10_000_000).contains(v));
+        read!(pdf_pages, String, |v: &String| {
+            crate::documents::edit::ranges(v, 65535).is_ok()
+        });
+        read!(target_kb, u32, |v: &u32| (1..=1_000_000).contains(v));
+        if let Ok(size) = config.resize.parse::<crate::convert::size::Resize>() {
+            config.resize = size.to_string();
+        }
         read!(webp_lossless, bool, |_: &bool| true);
         read!(max_threads, usize, |_: &usize| true);
         read!(notifications, bool, |_: &bool| true);
@@ -145,6 +189,9 @@ impl Config {
     }
 
     pub fn save_to(&self, path: &Path) -> Result<()> {
+        if !crate::profiles::valid(&self.profiles) {
+            return Err(crate::error::FliqError::InvalidProfile);
+        }
         let data = toml::to_string(self).map_err(io::Error::other)?;
         write_atomic(path, data.as_bytes())?;
         Ok(())
@@ -230,7 +277,9 @@ mod tests {
         assert!(data.contains("language = \"en\""));
         assert!(data.contains("adaptive_ordering = true"));
         assert!(!data.contains("formats"));
-        assert_eq!(data.lines().count(), 8);
+        assert!(data.contains("target_kb = 1000"));
+        assert!(data.contains("resize = \"1920x1080\""));
+        assert_eq!(data.lines().count(), 13);
         assert_eq!(Config::default().threads(4), 4);
     }
     #[test]

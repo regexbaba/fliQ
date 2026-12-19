@@ -13,6 +13,7 @@ mod log;
 #[cfg(windows)]
 mod notify;
 pub mod output;
+pub mod profiles;
 #[cfg(any(windows, test))]
 mod queue;
 pub mod shell;
@@ -69,11 +70,92 @@ fn dispatch(
             Format::from_extension_str(&to).map(Operation::Convert),
             windowed,
         ),
+        Command::CompressVideo { files, quality } => {
+            let mut config = Config::load();
+            if let Some(q) = quality {
+                config.video_quality = q;
+            }
+            process_config(
+                files,
+                Some(Operation::Action(Action::CompressVideo)),
+                windowed,
+                config,
+            )
+        }
+        Command::Profile { files, id } => {
+            let mut config = Config::load();
+            config.active_profile = Some(
+                profiles::all(&config.profiles, "en")
+                    .into_iter()
+                    .find(|p| p.id == id)
+                    .ok_or(FliqError::InvalidProfile)?,
+            );
+            process_config(
+                files,
+                Some(Operation::Action(Action::Profile)),
+                windowed,
+                config,
+            )
+        }
+        Command::FitVideo { files, kb } => {
+            let mut config = Config::load();
+            if let Some(kb) = kb {
+                config.video_target_kb = kb;
+            }
+            process_config(
+                files,
+                Some(Operation::Action(Action::FitVideo)),
+                windowed,
+                config,
+            )
+        }
+        Command::ExtractPages { files, pages } => {
+            let mut config = Config::load();
+            if let Some(pages) = pages {
+                config.pdf_pages = pages;
+            }
+            process_config(
+                files,
+                Some(Operation::Action(Action::ExtractPages)),
+                windowed,
+                config,
+            )
+        }
+        Command::MergePdf { files } => {
+            process(files, Some(Operation::Action(Action::MergePdf)), windowed)
+        }
+        Command::SplitPdf { files } => {
+            process(files, Some(Operation::Action(Action::SplitPdf)), windowed)
+        }
         Command::CombinePdf { files } => {
             process(files, Some(Operation::Action(Action::Combine)), windowed)
         }
         Command::ExtractAudio { files } => {
             process(files, Some(Operation::Action(Action::Extract)), windowed)
+        }
+        Command::Resize { files, size } => {
+            let mut config = Config::load();
+            if let Some(size) = size {
+                config.resize = size.to_string();
+            }
+            process_config(
+                files,
+                Some(Operation::Action(Action::Resize)),
+                windowed,
+                config,
+            )
+        }
+        Command::FitSize { files, kb } => {
+            let mut config = Config::load();
+            if let Some(kb) = kb {
+                config.target_kb = kb;
+            }
+            process_config(
+                files,
+                Some(Operation::Action(Action::FitSize)),
+                windowed,
+                config,
+            )
         }
         Command::Compress { files } => {
             process(files, Some(Operation::Action(Action::Compress)), windowed)
@@ -118,8 +200,16 @@ fn read_shell_batch(input: impl std::io::Read) -> Result<Cli> {
         .map_err(|e| FliqError::Ipc(e.to_string()))?;
     match &cli.command {
         Command::Convert { files, .. }
+        | Command::CompressVideo { files, .. }
+        | Command::Profile { files, .. }
+        | Command::FitVideo { files, .. }
+        | Command::MergePdf { files, .. }
+        | Command::SplitPdf { files, .. }
+        | Command::ExtractPages { files, .. }
         | Command::CombinePdf { files }
         | Command::ExtractAudio { files }
+        | Command::Resize { files, .. }
+        | Command::FitSize { files, .. }
         | Command::Compress { files }
         | Command::Strip { files }
             if files.iter().all(|f| f.is_absolute()) =>
@@ -131,7 +221,15 @@ fn read_shell_batch(input: impl std::io::Read) -> Result<Cli> {
 }
 
 fn process(files: Vec<PathBuf>, target: Option<Operation>, windowed: bool) -> Result<ExitCode> {
-    let config = Config::load();
+    process_config(files, target, windowed, Config::load())
+}
+
+fn process_config(
+    files: Vec<PathBuf>,
+    target: Option<Operation>,
+    windowed: bool,
+    config: Config,
+) -> Result<ExitCode> {
     #[cfg(windows)]
     if windowed {
         let to = target.ok_or(FliqError::UnsupportedFormat)?;
@@ -149,8 +247,13 @@ fn process(files: Vec<PathBuf>, target: Option<Operation>, windowed: bool) -> Re
     }
     #[cfg(not(windows))]
     let _ = windowed;
-    if target == Some(Operation::Action(Action::Combine)) {
-        return match documents::combine(files) {
+    if let Some(Operation::Action(action @ (Action::Combine | Action::MergePdf))) = target {
+        let result = if action == Action::MergePdf {
+            documents::edit::merge(&files, false)
+        } else {
+            documents::combine(files)
+        };
+        return match result {
             Ok(path) => {
                 writeln!(std::io::stdout(), "✓ Combined into {}", path.display())?;
                 Ok(ExitCode::SUCCESS)
@@ -241,6 +344,18 @@ mod tests {
     fn shell_batch_only_accepts_absolute_file_operations() {
         assert!(read_shell_batch(&br#"["register"]"#[..]).is_err());
         assert!(read_shell_batch(&br#"["strip","relative.png"]"#[..]).is_err());
+        for command in [
+            "resize",
+            "fit-size",
+            "merge-pdf",
+            "split-pdf",
+            "extract-pages",
+            "compress-video",
+            "fit-video",
+        ] {
+            let batch = serde_json::to_vec(&[command, r"C:\test folder\photo.png"]).unwrap();
+            assert!(read_shell_batch(batch.as_slice()).is_ok());
+        }
         let mut args = vec!["convert".to_owned()];
         args.extend((0..2000).map(|i| format!(r"C:\test folder\photo {i}.webp")));
         args.extend(["--to".into(), "png".into()]);

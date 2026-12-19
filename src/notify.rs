@@ -253,7 +253,10 @@ impl Batch {
                 );
             }
             Ok(out) => {
-                if task.to == Operation::Action(Action::Combine) {
+                if matches!(
+                    task.to,
+                    Operation::Action(Action::Combine | Action::MergePdf)
+                ) {
                     self.combined += task.group.len().max(1);
                 }
                 let _ = writeln!(
@@ -292,12 +295,22 @@ impl Batch {
         let succeeded = self.done - self.failed - self.skipped;
         let (count, verb, suffix) = match self.first.as_ref().map(|entry| entry.2) {
             _ if self.mixed => (succeeded, "processed", String::new()),
-            Some(Operation::Action(Action::Combine)) => {
+            Some(Operation::Action(Action::CompressVideo | Action::FitVideo)) => {
+                (succeeded, "compressed", String::new())
+            }
+            Some(Operation::Action(Action::SplitPdf)) => (succeeded, "split", String::new()),
+            Some(Operation::Action(Action::ExtractPages)) => {
+                (succeeded, "processed", String::from(" (pages extracted)"))
+            }
+            Some(Operation::Action(Action::Combine | Action::MergePdf)) => {
                 (self.combined, "combined into PDF", String::new())
             }
             Some(Operation::Action(Action::Extract)) => {
                 (succeeded, "extracted to MP3", String::new())
             }
+            Some(Operation::Action(Action::Profile)) => (succeeded, "converted", String::new()),
+            Some(Operation::Action(Action::Resize)) => (succeeded, "resized", String::new()),
+            Some(Operation::Action(Action::FitSize)) => (succeeded, "compressed", String::new()),
             Some(Operation::Action(Action::Strip)) => (succeeded, "cleaned", String::new()),
             Some(Operation::Action(Action::Compress)) => (succeeded, "compressed", String::new()),
             Some(Operation::Convert(to)) => (

@@ -54,13 +54,27 @@ pub(crate) fn write_media(
     to: Format,
     encode: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<PathBuf> {
-    publish(input, candidates(input, to), |temp| {
-        encode(temp.path())?;
-        if temp.as_file().metadata()?.len() == 0 {
-            return Err(FliqError::Media("Empty media output".into()));
-        }
-        Ok(())
-    })
+    write_media_variant(input, to, "", encode)
+}
+
+#[cfg(windows)]
+pub(crate) fn write_media_variant(
+    input: &Path,
+    to: Format,
+    suffix: &str,
+    encode: impl FnOnce(&Path) -> Result<()>,
+) -> Result<PathBuf> {
+    publish(
+        input,
+        names(input, suffix, std::ffi::OsStr::new(to.extension())),
+        |temp| {
+            encode(temp.path())?;
+            if temp.as_file().metadata()?.len() == 0 {
+                return Err(FliqError::Media("Empty media output".into()));
+            }
+            Ok(())
+        },
+    )
 }
 
 pub(crate) fn write_variant(
@@ -70,12 +84,21 @@ pub(crate) fn write_variant(
     bytes: &[u8],
 ) -> Result<PathBuf> {
     use std::io::Write;
+    write_variant_with(input, source, suffix, |file| Ok(file.write_all(bytes)?))
+}
+
+pub(crate) fn write_variant_with(
+    input: &Path,
+    source: Format,
+    suffix: &str,
+    encode: impl FnOnce(&mut File) -> Result<()>,
+) -> Result<PathBuf> {
     let ext = input
         .extension()
         .filter(|e| e.to_str().and_then(Format::from_extension_str) == Some(source))
         .unwrap_or_else(|| std::ffi::OsStr::new(source.extension()));
     publish(input, names(input, suffix, ext), |file| {
-        Ok(file.as_file_mut().write_all(bytes)?)
+        encode(file.as_file_mut())
     })
 }
 
