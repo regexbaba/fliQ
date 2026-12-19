@@ -37,6 +37,17 @@ jobs:
       - name: Test settings in Edge and the release WebView2 app
         shell: pwsh
         run: |
+          $runtime = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe"
+          if (!(Test-Path $runtime)) {
+            $setup = "$env:RUNNER_TEMP\MicrosoftEdgeWebview2Setup.exe"
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup
+            $signature = Get-AuthenticodeSignature -LiteralPath $setup
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation,') {
+              throw 'Invalid Microsoft WebView2 installer signature.'
+            }
+            $process = Start-Process -FilePath $setup -ArgumentList '/silent /install' -Wait -WindowStyle Hidden -PassThru
+            if ($process.ExitCode -ne 0 -and !(Test-Path $runtime)) { throw "WebView2 setup failed ($($process.ExitCode))." }
+          }
           npm install --prefix "$env:RUNNER_TEMP\ui" --no-save --ignore-scripts --no-audit --no-fund playwright@1.58.2
           if ($LASTEXITCODE) { throw 'Could not install Playwright.' }
           $env:NODE_PATH = "$env:RUNNER_TEMP\ui\node_modules"

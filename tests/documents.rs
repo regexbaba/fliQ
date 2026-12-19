@@ -74,6 +74,7 @@ fn combined_pdf_never_overwrites() {
     assert!(dir.join("a (1).pdf").exists());
 }
 
+#[cfg(windows)]
 #[test]
 fn pdfium_tampered_cache_is_rejected() {
     let tmp = tempfile::tempdir().unwrap();

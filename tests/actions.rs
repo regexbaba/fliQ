@@ -170,7 +170,7 @@ fn settings_apply_to_cli_and_collisions() {
 }
 
 #[test]
-fn windowed_actions_share_the_queue_and_respect_disabled_notifications() {
+fn windowed_actions_report_from_the_expected_workers_without_notifications() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path();
     fs::create_dir(folder.join("fliQ")).unwrap();
@@ -199,7 +199,8 @@ fn windowed_actions_share_the_queue_and_respect_disabled_notifications() {
         assert!(result.status.success());
         reporting += usize::from(!result.stdout.is_empty());
     }
-    assert_eq!(reporting, 1);
+    // Only Windows sends both actions to a single named-pipe worker.
+    assert_eq!(reporting, if cfg!(windows) { 1 } else { 2 });
     assert!(folder.join("a-clean.png").exists());
     assert!(folder.join("a-compressed.png").exists());
     assert!(!folder.join("fliQ/logs/fliq.log").exists());

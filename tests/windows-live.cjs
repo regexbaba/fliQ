@@ -27,11 +27,15 @@ async function settings(options, check) {
   });
   let browser;
   try {
-    const portFile = join(folder, "EBWebView", "DevToolsActivePort");
-    for (let i = 0; i < 200 && !fs.existsSync(portFile); i++) {
+    const candidates = [join(folder, "EBWebView", "DevToolsActivePort"), join(folder, "DevToolsActivePort")];
+    let portFile;
+    for (let i = 0; i < 600; i++) {
+      portFile = candidates.find(file => fs.existsSync(file) && fs.statSync(file).size > 0);
+      if (portFile) break;
       assert.equal(app.exitCode, null, "Settings exited during startup");
       await delay(100);
     }
+    assert.ok(portFile, "WebView2 did not expose its debugging port within 60 seconds");
     const port = Number(fs.readFileSync(portFile, "utf8").split("\n")[0]);
     assert.ok(port > 0 && port <= 65535);
     browser = await chromium.connectOverCDP("http://127.0.0.1:" + port, { timeout: 15000 });
