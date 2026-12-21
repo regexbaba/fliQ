@@ -41,10 +41,36 @@ jobs:
           }
           "ISCC=$compiler" >> $env:GITHUB_ENV
           exit 0
-      # TODO: Integrate SignPath Foundation after approval. Sign binaries before packaging and setup before hashing.
-      - name: Package and hash
+      - name: Sign, package and hash
+        env:
+          SIGN_PFX: ${{ secrets.FLIQ_SIGN_PFX_BASE64 }}
+          SIGN_PASSWORD: ${{ secrets.FLIQ_SIGN_PFX_PASSWORD }}
+          SIGN_THUMBPRINT: ${{ vars.FLIQ_SIGN_THUMBPRINT }}
+          SIGN_TIMESTAMP: ${{ vars.FLIQ_TIMESTAMP_URL }}
         run: |
           $options = @{}
+          if ($env:SIGN_PFX -or $env:SIGN_PASSWORD -or $env:SIGN_THUMBPRINT -or $env:SIGN_TIMESTAMP) {
+            if (!$env:SIGN_PFX -or !$env:SIGN_PASSWORD -or !$env:SIGN_TIMESTAMP -or $env:SIGN_THUMBPRINT -notmatch '^[0-9A-Fa-f]{40}$') {
+              throw 'Incomplete production signing configuration.'
+            }
+            $pfx = Join-Path $env:RUNNER_TEMP ("fliq-" + [guid]::NewGuid() + ".pfx")
+            try {
+              [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX))
+              $password = ConvertTo-SecureString $env:SIGN_PASSWORD -AsPlainText -Force
+              $imported = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+              if ($imported.Thumbprint -notcontains $env:SIGN_THUMBPRINT) { throw 'Unexpected signing certificate.' }
+            } finally {
+              $env:SIGN_PFX = $null
+              $env:SIGN_PASSWORD = $null
+              Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
+            }
+            $options.SigningThumbprint = $env:SIGN_THUMBPRINT
+            $options.TimestampUrl = $env:SIGN_TIMESTAMP
+          } elseif ($env:GITHUB_REF_NAME -notmatch '-preview\.') {
+            throw 'Stable releases require production signing.'
+          } else {
+            Write-Warning 'Unsigned preview. In-app installation will be unavailable.'
+          }
           # A production signing step can return this file. Never publish the dev certificate.
           if (Test-Path 'dist\shell\fliQ.msix') {
             $options.ShellPackage = 'dist\shell\fliQ.msix'
@@ -54,6 +80,7 @@ jobs:
           .\scripts\package.ps1 -Tag $env:GITHUB_REF_NAME -Compiler $env:ISCC @options
       - name: Verify fresh install, upgrade and uninstall
         env:
+          SIGN_THUMBPRINT: ${{ vars.FLIQ_SIGN_THUMBPRINT }}
           TEST_RUNNER: ${{ runner.environment }}
         run: .\scripts\test-installer.ps1
       - name: Publish release

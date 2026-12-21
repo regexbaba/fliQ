@@ -1,3 +1,5 @@
+#[cfg(windows)]
+pub mod activity;
 pub mod cli;
 pub mod config;
 pub mod convert;
@@ -5,6 +7,8 @@ mod documents;
 pub mod error;
 #[cfg(windows)]
 mod ffmpeg;
+#[cfg(windows)]
+pub use ffmpeg::manager::{dependency_status, install_dependency, DependencyStatus};
 pub mod formats;
 pub mod i18n;
 #[cfg(windows)]
@@ -17,7 +21,10 @@ pub mod output;
 pub mod profiles;
 #[cfg(any(windows, test))]
 mod queue;
+mod resources;
 pub mod shell;
+#[cfg(windows)]
+pub mod updates;
 pub mod usage;
 
 use clap::Parser;
@@ -269,7 +276,7 @@ fn process_config(
 
 fn pool(config: &Config) -> Result<rayon::ThreadPool> {
     Ok(rayon::ThreadPoolBuilder::new()
-        .num_threads(config.threads(std::thread::available_parallelism()?.get()))
+        .num_threads(resources::workers(config)?)
         .build()?)
 }
 

@@ -28,7 +28,7 @@ Install cargo-about 0.9.3 and run `.\scripts\check-licenses.ps1` from the reposi
 
 The project stays MIT. See about.toml for the individual IJG and Unicode exceptions. The MPL-2.0 exception covers only the unchanged Tauri dependencies `option-ext`, `cssparser`, `cssparser-macros`, `dtoa-short` and `selectors`. The generated report includes their license and versioned source archive links. Verify each archive against Cargo.lock when updating these dependencies. Revisit the notices before shipping patched sources.
 
-For Windows packaging, run `cargo build --workspace --locked --release` and `.\scripts\package.ps1 -Tag v0.2.0-preview.2` with Inno Setup 6 available. Use the tag matching Cargo.toml. Pass `-OutputDirectory` to keep a local build separate from release artifacts. Packaging checks the ZIP against the built executables and license files. The hosted release test also checks the installed binaries, Start shortcut, notification identity, upgrade and removal.
+For Windows packaging, run `cargo build --workspace --locked --release` and `.\scripts\package.ps1 -Tag v0.2.0-preview.3` with Inno Setup 6 available. Use the tag matching Cargo.toml. Pass `-OutputDirectory` to keep a local build separate from release artifacts. Packaging checks the ZIP against the built executables and license files. The hosted release test also checks the installed binaries, Start shortcut, notification identity, upgrade and removal.
 
 ## Submit to WinGet
 

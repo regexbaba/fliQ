@@ -19,6 +19,15 @@ pub enum VideoQuality {
     High,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PerformanceMode {
+    Eco,
+    #[default]
+    Balanced,
+    Performance,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -35,6 +44,7 @@ pub struct Config {
     pub pdf_pages: String,
     pub target_kb: u32,
     pub compress_jpeg_quality: u8,
+    pub performance_mode: PerformanceMode,
     pub max_threads: usize,
     pub notifications: bool,
     pub language: String,
@@ -59,6 +69,7 @@ impl Default for Config {
             pdf_pages: image.pdf_pages,
             target_kb: image.target_kb,
             compress_jpeg_quality: 82,
+            performance_mode: PerformanceMode::default(),
             max_threads: 0,
             notifications: true,
             language: "en".into(),
@@ -159,6 +170,9 @@ impl Config {
             config.resize = size.to_string();
         }
         read!(webp_lossless, bool, |_: &bool| true);
+        read!(performance_mode, PerformanceMode, |_: &PerformanceMode| {
+            true
+        });
         read!(max_threads, usize, |_: &usize| true);
         read!(notifications, bool, |_: &bool| true);
         read!(adaptive_ordering, bool, |_: &bool| true);
@@ -279,7 +293,8 @@ mod tests {
         assert!(!data.contains("formats"));
         assert!(data.contains("target_kb = 1000"));
         assert!(data.contains("resize = \"1920x1080\""));
-        assert_eq!(data.lines().count(), 13);
+        assert!(data.contains("performance_mode = \"balanced\""));
+        assert_eq!(data.lines().count(), 14);
         assert_eq!(Config::default().threads(4), 4);
     }
     #[test]
@@ -299,11 +314,11 @@ mod tests {
     fn bad_values_preserve_valid_keys_and_original_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        let raw="jpeg_quality=101\nwebp_quality=67\nnotifications=5\nmax_threads=-1\ncompress_jpeg_quality=0";
+        let raw="jpeg_quality=101\nwebp_quality=67\nnotifications=5\nmax_threads=-1\nperformance_mode='unknown'\ncompress_jpeg_quality=0";
         fs::write(&path, raw).unwrap();
         let mut warnings = Vec::new();
         let cfg = Config::load_from(&path, |s| warnings.push(s.to_owned()));
-        assert_eq!(warnings.len(), 4);
+        assert_eq!(warnings.len(), 5);
         assert_eq!(
             cfg,
             Config {
@@ -317,7 +332,7 @@ mod tests {
             Config::load_from(&path, |s| warnings.push(s.to_owned())),
             Config::default()
         );
-        assert_eq!(warnings.len(), 5);
+        assert_eq!(warnings.len(), 6);
     }
     #[test]
     fn language_and_adaptive_ordering_are_validated() {
@@ -387,6 +402,7 @@ mod tests {
             language: "tr".into(),
             adaptive_ordering: false,
             max_threads: 2,
+            performance_mode: PerformanceMode::Eco,
             webp_lossless: true,
             ..Config::default()
         };

@@ -6,7 +6,8 @@ use crate::{
 use image::{
     codecs::jpeg::JpegEncoder,
     imageops::{self, FilterType},
-    DynamicImage, ImageDecoder, ImageFormat, ImageReader, Rgb, RgbImage, Rgba, RgbaImage,
+    metadata::Orientation,
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbImage, Rgba, RgbaImage,
 };
 use std::{
     fs::File,
@@ -20,6 +21,8 @@ pub struct ImageOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<crate::profiles::Profile>,
     pub resize: super::size::Resize,
+    pub performance_mode: crate::config::PerformanceMode,
+    pub max_threads: usize,
     pub video_quality: crate::config::VideoQuality,
     pub video_target_kb: u32,
     pub pdf_pages: String,
@@ -34,6 +37,8 @@ impl Default for ImageOptions {
         Self {
             profile: None,
             resize: Default::default(),
+            performance_mode: Default::default(),
+            max_threads: 0,
             video_quality: Default::default(),
             video_target_kb: 25000,
             pdf_pages: "1".into(),
@@ -81,8 +86,76 @@ pub(super) fn decode_reader(reader: ImageReader<impl BufRead + Seek>) -> Result<
     let mut decoder = reader.with_guessed_format()?.into_decoder()?;
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
+    if image.as_bytes().len() >= 64 * 1024 * 1024
+        && matches!(
+            orientation,
+            Orientation::Rotate90
+                | Orientation::Rotate270
+                | Orientation::Rotate90FlipH
+                | Orientation::Rotate270FlipH
+        )
+    {
+        return Ok(match image {
+            DynamicImage::ImageRgb8(buf) => DynamicImage::ImageRgb8(quarter_turn(buf, orientation)),
+            DynamicImage::ImageRgba8(buf) => {
+                DynamicImage::ImageRgba8(quarter_turn(buf, orientation))
+            }
+            DynamicImage::ImageRgb16(buf) => {
+                DynamicImage::ImageRgb16(quarter_turn(buf, orientation))
+            }
+            DynamicImage::ImageRgba16(buf) => {
+                DynamicImage::ImageRgba16(quarter_turn(buf, orientation))
+            }
+            mut other => {
+                other.apply_orientation(orientation);
+                other
+            }
+        });
+    }
     image.apply_orientation(orientation);
     Ok(image)
+}
+
+// Rotate rectangular buffers by following permutation cycles. One bit per
+// pixel replaces the full second image needed for an out-of-place transpose.
+fn quarter_turn<P: image::Pixel + 'static>(
+    mut buf: image::ImageBuffer<P, Vec<P::Subpixel>>,
+    orientation: Orientation,
+) -> image::ImageBuffer<P, Vec<P::Subpixel>> {
+    let (w, h) = buf.dimensions();
+    let space = buf.color_space();
+    let (width, height) = (w as usize, h as usize);
+    let count = width * height;
+    let mut seen = vec![0u8; count.div_ceil(8)];
+    for start in 0..count {
+        if seen[start / 8] & (1 << (start % 8)) != 0 {
+            continue;
+        }
+        let mut current = start;
+        let mut pixel = buf[((start % width) as u32, (start / width) as u32)];
+        loop {
+            seen[current / 8] |= 1 << (current % 8);
+            let (x, y) = (current % width, current / width);
+            current = match orientation {
+                Orientation::Rotate90 => x * height + (height - 1 - y),
+                Orientation::Rotate270 => (width - 1 - x) * height + y,
+                Orientation::Rotate90FlipH => x * height + y,
+                Orientation::Rotate270FlipH => (width - 1 - x) * height + (height - 1 - y),
+                _ => unreachable!(),
+            };
+            std::mem::swap(
+                &mut pixel,
+                &mut buf[((current % width) as u32, (current / width) as u32)],
+            );
+            if current == start {
+                break;
+            }
+        }
+    }
+    let mut result =
+        image::ImageBuffer::from_raw(h, w, buf.into_raw()).expect("rotation preserves pixel count");
+    result.set_color_space(space).expect("unchanged RGB space");
+    result
 }
 
 pub(crate) fn on_white(pixel: &Rgba<u8>) -> [u8; 3] {
@@ -96,10 +169,35 @@ pub(super) fn encode_webp(
     lossless: bool,
     quality: u8,
 ) -> Result<webp::WebPMemory> {
+    if let DynamicImage::ImageRgb8(rgb) = &image {
+        return webp::Encoder::from_rgb(rgb, rgb.width(), rgb.height())
+            .encode_simple(lossless, f32::from(quality))
+            .map_err(FliqError::Webp);
+    }
     let rgba = image.into_rgba8();
     webp::Encoder::from_rgba(&rgba, rgba.width(), rgba.height())
         .encode_simple(lossless, f32::from(quality))
         .map_err(FliqError::Webp)
+}
+
+// Each output pixel ends before the next unread RGBA pixel. Retain the
+// allocation so a large render does not need a second full RGB buffer.
+fn flatten_on_white(pixels: RgbaImage) -> RgbImage {
+    let (w, h) = pixels.dimensions();
+    let mut bytes = pixels.into_raw();
+    let count = w as usize * h as usize;
+    for i in 0..count {
+        let offset = i * 4;
+        let rgb = on_white(&Rgba([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ]));
+        bytes[i * 3..i * 3 + 3].copy_from_slice(&rgb);
+    }
+    bytes.truncate(count * 3);
+    RgbImage::from_raw(w, h, bytes).expect("three bytes per pixel")
 }
 
 pub(crate) fn encode(
@@ -112,10 +210,7 @@ pub(crate) fn encode(
     match to {
         Format::Jpeg => {
             let rgb = if image.color().has_alpha() {
-                let pixels = image.into_rgba8();
-                RgbImage::from_fn(pixels.width(), pixels.height(), |x, y| {
-                    Rgb(on_white(pixels.get_pixel(x, y)))
-                })
+                flatten_on_white(image.into_rgba8())
             } else {
                 image.into_rgb8()
             };
@@ -168,6 +263,46 @@ fn write_icon(image: DynamicImage, writer: impl Write) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quarter_turn_reuses_pixels_and_matches_exif() {
+        use Orientation::*;
+        for o in [Rotate90, Rotate270, Rotate90FlipH, Rotate270FlipH] {
+            for (w, h) in [(1, 9), (7, 5), (6, 6), (14, 17)] {
+                let buf = RgbImage::from_fn(w, h, |x, y| image::Rgb([x as u8, y as u8, 42]));
+                let ptr = buf.as_ptr();
+                let mut expected = DynamicImage::ImageRgb8(buf.clone());
+                expected.apply_orientation(o);
+                let actual = quarter_turn(buf, o);
+                assert_eq!(actual.as_ptr(), ptr);
+                assert_eq!(actual, expected.into_rgb8());
+            }
+        }
+    }
+
+    #[test]
+    fn opaque_webp_matches_rgba() {
+        let image = DynamicImage::ImageRgb8(RgbImage::from_fn(31, 17, |x, y| {
+            image::Rgb([x as u8, y as u8, 99])
+        }));
+        for lossless in [true, false] {
+            let rgba = DynamicImage::ImageRgba8(image.to_rgba8());
+            assert_eq!(
+                &*encode_webp(image.clone(), lossless, 82).unwrap(),
+                &*encode_webp(rgba, lossless, 82).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn in_place_rgb_reuses_storage_and_matches_reference() {
+        let rgba = RgbaImage::from_fn(256, 3, |x, y| Rgba([x as u8, y as u8, 17, x as u8]));
+        let expected = RgbImage::from_fn(256, 3, |x, y| image::Rgb(on_white(rgba.get_pixel(x, y))));
+        let ptr = rgba.as_ptr();
+        let actual = flatten_on_white(rgba);
+        assert_eq!(actual.as_ptr(), ptr);
+        assert_eq!(actual, expected);
+    }
 
     #[test]
     fn white_background_handles_partial_and_full_opacity() {

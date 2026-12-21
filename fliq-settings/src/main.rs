@@ -161,6 +161,82 @@ fn clear_usage() -> Result<(), String> {
     usage::clear().map_err(|e| e.to_string())
 }
 
+#[cfg(windows)]
+#[tauri::command]
+async fn dependency_status() -> Result<[fliq::DependencyStatus; 2], String> {
+    tauri::async_runtime::spawn_blocking(fliq::dependency_status)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn install_dependency(id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || fliq::install_dependency(&id))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+async fn settings_work<T: Send + 'static, E: std::fmt::Display + Send + 'static>(
+    work: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn activity_list() -> Result<serde_json::Value, String> {
+    settings_work(fliq::activity::list).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn activity_clear() -> Result<(), String> {
+    settings_work(fliq::activity::clear).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn activity_undo(batch_id: String, entry_id: String) -> Result<(), String> {
+    settings_work(move || fliq::activity::undo(&batch_id, &entry_id)).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn update_state() -> Result<fliq::updates::State, String> {
+    settings_work(fliq::updates::state).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn update_auto(enabled: bool) -> Result<fliq::updates::State, String> {
+    settings_work(move || fliq::updates::automatic(enabled)).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn update_check(automatic: bool) -> Result<Option<String>, String> {
+    settings_work(move || fliq::updates::check(automatic)).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn update_install(version: String) -> Result<(), String> {
+    settings_work(move || fliq::updates::install(&version)).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn update_release() -> Result<(), String> {
+    settings_work(fliq::updates::release_page).await
+}
+
 fn main() {
     if let Err(err) = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -168,7 +244,27 @@ fn main() {
             preview_language,
             save_config,
             reregister_menu,
-            clear_usage
+            clear_usage,
+            #[cfg(windows)]
+            dependency_status,
+            #[cfg(windows)]
+            install_dependency,
+            #[cfg(windows)]
+            activity_list,
+            #[cfg(windows)]
+            activity_clear,
+            #[cfg(windows)]
+            activity_undo,
+            #[cfg(windows)]
+            update_state,
+            #[cfg(windows)]
+            update_auto,
+            #[cfg(windows)]
+            update_check,
+            #[cfg(windows)]
+            update_install,
+            #[cfg(windows)]
+            update_release
         ])
         .run(tauri::generate_context!())
     {
@@ -225,6 +321,7 @@ mod tests {
             target_kb: 0,
             compress_jpeg_quality: 255,
             max_threads: 4,
+            performance_mode: Default::default(),
             notifications: false,
             language: "tr-TR".into(),
             adaptive_ordering: false,

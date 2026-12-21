@@ -117,6 +117,8 @@ impl Operation {
                 config.jpeg_quality
             },
             resize: config.resize.parse().unwrap_or_default(),
+            performance_mode: config.performance_mode,
+            max_threads: config.max_threads,
             video_quality: config.video_quality,
             video_target_kb: config.video_target_kb,
             pdf_pages: config.pdf_pages.clone(),
@@ -132,6 +134,13 @@ impl Operation {
         opts: &ImageOptions,
         notifications: Option<bool>,
     ) -> Result<RunOutput> {
+        use crate::resources::Reservation;
+        let _reservation = match self {
+            Self::Convert(Format::Jpeg | Format::Png | Format::Webp) => {
+                Reservation::conversion(path)
+            }
+            _ => Reservation::exclusive(),
+        };
         #[cfg(windows)]
         if let Self::Convert(_) | Self::Action(Action::Extract) = self {
             let source = crate::formats::detect(path)?;
@@ -153,13 +162,13 @@ impl Operation {
                     Self::Action(Action::Extract) if source.is_video() => Format::Mp3,
                     _ => return Err(crate::error::FliqError::UnsupportedFormat),
                 };
-                return crate::ffmpeg::convert(path, to, notifications).map(|(output, remux)| {
-                    RunOutput {
+                return crate::ffmpeg::convert(path, to, notifications, opts).map(
+                    |(output, remux)| RunOutput {
                         output,
                         remux,
                         source: Some(source),
-                    }
-                });
+                    },
+                );
             }
             if let Self::Convert(to) = self {
                 return convert_detected(path, source, to, opts, notifications.is_some());
@@ -181,12 +190,7 @@ impl Operation {
                     }
                     let target =
                         (self == Self::Action(Action::FitVideo)).then_some(opts.video_target_kb);
-                    crate::ffmpeg::compress::compress(
-                        path,
-                        opts.video_quality,
-                        target,
-                        notifications,
-                    )
+                    crate::ffmpeg::compress::compress(path, opts, target, notifications)
                 }
                 #[cfg(not(windows))]
                 {

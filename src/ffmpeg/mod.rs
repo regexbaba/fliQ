@@ -48,6 +48,29 @@ fn encoders(pack: &manager::Pack) -> Result<&'static str> {
         .map_err(|e| FliqError::Media(e.clone()))
 }
 
+// Sample resident memory, not the driver's virtual address reservation.
+// Leave headroom below 600 decimal MB for polling latency and other work.
+fn memory_pressure(child: &std::process::Child) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::{
+        Foundation::HANDLE,
+        System::{
+            ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+            Threading::GetCurrentProcess,
+        },
+    };
+    fn rss(handle: HANDLE) -> usize {
+        let mut counters = PROCESS_MEMORY_COUNTERS::default();
+        let size = size_of_val(&counters) as u32;
+        // SAFETY: handles are live for this call, counters has the specified size.
+        unsafe { GetProcessMemoryInfo(handle, &mut counters, size) }
+            .map_or(0, |_| counters.WorkingSetSize)
+    }
+    // SAFETY: GetCurrentProcess returns a pseudo handle, requiring no close.
+    let parent = rss(unsafe { GetCurrentProcess() });
+    parent.saturating_add(rss(HANDLE(child.as_raw_handle()))) >= 520_000_000
+}
+
 fn read_percent(line: &str, seconds: f64) -> Option<usize> {
     if seconds <= 0.0 || !seconds.is_finite() {
         return None;
@@ -92,7 +115,12 @@ fn execute(
             if let Some(status) = child.try_wait()? {
                 return Ok(status);
             }
-            thread::sleep(Duration::from_millis(80));
+            if memory_pressure(&child) {
+                let _ = child.kill();
+                child.wait()?;
+                return Err(FliqError::Media("FFmpeg memory budget reached".into()));
+            }
+            thread::sleep(Duration::from_millis(10));
         }
     })?;
     if !status.success() {
@@ -113,8 +141,8 @@ fn probe_input(pack: &manager::Pack, absolute: &Path) -> Result<plan::Probe> {
         .args([
             "-v",
             "error",
-            "-show_streams",
-            "-show_format",
+            "-show_entries",
+            "stream=codec_type,codec_name,width,height,duration:stream_disposition=attached_pic:format=duration",
             "-of",
             "json",
             "-protocol_whitelist",
@@ -132,11 +160,49 @@ fn probe_input(pack: &manager::Pack, absolute: &Path) -> Result<plan::Probe> {
     plan::probe(&probe.stdout)
 }
 
+// Decoder options must precede the input. Output thread options belong
+// after the last input, including the separate GIF palette.
+fn media_command(
+    pack: &manager::Pack,
+    input: &Path,
+    threads: &str,
+    parallel_decode: bool,
+) -> Command {
+    let mut cmd = pack.command("ffmpeg.exe");
+    cmd.args([
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostats",
+        "-progress",
+        "pipe:1",
+        "-y",
+        "-filter_threads",
+        threads,
+        "-filter_complex_threads",
+        threads,
+        "-threads",
+        if parallel_decode && threads != "1" {
+            "2"
+        } else {
+            "1"
+        },
+        "-protocol_whitelist",
+        "file",
+        "-i",
+    ])
+    .arg(input);
+    cmd
+}
+
 pub(crate) fn convert(
     input: &Path,
     to: Format,
     notifications: Option<bool>,
+    opts: &crate::convert::image::ImageOptions,
 ) -> Result<(PathBuf, bool)> {
+    let threads = crate::resources::media_threads(opts);
     let pack = manager::get(notifications.is_some())?;
     let absolute = std::path::absolute(input)?;
     let info = probe_input(pack, &absolute)?;
@@ -145,30 +211,14 @@ pub(crate) fn convert(
         &input.file_name().unwrap_or_default().to_string_lossy(),
         notifications == Some(true),
     );
-    let command = || {
-        let mut cmd = pack.command("ffmpeg.exe");
-        cmd.args([
-            "-nostdin",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-nostats",
-            "-progress",
-            "pipe:1",
-            "-y",
-            "-protocol_whitelist",
-            "file",
-            "-i",
-        ])
-        .arg(&absolute);
-        cmd
-    };
+    let command = |parallel| media_command(pack, &absolute, &threads, parallel);
     // Build the palette separately so a long clip never has to buffer all
     // frames while waiting for palettegen to flush at the end of the video.
     let palette = if to == Format::Gif {
         let palette = tempfile::Builder::new().suffix(".png").tempfile()?;
         execute(
-            command()
+            command(false)
+                .args(["-threads", &threads])
                 .args([
                     "-map",
                     "0:V:0",
@@ -192,9 +242,12 @@ pub(crate) fn convert(
     };
     let mut last = FliqError::UnsupportedFormat;
     for plan in plans {
-        let mut cmd = command();
+        let mut cmd = command(plan.parallel_decode);
         if let Some(palette) = &palette {
             cmd.arg("-i").arg(palette.path());
+        }
+        if !plan.remux {
+            cmd.args(["-threads", &threads]);
         }
         cmd.args(&plan.args);
         let output = write_media(input, to, |temp| {

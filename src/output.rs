@@ -128,7 +128,11 @@ fn publish(
             continue;
         }
         match temp.persist_noclobber(&destination) {
-            Ok(_) => return Ok(path),
+            Ok(_file) => {
+                #[cfg(windows)]
+                crate::activity::published(&path, &_file);
+                return Ok(path);
+            }
             Err(err) if err.error.kind() == ErrorKind::AlreadyExists => temp = err.file,
             Err(err) => return Err(err.error.into()),
         }

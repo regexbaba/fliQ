@@ -5,7 +5,7 @@ use crate::{
 };
 use flate2::{write::ZlibEncoder, Compression};
 use pdf_writer::{Chunk, Content, Filter, Finish, Name, Rect, Ref};
-use pdfium_render::prelude::{PdfRenderConfig, Pdfium};
+use pdfium_render::prelude::{PdfBitmap, PdfBitmapFormat, PdfRenderConfig, Pdfium};
 use std::{
     fs::{self, File},
     io::{BufWriter, Write},
@@ -264,7 +264,9 @@ fn render(
         if pages.is_empty() {
             return Err(pdf_error("No pages"));
         }
-        let config = PdfRenderConfig::new().scale_page_by_factor(2.0);
+        let config = PdfRenderConfig::new()
+            .scale_page_by_factor(2.0)
+            .set_reverse_byte_order(true);
         for index in 0..pages.len() {
             let page = pages.get(index).map_err(pdf_error)?;
             let (w, h) = (page.width().value * 2., page.height().value * 2.);
@@ -274,13 +276,32 @@ fn render(
             {
                 return Err(FliqError::InvalidDimensions);
             }
-            let pixels = page
-                .render_with_config(&config)
-                .map_err(pdf_error)?
-                .as_image()
+            // Match PdfRenderConfig rounding. Four bytes per pixel already
+            // satisfy PDFium's stride alignment. Render straight into the
+            // image buffer instead of copying a second page-sized bitmap.
+            let (width, height) = (w.round() as u32, h.round() as u32);
+            if width * height > 64_000_000 {
+                return Err(FliqError::InvalidDimensions);
+            }
+            let mut pixels = image::RgbaImage::new(width, height);
+            {
+                let mut bitmap = PdfBitmap::from_bytes(
+                    width as i32,
+                    height as i32,
+                    PdfBitmapFormat::BGRA,
+                    pixels.as_mut(),
+                )
                 .map_err(pdf_error)?;
+                page.render_into_bitmap_with_config(&mut bitmap, &config)
+                    .map_err(pdf_error)?;
+            }
             let path = stage.join(format!("page-{:03}.{}", index + 1, to.extension()));
-            encode(pixels, to, opts, &mut File::create_new(path)?)?;
+            encode(
+                image::DynamicImage::ImageRgba8(pixels),
+                to,
+                opts,
+                &mut File::create_new(path)?,
+            )?;
         }
         Ok(())
     })

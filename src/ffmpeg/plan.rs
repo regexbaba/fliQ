@@ -10,6 +10,7 @@ pub(super) const GIF_FILTER: &str = "fps=15,scale='min(720,iw)':-1:flags=lanczos
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Probe {
     pub duration: f64,
+    pub pixels: u64,
     pub video_codec: Option<String>,
     pub audio_codec: Option<String>,
 }
@@ -19,6 +20,7 @@ pub(super) struct Probe {
 pub(super) struct Plan {
     pub args: Vec<String>,
     pub remux: bool,
+    pub parallel_decode: bool,
 }
 
 #[derive(Deserialize)]
@@ -31,6 +33,8 @@ struct FfprobeOutput {
 
 #[derive(Deserialize)]
 struct FfprobeStream {
+    width: Option<u32>,
+    height: Option<u32>,
     #[serde(default)]
     codec_type: Option<String>,
     #[serde(default)]
@@ -64,6 +68,7 @@ pub(super) fn probe(json: &[u8]) -> Result<Probe> {
         .and_then(|fmt| parse_duration(fmt.duration.as_ref()));
 
     let mut max_stream_duration: Option<f64> = None;
+    let mut pixels = 0;
     let mut video_codec = None;
     let mut audio_codec = None;
 
@@ -79,6 +84,8 @@ pub(super) fn probe(json: &[u8]) -> Result<Probe> {
 
         match stream.codec_type.as_deref() {
             Some("video") if video_codec.is_none() && !is_attached_pic => {
+                pixels = u64::from(stream.width.unwrap_or_default())
+                    * u64::from(stream.height.unwrap_or_default());
                 video_codec = normalize_codec(stream.codec_name);
             }
             Some("audio") if audio_codec.is_none() => {
@@ -91,6 +98,7 @@ pub(super) fn probe(json: &[u8]) -> Result<Probe> {
     let duration = format_duration.or(max_stream_duration).unwrap_or(0.0);
 
     Ok(Probe {
+        pixels,
         duration,
         video_codec,
         audio_codec,
@@ -146,7 +154,11 @@ fn plan_mp4_mov(info: &Probe, muxer: &str, available: &HashSet<&str>) -> Result<
             push_args(&mut args, &["-tag:v", "hvc1"]);
         }
         push_args(&mut args, &["-movflags", "+faststart", "-f", muxer]);
-        return Ok(vec![Plan { args, remux: true }]);
+        return Ok(vec![Plan {
+            args,
+            remux: true,
+            parallel_decode: false,
+        }]);
     }
 
     plan_h264_container(info, muxer, true, available, false)
@@ -200,7 +212,10 @@ fn plan_h264_container(
             push_args(&mut args, &["-map", "0:a:0"]);
         }
 
-        push_h264_encoder_args(&mut args, encoder);
+        let parallel_decode =
+            encoder == "h264_nvenc" && (2_100_001..=8_400_000).contains(&info.pixels);
+        push_h264_encoder_args(&mut args, encoder, parallel_decode);
+        tune_video(&mut args, encoder, info.pixels, parallel_decode);
 
         if let Some(aenc) = audio_encoder {
             push_args(&mut args, &["-c:a", aenc, "-b:a", "192k"]);
@@ -213,13 +228,17 @@ fn plan_h264_container(
         }
         push_args(&mut args, &["-f", muxer]);
 
-        out.push(Plan { args, remux: false });
+        out.push(Plan {
+            args,
+            remux: false,
+            parallel_decode,
+        });
     }
 
     Ok(out)
 }
 
-fn push_h264_encoder_args(args: &mut Vec<String>, encoder: &str) {
+fn push_h264_encoder_args(args: &mut Vec<String>, encoder: &str, fast: bool) {
     match encoder {
         "h264_nvenc" => push_args(
             args,
@@ -227,11 +246,13 @@ fn push_h264_encoder_args(args: &mut Vec<String>, encoder: &str) {
                 "-c:v",
                 "h264_nvenc",
                 "-preset",
-                "p4",
+                if fast { "p2" } else { "p4" },
                 "-rc",
                 "vbr",
+                // Offset the extra bits from disabling B-frames on the
+                // fast path without extra passes or a larger frame queue.
                 "-cq",
-                "23",
+                if fast { "24" } else { "23" },
                 "-b:v",
                 "0",
                 "-pix_fmt",
@@ -264,6 +285,35 @@ fn push_h264_encoder_args(args: &mut Vec<String>, encoder: &str) {
     }
 }
 
+// Keep small clips on the original encoder settings. For UHD, upload
+// YUV frames directly instead of retaining a second queue in host memory.
+pub(super) fn tune_video(args: &mut Vec<String>, encoder: &str, pixels: u64, fast: bool) {
+    if pixels > 0 && pixels <= 2_100_000 {
+        return;
+    }
+    match encoder {
+        "h264_nvenc" => {
+            if let Some(pos) = args.iter().position(|s| s == "-pix_fmt") {
+                args.drain(pos..pos + 2);
+            }
+            if let Some(pos) = args.iter().position(|s| s == "-vf") {
+                args[pos + 1].push_str(",format=yuv420p,hwupload_cuda");
+            } else {
+                push_args(args, &["-vf", "format=yuv420p,hwupload_cuda"]);
+            }
+            // Overlap decode with NVENC within the existing four surfaces.
+            // Removing B-frame reordering frees space for the second decoder thread.
+            let bframes = if fast || pixels > 8_400_000 { "0" } else { "1" };
+            let delay = if fast { "3" } else { "0" };
+            push_args(args, &["-surfaces", "4", "-delay", delay, "-bf", bframes]);
+        }
+        "h264_qsv" => push_args(args, &["-async_depth", "1"]),
+        "libx264" => push_args(args, &["-rc-lookahead", "2", "-refs", "2"]),
+        "libvpx-vp9" => push_args(args, &["-lag-in-frames", "0"]),
+        _ => {}
+    }
+}
+
 fn plan_webm(info: &Probe, available: &HashSet<&str>) -> Result<Vec<Plan>> {
     require_video(info)?;
     require_encoder(available, "libvpx-vp9")?;
@@ -293,6 +343,7 @@ fn plan_webm(info: &Probe, available: &HashSet<&str>) -> Result<Vec<Plan>> {
             "yuv420p",
         ],
     );
+    tune_video(&mut args, "libvpx-vp9", info.pixels, false);
     if has_audio {
         push_args(&mut args, &["-c:a", "libopus", "-b:a", "128k"]);
     } else {
@@ -300,7 +351,11 @@ fn plan_webm(info: &Probe, available: &HashSet<&str>) -> Result<Vec<Plan>> {
     }
     push_args(&mut args, &["-f", "webm"]);
 
-    Ok(vec![Plan { args, remux: false }])
+    Ok(vec![Plan {
+        args,
+        remux: false,
+        parallel_decode: false,
+    }])
 }
 
 fn plan_gif(info: &Probe, available: &HashSet<&str>) -> Result<Vec<Plan>> {
@@ -323,7 +378,11 @@ fn plan_gif(info: &Probe, available: &HashSet<&str>) -> Result<Vec<Plan>> {
         ],
     );
 
-    Ok(vec![Plan { args, remux: false }])
+    Ok(vec![Plan {
+        args,
+        remux: false,
+        parallel_decode: false,
+    }])
 }
 
 fn plan_audio(
@@ -343,7 +402,11 @@ fn plan_audio(
     push_args(&mut args, extra);
     push_args(&mut args, &["-f", muxer]);
 
-    Ok(vec![Plan { args, remux: false }])
+    Ok(vec![Plan {
+        args,
+        remux: false,
+        parallel_decode: false,
+    }])
 }
 
 fn can_remux_mp4_mov(info: &Probe) -> bool {
@@ -541,6 +604,56 @@ Encoders:
     }
 
     #[test]
+    fn uhd_limits_keep_padding_and_skip_cover_art() {
+        let info = probe(br#"{"streams":[{"codec_type":"video","codec_name":"mjpeg","width":48,"height":48,"disposition":{"attached_pic":1}},{"codec_type":"video","codec_name":"mpeg4","width":3840,"height":2160}]}"#).unwrap();
+        assert_eq!(info.pixels, 8294400);
+        let mut args = vec![
+            "-vf".into(),
+            "pad=iw:ih".into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+        ];
+        tune_video(&mut args, "h264_nvenc", info.pixels, false);
+        assert!(args.contains(&"pad=iw:ih,format=yuv420p,hwupload_cuda".to_string()));
+        assert!(!args.contains(&"-pix_fmt".to_string()));
+        assert!(args.windows(2).any(|w| w == ["-bf", "1"]));
+    }
+
+    #[test]
+    fn fast_decode_only_for_known_large_nvenc_conversions() {
+        for (pixels, fast) in [
+            (0, false),
+            (1920 * 1080, false),
+            (3840 * 2160, true),
+            (7680 * 4320, false),
+        ] {
+            let info = Probe {
+                duration: 120.,
+                pixels,
+                video_codec: Some("mpeg4".into()),
+                audio_codec: None,
+            };
+            let attempts = plans(&info, Format::Mov, FULL_ENCODERS).unwrap();
+            let first = &attempts[0];
+            assert_eq!(first.parallel_decode, fast);
+            assert!(has_pair(
+                &first.args,
+                "-preset",
+                if fast { "p2" } else { "p4" }
+            ));
+            assert!(has_pair(&first.args, "-cq", if fast { "24" } else { "23" }));
+            assert!(has_pair(&first.args, "-rc", "vbr"));
+            assert!(has_pair(&first.args, "-b:v", "0"));
+            assert!(attempts[1..].iter().all(|p| !p.parallel_decode));
+            if fast {
+                for (flag, value) in [("-surfaces", "4"), ("-delay", "3"), ("-bf", "0")] {
+                    assert!(has_pair(&first.args, flag, value));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn probe_rejects_invalid_json() {
         assert!(matches!(
             probe(b"{not valid json"),
@@ -552,6 +665,7 @@ Encoders:
     fn hevc_remux_adds_hvc1_tag_and_silent_h264_remuxes() {
         let hevc = Probe {
             duration: 10.0,
+            pixels: 0,
             video_codec: Some("hevc".into()),
             audio_codec: Some("aac".into()),
         };
@@ -564,6 +678,7 @@ Encoders:
 
         let silent = Probe {
             duration: 5.0,
+            pixels: 0,
             video_codec: Some("h264".into()),
             audio_codec: None,
         };
@@ -578,6 +693,7 @@ Encoders:
     fn incompatible_mp4_orders_available_h264_encoders() {
         let vp9_opus = Probe {
             duration: 30.0,
+            pixels: 0,
             video_codec: Some("vp9".into()),
             audio_codec: Some("opus".into()),
         };
@@ -601,6 +717,7 @@ Encoders:
         // H.264 video with non-AAC audio must re-encode rather than remux into MP4.
         let h264_opus = Probe {
             duration: 15.0,
+            pixels: 0,
             video_codec: Some("h264".into()),
             audio_codec: Some("opus".into()),
         };
@@ -665,6 +782,7 @@ Encoders:
 
         let silent = Probe {
             duration: 8.0,
+            pixels: 0,
             video_codec: Some("h264".into()),
             audio_codec: None,
         };
@@ -700,6 +818,7 @@ Encoders:
 
         let audio_only = Probe {
             duration: 10.0,
+            pixels: 0,
             video_codec: None,
             audio_codec: Some("mp3".into()),
         };
@@ -732,6 +851,7 @@ Encoders:
 
         let silent = Probe {
             duration: 5.0,
+            pixels: 0,
             video_codec: Some("h264".into()),
             audio_codec: None,
         };

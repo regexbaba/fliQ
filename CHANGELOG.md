@@ -4,6 +4,48 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+## [0.2.0-preview.3] - 2026-12-21
+
+This Windows x64 preview adds resource profiles, an operation history with undo, optional tool management and update checks. Verify the download against `SHA256SUMS.txt` before running it. Unsigned builds use manual updates through GitHub.
+
+### Added
+
+- Added a bilingual website changelog with version links, language switching, sitemap entries and tests for synchronization with the project changelog.
+
+- Added Eco, Balanced (default) and Performance profiles in English and Turkish Settings, with configuration validation, saved drafts and Windows WebView2 persistence tests.
+- Added a Python benchmark for elapsed time, sampled process-tree memory, CPU time, I/O and FFmpeg concurrency on temporary input copies.
+
+- Added Windows update checks in English and Turkish. Users can check GitHub manually or opt into a daily check when Settings opens. Stable builds exclude prereleases and preview builds compare both channels using SemVer.
+- Added a confirmed setup launch for signed installations. Validate the installer size, SHA-256 digest, product metadata, timestamped Authenticode trust and matching signing certificate. Unsigned and portable builds offer the releases page.
+- Integrated production code signing into Windows packaging, including the Inno Setup uninstaller, signed binary checks and final artifact hashes. The release workflow requires signing for stable tags and permits unsigned previews when signing is unconfigured.
+- Added Rust release selection, scheduling, digest and signature rejection tests, an opt-in live GitHub check, and browser and WebView2 tests for consent, offline retries, cached versions, manual upgrades and installation confirmation.
+- Added a bilingual Windows Operation center for Explorer batches with live task counts, failure and skip details, interrupted runs and local history clearing. Keep 20 recent batches and details for the first 100 tasks per batch.
+- Added confirmed undo for verified single-file outputs. The worker captures file identity and SHA-256 when publishing the output. Windows renames the verified file to a recoverable `.fliq-undo` backup without overwriting existing files. Enabled the Windows filesystem bindings for handle-based checks and renaming.
+- Covered history retention, collisions, edited files, replacements, hard links, polling, language changes and confirmation state in Rust and browser tests. Added an isolated Explorer-to-WebView2 undo test and documented recovery in the README.
+- Windows Settings now checks FFmpeg and PDFium locally, shows installation folders and offers consent-based installation for missing tools. Verification uses the existing pinned hashes and leaves damaged files untouched.
+- Added offline ZIP and TGZ installation tests for cancellation, retry, integrity checks and cache reuse. Browser and WebView2 tests cover the transparent logo, draft preservation, read-only startup, Turkish tool labels and recovery after a damaged PDFium installation.
+- Added a bilingual (English and Turkish) Next.js, TypeScript and Tailwind CSS website under `website/` defaulting to dark mode with a light/dark toggle, an interactive Windows File Explorer demo supporting `lake.webp`, `notes.md`, and `clip.mp4` alongside the real Windows 11 GIF capture, clean path-based section routes (`/{en,tr}/{demo,formats,privacy,download,faq}`) with consolidated canonicals to `/{en,tr}`, Schema.org JSON-LD (`SoftwareApplication`, `WebSite`, `Organization`), `/llms.txt`, `/manifest.webmanifest`, `sitemap.xml` and `robots.txt` directives, `308` root redirect, an `assets/formats.json`-driven format explorer, GitHub Releases download separation (stable vs preview with API fallback and 2 MiB upstream cap), HTTP security headers, Next.js 16.5.3 (0 `npm audit` vulnerabilities), local privacy and optional-tool documentation, the local development benchmark summary, SEO/OpenGraph metadata and Node unit tests.
+- Prepared the website for Vercel deployment from the `website/` folder alone: `scripts/sync-formats.mjs` copies `assets/formats.json` into `website/src/data/formats.json` before `dev` and `build`, the catalog is bundled instead of read from disk at runtime, a test keeps the copy identical to the source, `.vercelignore` skips local build output, `vercel.json` pins the Next.js framework preset (a CLI-created project otherwise defaulted to "Other" and served only static files), and the site URL falls back to `VERCEL_PROJECT_PRODUCTION_URL` with hostname validation and tests.
+
+### Changed
+
+- Fixed horizontal overflow in mobile download cards and updated the website to describe the new preview features.
+- Prepared Windows x64 setup and portable packages for v0.2.0-preview.3 and updated workspace versions, license listings and download instructions.
+
+- Excluded `website/` from version control through the root `.gitignore`. The site, including its new SEO metadata (robots sitemap, web manifest, structured data and `llms.txt`), is deployed to Vercel directly from local files.
+- Reduce output size on the fast NVENC conversion path by adjusting the VBR quality target from 23 to 24 without changing frame queues or passes. Documented the quality tradeoff and tested both targets, rate control and resolution boundaries.
+
+- Accelerate large NVIDIA H.264 conversions with the P2 preset, up to two decoder threads and no B-frame reordering. Keep the four-surface queue and working-set guard. Added plan tests for resolution boundaries and encoder fallbacks, documented the file size tradeoff and added an optional benchmark duration threshold alongside the memory check.
+
+- Target 600 decimal MB per conversion process tree. Serialize heavy work, keep small raster jobs parallel, request fewer decoder threads and reduce UHD encoder queues. Monitor Windows working sets through ProcessStatus and stop an FFmpeg attempt under memory pressure. Added scheduling, stream selection and filter tests.
+- Rotate large RGB and RGBA photos in place using a bitset and pass RGB directly to WebP. Added EXIF rotation, buffer reuse and WebP equivalence tests.
+- Sample benchmark memory more frequently, report peak bytes and support a failing `--max-mb` threshold after JSON output. Documented the target, limits and tradeoffs.
+
+- Budget conversion workers and FFmpeg jobs using CPU availability, the configured thread limit and free RAM through the Windows SystemInformation feature. Bound decoder, filter and encoder threads and request fewer probe fields. Performance mode tries hardware H.264 compression with software fallback. Added tests for scheduling and encoder selection and documented profile limits.
+- Render PDF pages directly into Rust image storage, reuse the allocation when flattening alpha and batch undo checksum reads. Added pixel and allocation reuse tests.
+
+- Reorganized Settings with section navigation, responsive light and dark layouts, and persistent save actions. The header now uses the standalone gradient Q directly on the header background in both themes and the platform badge reads WINDOWS in both English and Turkish. Documented optional tool management in the README.
+
 ## [0.2.0-preview.2] - 2026-12-20
 
 This unsigned Windows x64 preview adds image profiles, resizing, video compression and PDF page tools. Install the setup executable for the classic Explorer menu, or extract the portable ZIP and run `.\fliq.exe register` from that folder. On Windows 11, choose **Show more options** if necessary.

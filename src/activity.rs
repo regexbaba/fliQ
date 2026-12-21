@@ -1,0 +1,450 @@
+//! Bounded, local history for Windows Explorer batches. Only files witnessed
+//! at atomic publication are eligible for a non-destructive undo.
+use crate::{config, convert::RunOutput, error::Result, queue::Task};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    cell::RefCell,
+    fs::{self, File},
+    io::{self, Seek},
+    os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
+    path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use windows::Win32::{
+    Foundation::HANDLE,
+    Storage::FileSystem::{
+        FileRenameInfo, GetFileInformationByHandle, SetFileInformationByHandle,
+        BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_RENAME_INFO, FILE_SHARE_READ,
+    },
+};
+
+const KEEP: usize = 20;
+pub(crate) const DETAILS: usize = 100;
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+struct Stamp {
+    volume: u32,
+    index: u64,
+    created: u64,
+    digest: String,
+}
+
+fn stamp(mut file: &File) -> io::Result<Stamp> {
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the borrowed file outlives this call and info is writable.
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }?;
+    if info.nNumberOfLinks != 1
+        || info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+        || !file.metadata()?.is_file()
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    file.rewind()?;
+    let mut hash = Sha256::new();
+    // Batch large sequential reads without changing the undo fingerprint.
+    let size = file.metadata()?.len().clamp(8192, 256 * 1024) as usize;
+    let mut reader = io::BufReader::with_capacity(size, file);
+    io::copy(&mut reader, &mut hash)?;
+    Ok(Stamp {
+        volume: info.dwVolumeSerialNumber,
+        index: (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+        created: (u64::from(info.ftCreationTime.dwHighDateTime) << 32)
+            | u64::from(info.ftCreationTime.dwLowDateTime),
+        digest: format!("{:x}", hash.finalize()),
+    })
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct Published {
+    path: PathBuf,
+    stamp: Stamp,
+}
+
+// The queue runs each conversion synchronously on one Rayon worker. Capture
+// the persisted handle, never a path reopened after returning to the queue.
+thread_local! {
+    static CAPTURE: RefCell<Option<Vec<Published>>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn track<T>(work: impl FnOnce() -> T) -> (T, Option<Published>) {
+    CAPTURE.set(Some(Vec::new()));
+    let result = work();
+    let mut files = CAPTURE.take().unwrap_or_default();
+    (result, if files.len() == 1 { files.pop() } else { None })
+}
+
+pub(crate) fn published(path: &Path, file: &File) {
+    CAPTURE.with_borrow_mut(|slot| {
+        if let Some(files) = slot {
+            if let Ok(stamp) = stamp(file) {
+                files.push(Published {
+                    path: path.to_owned(),
+                    stamp,
+                });
+            }
+        }
+    });
+}
+
+impl Published {
+    fn verified(&self) -> io::Result<File> {
+        let file = File::options()
+            .access_mode(FILE_GENERIC_READ.0 | DELETE.0)
+            .share_mode(FILE_SHARE_READ.0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .open(&self.path)?;
+        if stamp(&file)? != self.stamp {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(file)
+    }
+
+    fn rename(&self, file: File) -> io::Result<PathBuf> {
+        let mut dest = self.path.clone().into_os_string();
+        dest.push(".fliq-undo");
+        let name: Vec<u16> = dest.encode_wide().collect();
+        let size = size_of::<FILE_RENAME_INFO>() + name.len() * 2;
+        // A zeroed, aligned variable-length FILE_RENAME_INFO. Keep
+        // ReplaceIfExists false and rename the same handle that was verified.
+        let mut buffer = vec![0u64; size.div_ceil(8)];
+        let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+        // SAFETY: the buffer holds the header and all UTF-16 bytes, is aligned
+        // for the header and lives through the synchronous Windows call.
+        unsafe {
+            (*info).FileNameLength = (name.len() * 2) as u32;
+            std::ptr::copy_nonoverlapping(
+                name.as_ptr(),
+                std::ptr::addr_of_mut!((*info).FileName).cast::<u16>(),
+                name.len(),
+            );
+            SetFileInformationByHandle(
+                HANDLE(file.as_raw_handle()),
+                FileRenameInfo,
+                info.cast(),
+                size as u32,
+            )?;
+        }
+        Ok(dest.into())
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Entry {
+    id: String,
+    name: String,
+    status: String,
+    detail: String,
+    published: Option<Published>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Batch {
+    id: String,
+    started: u64,
+    total: usize,
+    done: usize,
+    failed: usize,
+    skipped: usize,
+    entries: Vec<Entry>,
+}
+
+fn root() -> io::Result<PathBuf> {
+    Ok(std::env::var_os("LOCALAPPDATA")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .ok_or(io::ErrorKind::NotFound)?
+        .join("fliQ")
+        .join("activity"))
+}
+
+fn filename(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+impl Batch {
+    fn status(&self, dir: &Path) -> &'static str {
+        if self.done == self.total {
+            "completed"
+        } else if dir.join(&self.id).exists() {
+            "running"
+        } else {
+            "interrupted"
+        }
+    }
+}
+
+fn update<T>(dir: &Path, change: impl FnOnce(&mut Vec<Batch>) -> io::Result<T>) -> io::Result<T> {
+    fs::create_dir_all(dir)?;
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("activity.lock"))?;
+    lock.lock()?;
+    let path = dir.join("history.json");
+    let mut batches = read_batches(dir)?;
+    let result = change(&mut batches)?;
+    config::write_atomic(&path, &serde_json::to_vec(&batches)?)?;
+    Ok(result)
+}
+
+pub(crate) struct Recorder {
+    dir: PathBuf,
+    batch: Batch,
+    _live: tempfile::NamedTempFile,
+    last: Instant,
+}
+
+impl Recorder {
+    pub(crate) fn start(total: usize) -> io::Result<Self> {
+        Self::new(root()?, total)
+    }
+
+    fn new(dir: PathBuf, total: usize) -> io::Result<Self> {
+        fs::create_dir_all(&dir)?;
+        let live = tempfile::Builder::new()
+            .prefix("batch-")
+            .rand_bytes(16)
+            .make_in(&dir, |path| {
+                File::options()
+                    .write(true)
+                    .create_new(true)
+                    .custom_flags(windows::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE.0)
+                    .open(path)
+            })?;
+        let batch = Batch {
+            id: filename(live.path()),
+            started: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64,
+            total,
+            done: 0,
+            failed: 0,
+            skipped: 0,
+            entries: Vec::new(),
+        };
+        let recorder = Self {
+            dir,
+            batch,
+            _live: live,
+            last: Instant::now(),
+        };
+        recorder.save()?;
+        Ok(recorder)
+    }
+
+    fn save(&self) -> io::Result<()> {
+        update(&self.dir, |batches| {
+            if let Some(batch) = batches.iter_mut().find(|b| b.id == self.batch.id) {
+                *batch = self.batch.clone();
+            } else {
+                batches.insert(0, self.batch.clone());
+                if batches.len() > KEEP {
+                    if let Some(i) = batches
+                        .iter()
+                        .rposition(|b| b.status(&self.dir) != "running")
+                    {
+                        batches.remove(i);
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn record(
+        &mut self,
+        index: usize,
+        task: &Task,
+        result: &Result<RunOutput>,
+        published: Option<Published>,
+    ) {
+        let batch = &mut self.batch;
+        batch.done += 1;
+        let (status, detail, published) = match result {
+            Err(e) => {
+                batch.failed += 1;
+                ("failed", e.to_string(), None)
+            }
+            Ok(out) if out.output == task.file => {
+                batch.skipped += 1;
+                ("skipped", task.to.skip_reason(), None)
+            }
+            Ok(out) => {
+                let receipt =
+                    published.filter(|p| p.path == out.output && !task.group.contains(&p.path));
+                ("completed", filename(&out.output), receipt)
+            }
+        };
+        if index < DETAILS {
+            batch.entries.push(Entry {
+                id: index.to_string(),
+                name: filename(&task.file),
+                status: status.into(),
+                detail,
+                published,
+            });
+        }
+        if batch.done == batch.total || self.last.elapsed() >= Duration::from_millis(250) {
+            if let Err(e) = self.save() {
+                crate::log::report(&format!("Activity: {e}"));
+            }
+            self.last = Instant::now();
+        }
+    }
+}
+
+fn read_batches(dir: &Path) -> io::Result<Vec<Batch>> {
+    match fs::read(dir.join("history.json")) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Return presentation data only. Never accept a filesystem path from the UI.
+pub fn list() -> io::Result<serde_json::Value> {
+    let dir = root()?;
+    let batches = read_batches(&dir)?;
+    Ok(serde_json::Value::Array(batches.into_iter().map(|b| {
+        let status = b.status(&dir);
+        let entries: Vec<_> = b.entries.iter().map(|e| serde_json::json!({
+            "id": e.id, "name": e.name, "detail": e.detail, "status": e.status,
+            "canUndo": status != "running" && e.published.is_some()
+        })).collect();
+        serde_json::json!({"id": b.id, "started": b.started, "total": b.total, "done": b.done,
+            "failed": b.failed, "skipped": b.skipped, "status": status, "entries": entries})
+    }).collect()))
+}
+
+pub fn clear() -> io::Result<()> {
+    let dir = root()?;
+    update(&dir, |batches| {
+        batches.retain(|b| b.status(&dir) == "running");
+        Ok(())
+    })
+}
+
+fn find_entry<'a>(
+    batches: &'a mut [Batch],
+    dir: &Path,
+    batch_id: &str,
+    entry_id: &str,
+) -> io::Result<&'a mut Entry> {
+    batches
+        .iter_mut()
+        .find(|b| b.id == batch_id && b.status(dir) != "running")
+        .and_then(|batch| {
+            batch
+                .entries
+                .iter_mut()
+                .find(|e| e.id == entry_id && e.status == "completed")
+        })
+        .ok_or(io::ErrorKind::NotFound.into())
+}
+
+pub fn undo(batch_id: &str, entry_id: &str) -> io::Result<()> {
+    let dir = root()?;
+    // Verification may read a large video. Do it outside the history lock,
+    // then recheck that the receipt was not cleared in the meantime.
+    let receipt = find_entry(&mut read_batches(&dir)?, &dir, batch_id, entry_id)?
+        .published
+        .take()
+        .ok_or(io::ErrorKind::NotFound)?;
+    let file = receipt.verified()?;
+    update(&dir, |batches| {
+        let entry = find_entry(batches, &dir, batch_id, entry_id)?;
+        if entry.published.take().as_ref() != Some(&receipt) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let dest = receipt.rename(file)?;
+        entry.detail = filename(&dest);
+        entry.status = "undone".into();
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    impl Published {
+        fn undo(&self) -> io::Result<PathBuf> {
+            self.rename(self.verified()?)
+        }
+    }
+
+    fn output(input: &Path) -> Published {
+        let (result, receipt) = track(|| {
+            crate::output::write_atomic(input, crate::formats::Format::Png, |file| {
+                file.write_all(b"generated")?;
+                Ok(())
+            })
+        });
+        assert_eq!(result.unwrap(), receipt.as_ref().unwrap().path);
+        receipt.unwrap()
+    }
+
+    #[test]
+    fn undo_only_moves_the_exact_generated_file_and_preserves_collisions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let input = tmp.path().join("çalışma.webp");
+        fs::write(&input, b"original").unwrap();
+        fs::write(input.with_extension("png"), b"existing").unwrap();
+        let receipt = output(&input);
+        let backup = tmp.path().join("çalışma (1).png.fliq-undo");
+        fs::write(&backup, b"keep").unwrap();
+        assert!(receipt.undo().is_err());
+        assert_eq!(fs::read(&backup).unwrap(), b"keep");
+        fs::remove_file(&backup).unwrap();
+        assert_eq!(receipt.undo().unwrap(), backup);
+        assert_eq!(fs::read(backup).unwrap(), b"generated");
+        assert!(!receipt.path.exists());
+        assert!(receipt.undo().is_err());
+        assert_eq!(fs::read(&input).unwrap(), b"original");
+        assert_eq!(fs::read(input.with_extension("png")).unwrap(), b"existing");
+    }
+
+    #[test]
+    fn undo_refuses_edits_replacements_and_hard_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let input = tmp.path().join("source.jpg");
+        let receipt = output(&input);
+        fs::write(&receipt.path, b"modified!").unwrap();
+        assert!(receipt.undo().is_err());
+        assert_eq!(fs::read(&receipt.path).unwrap(), b"modified!");
+        fs::rename(&receipt.path, tmp.path().join("moved")).unwrap();
+        fs::write(&receipt.path, b"generated").unwrap();
+        assert!(receipt.undo().is_err());
+        let next = output(&input);
+        fs::hard_link(&next.path, tmp.path().join("link")).unwrap();
+        assert!(next.undo().is_err());
+        assert!(next.path.exists());
+    }
+
+    #[test]
+    fn active_marker_expires_and_history_is_bounded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_owned();
+        let active = Recorder::new(dir.clone(), 3).unwrap();
+        assert_eq!(active.batch.status(&dir), "running");
+        for _ in 0..KEEP + 2 {
+            drop(Recorder::new(dir.clone(), 1).unwrap());
+        }
+        let batches: Vec<Batch> =
+            serde_json::from_slice(&fs::read(dir.join("history.json")).unwrap()).unwrap();
+        assert_eq!(batches.len(), KEEP);
+        assert_eq!(batches[0].status(&dir), "interrupted");
+        assert_eq!(batches.last().unwrap().id, active.batch.id);
+        drop(active);
+        assert_eq!(batches.last().unwrap().status(&dir), "interrupted");
+    }
+}

@@ -3,11 +3,20 @@ param(
     [Parameter(Mandatory)][string]$Tag,
     [string]$Compiler = 'ISCC.exe',
     [string]$ShellPackage,
-    [string]$OutputDirectory = 'dist'
+    [string]$OutputDirectory = 'dist',
+    [string]$SigningThumbprint,
+    [uri]$TimestampUrl,
+    [string]$SdkBin
 )
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
+    . "$PSScriptRoot\signing.ps1"
+    $signing = $null
+    if ($SigningThumbprint -or $TimestampUrl) {
+        if (!$SigningThumbprint -or !$TimestampUrl) { throw 'Supply both SigningThumbprint and TimestampUrl.' }
+        $signing = Get-FliqSigningOptions -Thumbprint $SigningThumbprint -TimestampUrl $TimestampUrl -SdkBin $SdkBin
+    }
     $metadata = cargo metadata --locked --no-deps --format-version 1
     if ($LASTEXITCODE -ne 0) { throw 'Unable to read Cargo metadata.' }
     $version = (($metadata | ConvertFrom-Json).packages | Where-Object name -eq 'fliq').version
@@ -46,8 +55,20 @@ try {
         }
         $defines += "/DShellPackage=$msix"
     }
+    if ($signing) {
+        foreach ($binary in 'fliq.exe','fliqw.exe','fliq-settings.exe','fliq_shell.dll') {
+            Set-FliqSignature "target\release\$binary" $signing
+        }
+        $defines += @('/DProductionSigning', $signing.Inno)
+    }
     & $Compiler @defines installer\fliq.iss
     if ($LASTEXITCODE -ne 0 -or !(Test-Path $setup)) { throw 'Inno Setup failed.' }
+
+    if ($signing) { Assert-FliqSignature $setup $signing }
+    # Inno pads the PE version strings with trailing spaces.
+    $setupInfo = (Get-Item -LiteralPath $setup).VersionInfo
+    if ($setupInfo.ProductName.TrimEnd() -cne 'fliQ' -or $setupInfo.FileDescription.TrimEnd() -cne 'fliQ Setup' -or
+        $setupInfo.ProductVersion.TrimEnd() -cne $version) { throw 'Unexpected setup product or version.' }
 
     $note = 'Keep all three executables together. Open fliq-settings.exe to change preferences. From this folder run fliq register (PowerShell: .\fliq.exe register). Before moving or deleting this folder, run fliq unregister.'
     [IO.File]::WriteAllText("$dist\PORTABLE.txt", $note, $utf8)

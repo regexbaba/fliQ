@@ -1,6 +1,7 @@
 use super::{encoders, execute, manager, probe_input};
 use crate::{
-    config::VideoQuality,
+    config::{PerformanceMode, VideoQuality},
+    convert::image::ImageOptions,
     error::{FliqError, Result},
     formats::Format,
     notify::MediaProgress,
@@ -108,13 +109,21 @@ fn video_args(encoder: &str, preset: &Preset, kbps: Option<u64>) -> Vec<String> 
     args
 }
 
+fn candidates(listing: &str, mode: PerformanceMode) -> impl Iterator<Item = &'static str> + '_ {
+    ["h264_nvenc", "h264_qsv", "h264_amf"]
+        .into_iter()
+        .filter(move |_| mode == PerformanceMode::Performance)
+        .chain(["libx264", "libopenh264"])
+        .filter(move |name| has_encoder(listing, name))
+}
+
 pub(crate) fn compress(
     input: &Path,
-    quality: VideoQuality,
+    opts: &ImageOptions,
     target_kb: Option<u32>,
     notifications: Option<bool>,
 ) -> Result<PathBuf> {
-    let preset = preset(quality);
+    let preset = preset(opts.video_quality);
     let size = std::fs::metadata(input)?.len();
     let cap = match target_kb {
         Some(0) => return Err(FliqError::SizeLimit),
@@ -124,6 +133,7 @@ pub(crate) fn compress(
     if cap.is_some_and(|cap| size <= cap) {
         return Ok(input.to_owned());
     }
+    let threads = crate::resources::media_threads(opts);
     let pack = manager::get(notifications.is_some())?;
     let absolute = std::path::absolute(input)?;
     let info = probe_input(pack, &absolute)?;
@@ -134,86 +144,80 @@ pub(crate) fn compress(
         return Err(FliqError::UnsupportedFormat);
     }
     let listing = encoders(pack)?;
-    let encoder = ["libx264", "libopenh264"]
-        .into_iter()
-        .find(|name| has_encoder(listing, name))
-        .ok_or_else(|| FliqError::Media("No H.264 software encoder available".into()))?;
     let audio = if info.audio_codec.is_some() {
         preset.audio_kbps
     } else {
         0
     };
-    let mut kbps = match cap {
-        Some(cap) => Some(video_kbps(cap, info.duration, audio).ok_or(FliqError::SizeLimit)?),
-        // Without CRF support, derive a bitrate from the source's average rate.
-        None if encoder != "libx264" => {
-            let source = size as f64 * 8.0 / info.duration.max(0.001) / 1000.0;
-            let video = ((source * preset.ratio) as u64).saturating_sub(audio);
-            Some(video.clamp(MIN_VIDEO_KBPS, 200_000))
-        }
-        None => None,
-    };
     let mut progress = MediaProgress::new(
         &input.file_name().unwrap_or_default().to_string_lossy(),
         notifications == Some(true),
     );
-    let mut skipped = false;
-    let output = write_media_variant(
-        input,
-        Format::Mp4,
-        if cap.is_some() {
-            "-fitted"
-        } else {
-            "-compressed"
-        },
-        |temp| {
-            for attempt in 0..=RETRIES {
-                let mut cmd = pack.command("ffmpeg.exe");
-                cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-nostats"])
-                    .args([
-                        "-progress",
-                        "pipe:1",
-                        "-y",
-                        "-protocol_whitelist",
-                        "file",
-                        "-i",
-                    ])
-                    .arg(&absolute)
-                    .args(video_args(encoder, &preset, kbps))
-                    .arg(temp);
-                let span = if cap.is_some() { RETRIES + 1 } else { 1 };
-                execute(&mut cmd, info.duration, |percent| {
-                    progress.update((attempt * 100 + percent) / span);
-                    progress.cancelled()
-                })?;
-                if progress.cancelled() {
-                    return Err(FliqError::Cancelled);
-                }
-                let actual = std::fs::metadata(temp)?.len();
-                let fits = cap.is_none_or(|cap| actual <= cap);
-                if fits {
-                    if cap.is_none() && !enough_savings(size, actual) {
-                        skipped = true;
+    // The encoder list describes compiled support. A device may still be absent
+    // or busy. Retry only encoder failures, never cancellation or I/O errors.
+    let mut last = FliqError::Media("No H.264 encoder available".into());
+    for encoder in candidates(listing, opts.performance_mode) {
+        let mut kbps = match cap {
+            Some(cap) => Some(video_kbps(cap, info.duration, audio).ok_or(FliqError::SizeLimit)?),
+            // Without CRF support, derive a bitrate from the source's average rate.
+            None if encoder != "libx264" => {
+                let source = size as f64 * 8.0 / info.duration.max(0.001) / 1000.0;
+                let video = ((source * preset.ratio) as u64).saturating_sub(audio);
+                Some(video.clamp(MIN_VIDEO_KBPS, 200_000))
+            }
+            None => None,
+        };
+        let mut skipped = false;
+        let output = write_media_variant(
+            input,
+            Format::Mp4,
+            if cap.is_some() {
+                "-fitted"
+            } else {
+                "-compressed"
+            },
+            |temp| {
+                for attempt in 0..=RETRIES {
+                    let mut cmd = super::media_command(pack, &absolute, &threads, false);
+                    let mut args = video_args(encoder, &preset, kbps);
+                    super::plan::tune_video(&mut args, encoder, info.pixels, false);
+                    cmd.args(["-threads", &threads]).args(args).arg(temp);
+                    let span = if cap.is_some() { RETRIES + 1 } else { 1 };
+                    execute(&mut cmd, info.duration, |percent| {
+                        progress.update((attempt * 100 + percent) / span);
+                        progress.cancelled()
+                    })?;
+                    if progress.cancelled() {
                         return Err(FliqError::Cancelled);
                     }
-                    return Ok(());
+                    let actual = std::fs::metadata(temp)?.len();
+                    let fits = cap.is_none_or(|cap| actual <= cap);
+                    if fits {
+                        if cap.is_none() && !enough_savings(size, actual) {
+                            skipped = true;
+                            return Err(FliqError::Cancelled);
+                        }
+                        return Ok(());
+                    }
+                    let (Some(cap), Some(current)) = (cap, kbps) else {
+                        break;
+                    };
+                    kbps = Some(next_kbps(current, actual, cap).ok_or(FliqError::SizeLimit)?);
                 }
-                let (Some(cap), Some(current)) = (cap, kbps) else {
-                    break;
-                };
-                kbps = Some(next_kbps(current, actual, cap).ok_or(FliqError::SizeLimit)?);
+                Err(FliqError::SizeLimit)
+            },
+        );
+        match output {
+            Err(FliqError::Cancelled) if skipped => return Ok(input.to_owned()),
+            Ok(path) => {
+                progress.update(100);
+                return Ok(path);
             }
-            Err(FliqError::SizeLimit)
-        },
-    );
-    match output {
-        Err(FliqError::Cancelled) if skipped => Ok(input.to_owned()),
-        Ok(path) => {
-            progress.update(100);
-            Ok(path)
+            Err(err @ FliqError::Media(_)) => last = err,
+            Err(err) => return Err(err),
         }
-        Err(err) => Err(err),
     }
+    Err(last)
 }
 
 #[cfg(test)]
@@ -253,7 +257,7 @@ mod tests {
         assert!(status.success());
         let original = std::fs::read(&input).unwrap();
         assert!(original.len() > 200_000);
-        let quality = VideoQuality::Balanced;
+        let quality = &ImageOptions::default();
         assert!(matches!(
             compress(&input, quality, Some(1), None),
             Err(FliqError::SizeLimit)
@@ -303,6 +307,19 @@ mod tests {
         let listing = " V....D libx264              libx264 H.264\n A....D aac  AAC";
         assert!(has_encoder(listing, "libx264"));
         assert!(!has_encoder(listing, "libopenh264"));
+    }
+
+    #[test]
+    fn hardware_requires_performance_and_keeps_software_fallback() {
+        let listing = " V....D libopenh264 encoder\n V....D h264_nvenc hardware";
+        assert_eq!(
+            candidates(listing, PerformanceMode::Performance).collect::<Vec<_>>(),
+            ["h264_nvenc", "libopenh264"]
+        );
+        assert_eq!(
+            candidates(listing, PerformanceMode::Balanced).collect::<Vec<_>>(),
+            ["libopenh264"]
+        );
     }
 
     #[test]

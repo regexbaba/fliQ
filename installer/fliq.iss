@@ -6,6 +6,14 @@
 AppId={{A079C09B-91A4-4792-A0D8-2923870D7490}
 AppName=fliQ
 AppVersion={#AppVersion}
+VersionInfoProductName=fliQ
+VersionInfoDescription=fliQ Setup
+VersionInfoProductTextVersion={#AppVersion}
+VersionInfoTextVersion={#AppVersion}
+#ifdef ProductionSigning
+SignTool=fliq
+SignedUninstaller=yes
+#endif
 AppPublisher=fliQ contributors
 AppPublisherURL=https://github.com/regexbaba/fliQ
 DefaultDirName={localappdata}\Programs\fliQ
@@ -84,6 +92,7 @@ begin
         MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
       DeleteFile(ConfigDir + '\config.toml');
+      DeleteFile(ConfigDir + '\updates.json');
       RemoveDir(ConfigDir);
     end;
   if PlainDirectory(LocalDir) and PlainDirectory(Logs) then

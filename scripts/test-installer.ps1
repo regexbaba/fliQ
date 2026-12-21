@@ -40,6 +40,18 @@ function Assert-Installation([string]$Expected) {
             }
         }
     }
+    if ($env:SIGN_THUMBPRINT -and $Expected -ne '0.0.1-preview') {
+        . "$PSScriptRoot\signing.ps1"
+        $signing = @{Thumbprint=$env:SIGN_THUMBPRINT}
+        $env:FLIQ_CURRENT_EXE = "$app\fliq-settings.exe"
+        $env:FLIQ_SETUP_EXE = "$PWD\dist\fliq-$version-setup-x64.exe"
+        $env:FLIQ_SETUP_VERSION = $version
+        & powershell.exe -NoProfile -NonInteractive -Command (Get-Content "$PSScriptRoot\..\src\verify-update.ps1" -Raw)
+        if ($LASTEXITCODE) { throw 'The updater rejected the signed release.' }
+        foreach ($file in 'fliq.exe','fliqw.exe','fliq-settings.exe','unins000.exe') {
+            Assert-FliqSignature "$app\$file" $signing
+        }
+    }
     foreach ($ext in $expectedExtensions) {
         if (!(Test-Path "$classes\.$ext\shell\fliQ")) { throw "Missing menu for .$ext" }
     }

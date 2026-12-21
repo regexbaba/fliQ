@@ -94,12 +94,104 @@ async function settings(options, check) {
   }
 }
 
+test("WebView2 rejects damaged PDFium without overwriting it and refreshes after recovery", async t => {
+  const opts = profile(t);
+  const { pdfium } = require("../assets/formats.json");
+  const folder = join(opts.cwd, "fliQ", "pdfium", pdfium.sha256);
+  fs.mkdirSync(folder, { recursive: true });
+  const dll = join(folder, "pdfium.dll");
+  fs.writeFileSync(dll, "damaged");
+  await settings(opts, async page => {
+    await page.locator('#dep-pdfium[data-status="invalid"]').waitFor();
+    assert.equal(await page.locator("#install-pdfium").isVisible(), false);
+    assert.equal(await page.locator("#dep-pdfium code").textContent(), folder);
+    await assert.rejects(page.evaluate(() => window.__TAURI__.core.invoke("install_dependency", { id: "pdfium" })), /SHA-256/);
+    assert.equal(fs.readFileSync(dll, "utf8"), "damaged");
+    fs.renameSync(folder, folder + "-backup");
+    await page.locator("#dep-refresh").click();
+    await page.locator('#dep-pdfium[data-status="missing"]').waitFor();
+    assert.equal(await page.locator("#install-pdfium").isVisible(), true);
+  });
+});
+
+test("WebView2 tracks Explorer results and only undoes unchanged outputs", async t => {
+  const opts = profile(t);
+  const input = join(opts.cwd, "örnek.webp");
+  const second = join(opts.cwd, "ikinci.webp");
+  const original = fs.readFileSync(join(fixtures, "sample.webp"));
+  fs.writeFileSync(input, original);
+  fs.writeFileSync(second, original);
+  const skipped = join(opts.cwd, "same.png");
+  fs.copyFileSync(join(fixtures, "sample.png"), skipped);
+  fs.mkdirSync(join(opts.cwd, "fliQ"));
+  fs.writeFileSync(join(opts.cwd, "fliQ", "config.toml"), 'notifications = false\nlanguage = "tr"\n');
+  execFileSync(join(bin, "fliqw.exe"), ["convert", input, second, skipped, "--to", "png"], { ...opts, timeout: 30000 });
+  const output = join(opts.cwd, "örnek.png");
+  const bytes = fs.readFileSync(output);
+  const edited = join(opts.cwd, "ikinci.png");
+  fs.writeFileSync(edited, "user edit");
+  await settings(opts, async page => {
+    await page.locator('a[href="#activity"]').click();
+    const batch = page.locator(".activity-batch");
+    await batch.waitFor();
+    assert.equal(await page.locator("#activity-title").textContent(), "İşlem merkezi");
+    if (!(await batch.evaluate(el => el.open))) await batch.locator("summary").click();
+    assert.equal(await batch.locator(".activity-undo").count(), 2);
+    const entry = batch.locator(".activity-entry").filter({ hasText: "örnek.webp" });
+    await entry.locator(".activity-undo").click();
+    await entry.locator(".activity-cancel").click();
+    assert.deepEqual(fs.readFileSync(output), bytes);
+    await entry.locator(".activity-undo").click();
+    await entry.locator(".activity-confirm").click();
+    await entry.locator(".activity-detail").filter({ hasText: ".fliq-undo" }).waitFor();
+    assert.equal(fs.existsSync(output), false);
+    assert.deepEqual(fs.readFileSync(output + ".fliq-undo"), bytes);
+    const other = batch.locator(".activity-entry").filter({ hasText: "ikinci.webp" });
+    await other.locator(".activity-undo").click();
+    await other.locator(".activity-confirm").click();
+    await page.locator(".activity-notice[data-tone=error]").waitFor();
+    assert.equal(fs.readFileSync(edited, "utf8"), "user edit");
+    await page.locator("#activity-clear").click();
+    await page.locator(".activity-empty").waitFor();
+    assert.deepEqual(fs.readFileSync(input), original);
+    assert.deepEqual(fs.readFileSync(second), original);
+    assert.deepEqual(fs.readFileSync(output + ".fliq-undo"), bytes);
+    assert.deepEqual(fs.readFileSync(skipped), fs.readFileSync(join(fixtures, "sample.png")));
+  });
+});
+
+test("WebView2 persists update consent separately and refuses installation from a portable build", async t => {
+  const opts = profile(t);
+  const prefs = join(opts.cwd, "fliQ", "updates.json");
+  await settings(opts, async page => {
+    await page.locator("#update-auto:enabled").waitFor();
+    assert.equal(await page.locator("#update-auto").isChecked(), false);
+    await assert.rejects(page.evaluate(() => window.__TAURI__.core.invoke("update_check", {automatic: true})), /not due/);
+    assert.equal(fs.existsSync(prefs), false);
+    await page.locator('[data-lang="tr"]').click();
+    await page.locator('html[lang="tr"]').waitFor();
+    await page.locator('a[href="#updates"]').click();
+    assert.equal(await page.locator("#updates-title").textContent(), "Güncellemeler");
+    await page.locator('label[for="update-auto"]').click();
+    await page.locator("#update-auto:enabled").waitFor();
+    assert.equal(JSON.parse(fs.readFileSync(prefs, "utf8")).automatic, true);
+    await page.locator('label[for="update-auto"]').click();
+    await page.locator("#update-auto:enabled").waitFor();
+    assert.equal(JSON.parse(fs.readFileSync(prefs, "utf8")).automatic, false);
+    await assert.rejects(page.evaluate(() => window.__TAURI__.core.invoke("update_install", {version: "999.0.0"})));
+  });
+});
+
 test("WebView2 saves and reloads a Turkish draft without registering Explorer", async t => {
   const opts = profile(t);
   const config = join(opts.cwd, "fliQ", "config.toml");
   const row = (page, fmt) => page.locator('[data-target="' + fmt + '"]');
   await settings(opts, async page => {
     const original = fs.readFileSync(config, "utf8");
+    await page.locator('#dep-ffmpeg[data-status="missing"]').waitFor();
+    await page.locator('#dep-pdfium[data-status="missing"]').waitFor();
+    assert.equal(fs.existsSync(join(opts.cwd, "fliQ", "ffmpeg")), false);
+    assert.equal(fs.existsSync(join(opts.cwd, "fliQ", "pdfium")), false);
     await page.locator("#profile-add").click();
     await page.locator('.profile-row [name="name"]').fill("Özel & Küçük");
     await page.locator('.profile-row [name="width"]').fill("321");
@@ -112,6 +204,7 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
     assert.equal(await page.locator("#jpeg-quality-value").textContent(), "89");
     await page.locator('label[for="notifications"]').click();
     assert.equal(await page.locator("#notifications").isChecked(), false);
+    await page.locator("#performance-mode").selectOption("performance");
     await page.locator("#max-threads").fill("2");
     await row(page, "gif").locator("input").uncheck();
     await row(page, "ico").locator(".drag-handle").dragTo(row(page, "png"), { targetPosition: { x: 33, y: 3 } });
@@ -120,6 +213,8 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
     await page.locator('html[lang="tr"]').waitFor();
     assert.equal(await page.title(), "fliQ Ayarları");
     assert.equal(fs.readFileSync(config, "utf8"), original);
+    assert.equal(await page.locator("#dep-title").textContent(), "İsteğe bağlı araçlar");
+    assert.equal(await page.locator("#dep-ffmpeg .dep-status").textContent(), "Kurulu değil");
     assert.equal(await page.locator("#ext-search").getAttribute("aria-label"), "Uzantıları filtrele");
     assert.equal(await page.locator(".ext-group-label").first().textContent(), "Görseller");
     assert.equal(await page.locator(".action-chip").first().textContent(), "Sıkıştır");
@@ -148,6 +243,7 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
     assert.equal(await page.locator("#pdf-pages").inputValue(), "1,3-5");
     assert.equal(await page.locator("#jpeg-quality").inputValue(), "89");
     assert.equal(await page.locator("#notifications").isChecked(), false);
+    assert.equal(await page.locator("#performance-mode").inputValue(), "performance");
     assert.equal(await page.locator("#max-threads").inputValue(), "2");
     assert.equal(await row(page, "gif").locator("input").isChecked(), false);
     assert.equal(await page.locator(".target-row").first().getAttribute("data-target"), "jpg");

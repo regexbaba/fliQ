@@ -5,19 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>fliQ Settings</title>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="activity.css" />
+  <link rel="stylesheet" href="updates.css" />
 </head>
 <body>
   <div class="app-shell">
     <header class="app-header">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z" />
-          </svg>
-        </div>
+        <!-- Q from assets/fliq-dark.svg -->
+        <svg class="brand-mark" viewBox="1330 480 814 580" width="32" height="23" aria-hidden="true">
+          <defs>
+            <linearGradient id="arrow" gradientUnits="userSpaceOnUse" x1="1420" y1="905" x2="1870" y2="645">
+              <stop stop-color="#703bff"/>
+              <stop offset=".52" stop-color="#4088ff"/>
+              <stop offset="1" stop-color="#00d1f8"/>
+            </linearGradient>
+          </defs>
+          <path fill="url(#arrow)" fill-rule="evenodd" d="M1618 486C1781 486 1902 606 1902 769Q1902 866 1844 942C1900 980 1977 953 2001 886L1947 868L2086 774L2138 933L2085 915C2037 1056 1880 1087 1776 1005Q1706 1051 1618 1051C1455 1051 1335 931 1335 769S1455 486 1618 486ZM1618 585C1515 585 1441 665 1441 769S1515 953 1618 953Q1665 953 1703 931L1624 853L1687 790L1767 870Q1795 825 1795 769C1795 665 1721 585 1618 585Z"/>
+        </svg>
         <div class="brand-copy">
           <h1 id="app-title" data-i18n="ui-title">fliQ Settings</h1>
-          <p id="app-subtitle" data-i18n="ui-subtitle">Configure conversion quality, behavior, and context menu formats</p>
+          <p id="app-subtitle" data-i18n="ui-subtitle">Local file converter settings — saved to config.toml</p>
         </div>
       </div>
       <div class="header-meta">
@@ -25,225 +33,339 @@
       </div>
     </header>
 
-    <main class="app-main" id="app-main">
-      <div class="top-grid">
-        <!-- Quality & Performance -->
-        <section class="card" aria-labelledby="heading-quality">
-          <div class="card-header">
-            <h2 id="heading-quality" data-i18n="ui-section-quality">Quality &amp; Performance</h2>
-          </div>
+    <div class="app-body">
+      <nav class="app-nav" aria-labelledby="app-title">
+        <a class="nav-link" href="#section-behavior">
+          <svg class="nav-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="2.2" />
+            <path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" />
+          </svg>
+          <span data-i18n="ui-nav-behavior">Behavior &amp; Language</span>
+        </a>
+        <a class="nav-link" href="#section-quality">
+          <svg class="nav-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
+            <circle cx="5.5" cy="4.5" r="1.4" fill="currentColor" />
+            <circle cx="10.5" cy="8" r="1.4" fill="currentColor" />
+            <circle cx="7" cy="11.5" r="1.4" fill="currentColor" />
+          </svg>
+          <span data-i18n="ui-nav-quality">Quality &amp; Performance</span>
+        </a>
+        <a class="nav-link" href="#section-profiles">
+          <svg class="nav-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="2.5" width="12" height="11" rx="1.8" />
+            <circle cx="5.8" cy="6.2" r="1.1" />
+            <path d="M2.5 11.5l3.2-3 2.5 2.3 1.8-1.6 3.5 2.8" />
+          </svg>
+          <span data-i18n="ui-profiles">Image profiles</span>
+        </a>
+        <a class="nav-link" href="#section-media">
+          <svg class="nav-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="3" width="12" height="10" rx="1.8" />
+            <path d="M6.8 6l3.4 2-3.4 2V6z" fill="currentColor" stroke="none" />
+          </svg>
+          <span data-i18n="ui-media-tools">Video &amp; PDF</span>
+        </a>
+        <a class="nav-link" href="#dependencies" hidden>
+          <svg class="nav-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 2v8m-3-3 3 3 3-3M2 10v3h12v-3" />
+          </svg>
+          <span data-i18n="ui-dep-tools">Optional tools</span>
+        </a>
+        <a class="nav-link" href="#updates" hidden>
+          <svg class="nav-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 7a6 6 0 0 1 10-3l2 2m0-4v4h-4M14 9a6 6 0 0 1-10 3l-2-2m0 4v-4h4" />
+          </svg>
+          <span data-i18n="ui-update-title">Updates</span>
+        </a>
+        <a class="nav-link" href="#activity" hidden>
+          <svg class="nav-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 5a6 6 0 1 1 0 6M2 2v3h3M8 5v3l2 1" />
+          </svg>
+          <span data-i18n="ui-activity-title">Operation center</span>
+        </a>
+        <a class="nav-link" href="#section-formats">
+          <svg class="nav-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 4.5h10M3 8h7M3 11.5h10" />
+            <path d="M12.5 6.8l1.5 1.2-1.5 1.2" />
+          </svg>
+          <span data-i18n="ui-nav-formats">Enabled Formats &amp; Order</span>
+        </a>
+      </nav>
 
-          <div class="card-body">
-            <div class="slider-field">
-              <div class="field-top">
-                <label for="jpeg-quality" data-i18n="ui-jpeg-quality">JPEG quality</label>
-                <output id="jpeg-quality-value" for="jpeg-quality" class="value-badge">90</output>
-              </div>
-              <input id="jpeg-quality" type="range" min="1" max="100" step="1" value="90" />
-            </div>
-
-            <div class="slider-field">
-              <div class="field-top">
-                <label for="webp-quality" data-i18n="ui-webp-quality">WebP quality</label>
-                <output id="webp-quality-value" for="webp-quality" class="value-badge">85</output>
-              </div>
-              <input id="webp-quality" type="range" min="0" max="100" step="1" value="85" />
-            </div>
-
-            <div class="toggle-row">
-              <div class="toggle-copy">
-                <label for="webp-lossless" data-i18n="ui-webp-lossless">Lossless WebP</label>
-              </div>
-              <label class="switch">
-                <input id="webp-lossless" type="checkbox" />
-                <span class="switch-track" aria-hidden="true"></span>
-              </label>
-            </div>
-
-            <div class="slider-field">
-              <div class="field-top">
-                <label for="compress-jpeg-quality" data-i18n="ui-compress-jpeg-quality">Compress JPEG quality</label>
-                <output id="compress-jpeg-quality-value" for="compress-jpeg-quality" class="value-badge">82</output>
-              </div>
-              <input id="compress-jpeg-quality" type="range" min="1" max="100" step="1" value="82" />
-            </div>
-
-            <div class="number-row">
-              <div class="field-copy">
-                <label for="resize" data-i18n="ui-resize">Resize</label>
-                <p id="resize-hint" class="field-hint" data-i18n="ui-resize-hint">Maximum width × height in pixels, or 1–100%. Never enlarges.</p>
-              </div>
-              <input id="resize" class="number-input image-limit" list="sizes" required maxlength="11" aria-describedby="resize-hint" />
-              <datalist id="sizes">
-                <option value="3840x2160">4K</option>
-                <option value="1920x1080">1080p</option>
-                <option value="1280x720">720p</option>
-                <option value="75%"></option><option value="50%"></option><option value="25%"></option>
-              </datalist>
-            </div>
-            <div class="number-row">
-              <div class="field-copy">
-                <label for="target-kb" data-i18n="ui-target-kb">File size limit (KB)</label>
-                <p id="target-hint" class="field-hint" data-i18n="ui-target-hint">1,000 KB = 1 MB. May reduce resolution.</p>
-              </div>
-              <input id="target-kb" class="number-input image-limit" type="number" required min="1" max="1000000" list="limits" aria-describedby="target-hint" />
-              <datalist id="limits">
-                <option value="500">500 KB</option><option value="1000">1 MB</option><option value="5000">5 MB</option>
-              </datalist>
-            </div>
-
-            <div class="number-row">
-              <div class="field-copy">
-                <label for="max-threads" data-i18n="ui-max-threads">Max threads</label>
-                <p class="field-hint" data-i18n="ui-max-threads-hint">0 uses all available CPU cores</p>
-              </div>
-              <input id="max-threads" class="number-input" type="number" min="0" max="64" step="1" value="0" />
-            </div>
-          </div>
-        </section>
-
-        <!-- Behavior & Localization -->
-        <section class="card" aria-labelledby="heading-behavior">
-          <div class="card-header">
-            <h2 id="heading-behavior" data-i18n="ui-section-behavior">Behavior &amp; Language</h2>
-          </div>
-
-          <div class="card-body">
-            <div class="control-row">
-              <div class="field-copy">
-                <span id="language-label" class="field-label" data-i18n="ui-language">Language</span>
-              </div>
-              <div class="segmented" role="group" aria-labelledby="language-label" id="language-group">
-                <button type="button" class="segmented-btn" data-lang="en" aria-pressed="true">EN</button>
-                <button type="button" class="segmented-btn" data-lang="tr" aria-pressed="false">TR</button>
+      <main class="app-main" id="app-main">
+        <div class="main-inner">
+          <!-- Behavior & Language -->
+          <section id="section-behavior" class="card" aria-labelledby="heading-behavior">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h2 id="heading-behavior" data-i18n="ui-section-behavior">Behavior &amp; Language</h2>
               </div>
             </div>
 
-            <div class="toggle-row">
-              <div class="toggle-copy">
-                <label for="notifications" data-i18n="ui-notifications">Desktop notifications</label>
+            <div class="card-rows">
+              <div class="setting-row control-row">
+                <div class="field-copy">
+                  <span id="language-label" class="field-label" data-i18n="ui-language">Language</span>
+                </div>
+                <div class="segmented" role="group" aria-labelledby="language-label" id="language-group">
+                  <button type="button" class="segmented-btn" data-lang="en" aria-pressed="true">EN</button>
+                  <button type="button" class="segmented-btn" data-lang="tr" aria-pressed="false">TR</button>
+                </div>
               </div>
-              <label class="switch">
-                <input id="notifications" type="checkbox" checked />
-                <span class="switch-track" aria-hidden="true"></span>
-              </label>
+
+              <div class="setting-row toggle-row">
+                <div class="toggle-copy">
+                  <label for="notifications" data-i18n="ui-notifications">Desktop notifications</label>
+                </div>
+                <label class="switch">
+                  <input id="notifications" type="checkbox" checked />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+
+              <div class="setting-row toggle-row">
+                <div class="toggle-copy">
+                  <label for="adaptive-ordering" data-i18n="ui-adaptive-ordering">Adaptive menu ordering</label>
+                  <p class="field-hint" data-i18n="ui-adaptive-hint">Moves your most used target to the top after 5 local conversions (no telemetry).</p>
+                </div>
+                <label class="switch">
+                  <input id="adaptive-ordering" type="checkbox" />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+
+              <div class="setting-row behavior-actions">
+                <button type="button" id="clear-usage-btn" class="btn btn-subtle">
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2.5 4.5h11" />
+                    <path d="M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5" />
+                    <path d="M4 4.5l.6 8.2a1.2 1.2 0 0 0 1.2 1.1h4.4a1.2 1.2 0 0 0 1.2-1.1L12 4.5" />
+                  </svg>
+                  <span data-i18n="ui-clear-usage">Reset usage history</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Quality & Performance -->
+          <section id="section-quality" class="card" aria-labelledby="heading-quality">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h2 id="heading-quality" data-i18n="ui-section-quality">Quality &amp; Performance</h2>
+              </div>
             </div>
 
-            <div class="toggle-row">
-              <div class="toggle-copy">
-                <label for="adaptive-ordering" data-i18n="ui-adaptive-ordering">Adaptive ordering</label>
-                <p class="field-hint" data-i18n="ui-adaptive-hint">Sort menu targets by your local conversion frequency</p>
+            <div class="card-rows">
+              <div class="setting-row slider-grid-row">
+                <div class="slider-field">
+                  <div class="field-top">
+                    <label for="jpeg-quality" data-i18n="ui-jpeg-quality">JPEG quality</label>
+                    <output id="jpeg-quality-value" for="jpeg-quality" class="value-badge">90</output>
+                  </div>
+                  <input id="jpeg-quality" type="range" min="1" max="100" step="1" value="90" />
+                </div>
+
+                <div class="slider-field">
+                  <div class="field-top">
+                    <label for="webp-quality" data-i18n="ui-webp-quality">WebP quality</label>
+                    <output id="webp-quality-value" for="webp-quality" class="value-badge">85</output>
+                  </div>
+                  <input id="webp-quality" type="range" min="0" max="100" step="1" value="85" />
+                </div>
+
+                <div class="slider-field">
+                  <div class="field-top">
+                    <label for="compress-jpeg-quality" data-i18n="ui-compress-jpeg-quality">Compress JPEG quality</label>
+                    <output id="compress-jpeg-quality-value" for="compress-jpeg-quality" class="value-badge">82</output>
+                  </div>
+                  <input id="compress-jpeg-quality" type="range" min="1" max="100" step="1" value="82" />
+                </div>
+
+                <div class="toggle-cell">
+                  <div class="toggle-copy">
+                    <label for="webp-lossless" data-i18n="ui-webp-lossless">Lossless WebP</label>
+                  </div>
+                  <label class="switch">
+                    <input id="webp-lossless" type="checkbox" />
+                    <span class="switch-track" aria-hidden="true"></span>
+                  </label>
+                </div>
               </div>
-              <label class="switch">
-                <input id="adaptive-ordering" type="checkbox" />
-                <span class="switch-track" aria-hidden="true"></span>
-              </label>
+
+              <div class="setting-row number-row">
+                <div class="field-copy">
+                  <label for="resize" data-i18n="ui-resize">Resize</label>
+                  <p id="resize-hint" class="field-hint" data-i18n="ui-resize-hint">Maximum width × height in pixels, or 1–100%. Never enlarges.</p>
+                </div>
+                <input id="resize" class="number-input image-limit" list="sizes" required maxlength="11" aria-describedby="resize-hint" />
+                <datalist id="sizes">
+                  <option value="3840x2160">4K</option>
+                  <option value="1920x1080">1080p</option>
+                  <option value="1280x720">720p</option>
+                  <option value="75%"></option>
+                  <option value="50%"></option>
+                  <option value="25%"></option>
+                </datalist>
+              </div>
+
+              <div class="setting-row number-row">
+                <div class="field-copy">
+                  <label for="target-kb" data-i18n="ui-target-kb">File size limit (KB)</label>
+                  <p id="target-hint" class="field-hint" data-i18n="ui-target-hint">1,000 KB = 1 MB. May reduce resolution.</p>
+                </div>
+                <input id="target-kb" class="number-input image-limit" type="number" required min="1" max="1000000" list="limits" aria-describedby="target-hint" />
+                <datalist id="limits">
+                  <option value="500">500 KB</option>
+                  <option value="1000">1 MB</option>
+                  <option value="5000">5 MB</option>
+                </datalist>
+              </div>
+
+              <div class="setting-row number-row">
+                <div class="field-copy">
+                  <label for="performance-mode" data-i18n="ui-performance-mode">Resource usage</label>
+                  <p id="performance-mode-hint" class="field-hint" data-i18n="ui-mode-hint">Controls concurrency and video threads. Performance tries GPU encoding first for video compression.</p>
+                </div>
+                <select id="performance-mode" class="number-input image-limit" aria-describedby="performance-mode-hint">
+                  <option value="eco" data-i18n="ui-mode-eco">Eco</option>
+                  <option value="balanced" data-i18n="ui-mode-balanced" selected>Balanced</option>
+                  <option value="performance" data-i18n="ui-mode-performance">Performance</option>
+                </select>
+              </div>
+
+              <div class="setting-row number-row">
+                <div class="field-copy">
+                  <label for="max-threads" data-i18n="ui-max-threads">Max threads (0 = auto)</label>
+                  <p class="field-hint" data-i18n="ui-max-threads-hint">0 lets the resource profile choose the limit</p>
+                </div>
+                <input id="max-threads" class="number-input" type="number" min="0" max="64" step="1" value="0" />
+              </div>
+            </div>
+          </section>
+
+          <!-- Image Profiles -->
+          <section id="section-profiles" class="card profiles-card" aria-labelledby="heading-profiles">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h2 id="heading-profiles" data-i18n="ui-profiles">Image profiles</h2>
+                <p class="section-hint" data-i18n="ui-profile-hint">Static JPEG, PNG and WebP. Saves a new copy without metadata. Re-register to update the classic Windows menu.</p>
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="profile-presets">
+                <span data-i18n="ui-profile-web">Web · WebP · max width 1920 px · 80%</span>
+                <span data-i18n="ui-profile-email">Email · JPEG · 1280 × 1280 · 75%</span>
+                <span data-i18n="ui-profile-social">Social media · JPEG · 1080 × 1350 · 85%</span>
+              </div>
+              <div id="profile-list"></div>
+              <template id="profile-template">
+                <div class="profile-row">
+                  <label><span data-i18n="ui-profile-name">Profile name</span><input class="number-input" name="name" maxlength="40" /></label>
+                  <label><span data-i18n="ui-profile-format">Format</span><select class="number-input" name="format">
+                    <option value="webp">WebP</option>
+                    <option value="jpg">JPEG</option>
+                    <option value="png">PNG</option>
+                  </select></label>
+                  <label><span data-i18n="ui-profile-width">Max width (px)</span><input class="number-input" name="width" type="number" min="1" max="65535" /></label>
+                  <label><span data-i18n="ui-profile-height">Max height (px)</span><input class="number-input" name="height" type="number" min="1" max="65535" /></label>
+                  <label><span data-i18n="ui-profile-quality">Quality (%)</span><input class="number-input" name="quality" type="number" min="1" max="100" /></label>
+                  <button type="button" class="btn btn-ghost btn-sm" data-i18n="ui-profile-remove">Remove</button>
+                </div>
+              </template>
+              <div class="profiles-actions">
+                <button type="button" id="profile-add" class="btn btn-secondary btn-sm" data-i18n="ui-profile-add">Add profile</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Video & PDF -->
+          <section id="section-media" class="card" aria-labelledby="heading-media">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h2 id="heading-media" data-i18n="ui-media-tools">Video &amp; PDF</h2>
+              </div>
             </div>
 
-            <h2 class="media-heading" data-i18n="ui-media-tools">Video &amp; PDF</h2>
-            <div class="number-row">
-              <div class="field-copy"><label for="video-quality" data-i18n="ui-video-quality">Video quality</label></div>
-              <select id="video-quality" class="number-input image-limit">
-                <option value="small" data-i18n="ui-small">Small file</option>
-                <option value="balanced" data-i18n="ui-balanced" selected>Balanced</option>
-                <option value="high" data-i18n="ui-high">High quality</option>
-              </select>
-            </div>
-            <div class="number-row">
-              <div class="field-copy">
-                <label for="video-kb" data-i18n="ui-video-kb">Video limit (KB)</label>
-                <p class="field-hint" id="video-hint" data-i18n="ui-video-hint">25,000 KB = 25 MB</p>
+            <div class="card-rows">
+              <div class="setting-row number-row">
+                <div class="field-copy">
+                  <label for="video-quality" data-i18n="ui-video-quality">Video quality</label>
+                </div>
+                <select id="video-quality" class="number-input image-limit">
+                  <option value="small" data-i18n="ui-small">Small file</option>
+                  <option value="balanced" data-i18n="ui-balanced" selected>Balanced</option>
+                  <option value="high" data-i18n="ui-high">High quality</option>
+                </select>
               </div>
-              <input id="video-kb" class="number-input image-limit" type="number" min="1" max="10000000" required list="video-limits" aria-describedby="video-hint" />
-              <datalist id="video-limits">
-                <option value="5000">5 MB</option><option value="10000">10 MB</option><option value="25000">25 MB</option><option value="50000">50 MB</option>
-              </datalist>
-            </div>
-            <div class="number-row">
-              <div class="field-copy">
-                <label for="pdf-pages" data-i18n="ui-pdf-pages">PDF pages to extract</label>
-                <p class="field-hint" id="pdf-hint" data-i18n="ui-pdf-hint">Example 1,3-5. Numbering starts at 1.</p>
+
+              <div class="setting-row number-row">
+                <div class="field-copy">
+                  <label for="video-kb" data-i18n="ui-video-kb">Video limit (KB)</label>
+                  <p class="field-hint" id="video-hint" data-i18n="ui-video-hint">25,000 KB = 25 MB</p>
+                </div>
+                <input id="video-kb" class="number-input image-limit" type="number" min="1" max="10000000" required list="video-limits" aria-describedby="video-hint" />
+                <datalist id="video-limits">
+                  <option value="5000">5 MB</option>
+                  <option value="10000">10 MB</option>
+                  <option value="25000">25 MB</option>
+                  <option value="50000">50 MB</option>
+                </datalist>
               </div>
-              <input id="pdf-pages" class="number-input image-limit" required maxlength="1024" aria-describedby="pdf-hint" />
+
+              <div class="setting-row number-row">
+                <div class="field-copy">
+                  <label for="pdf-pages" data-i18n="ui-pdf-pages">PDF pages to extract</label>
+                  <p class="field-hint" id="pdf-hint" data-i18n="ui-pdf-hint">Example 1,3-5. Numbering starts at 1.</p>
+                </div>
+                <input id="pdf-pages" class="number-input image-limit" required maxlength="1024" aria-describedby="pdf-hint" />
+              </div>
+            </div>
+          </section>
+
+          <section id="dependencies" class="card"></section>
+
+          <section id="updates" class="card" hidden aria-labelledby="updates-title"></section>
+
+          <section id="activity" class="card" hidden aria-labelledby="activity-title"></section>
+
+          <!-- Enabled Formats & Order -->
+          <section id="section-formats" class="card formats-card" aria-labelledby="heading-formats">
+            <div class="card-header formats-header">
+              <div class="card-title-group">
+                <h2 id="heading-formats" data-i18n="ui-section-formats">Enabled Formats &amp; Order</h2>
+                <p class="section-hint" data-i18n="ui-formats-hint">Select an extension, toggle targets, and drag to reorder.</p>
+              </div>
             </div>
 
-            <div class="behavior-actions">
-              <button type="button" id="clear-usage-btn" class="btn btn-subtle">
-                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M2.5 4.5h11" />
-                  <path d="M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5" />
-                  <path d="M4 4.5l.6 8.2a1.2 1.2 0 0 0 1.2 1.1h4.4a1.2 1.2 0 0 0 1.2-1.1L12 4.5" />
-                </svg>
-                <span data-i18n="ui-clear-usage">Reset usage history</span>
-              </button>
-            </div>
-          </div>
-        </section>
-      </div>
+            <div class="formats-workspace">
+              <aside class="ext-sidebar" data-i18n-aria="ui-sources" aria-label="Source extensions">
+                <div class="ext-search-wrap">
+                  <svg class="search-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="7" cy="7" r="4.5" />
+                    <path d="M10.5 10.5L14 14" />
+                  </svg>
+                  <input id="ext-search" class="ext-search" type="search" placeholder=".webp, png, pdf..." data-i18n-aria="ui-filter" aria-label="Filter extensions" autocomplete="off" spellcheck="false" />
+                </div>
+                <div id="ext-list" class="ext-list" role="listbox" data-i18n-aria="ui-extensions" aria-label="Extensions"></div>
+              </aside>
 
-      <section class="card profiles-card" aria-labelledby="heading-profiles">
-        <div class="card-header">
-          <h2 id="heading-profiles" data-i18n="ui-profiles"></h2>
-          <p class="section-hint" data-i18n="ui-profile-hint"></p>
+              <div class="targets-pane">
+                <div class="targets-toolbar">
+                  <div class="selected-ext-meta">
+                    <span id="selected-ext-badge" class="ext-title-chip">.webp</span>
+                    <div id="selected-ext-actions" class="action-chips" data-i18n-aria="ui-actions" aria-label="Built-in actions"></div>
+                  </div>
+                  <button type="button" id="reset-ext-btn" class="btn btn-ghost btn-sm" data-i18n="ui-reset-extension">Reset order</button>
+                </div>
+
+                <ul id="target-list" class="target-list" data-i18n-aria="ui-targets" aria-label="Target formats"></ul>
+              </div>
+            </div>
+          </section>
         </div>
-        <div class="card-body">
-          <div class="profile-presets">
-            <span data-i18n="ui-profile-web"></span>
-            <span data-i18n="ui-profile-email"></span>
-            <span data-i18n="ui-profile-social"></span>
-          </div>
-          <div id="profile-list"></div>
-          <template id="profile-template">
-            <div class="profile-row">
-              <label><span data-i18n="ui-profile-name"></span><input class="number-input" name="name" maxlength="40"></label>
-              <label><span data-i18n="ui-profile-format"></span><select class="number-input" name="format">
-                <option value="webp">WebP</option><option value="jpg">JPEG</option><option value="png">PNG</option>
-              </select></label>
-              <label><span data-i18n="ui-profile-width"></span><input class="number-input" name="width" type="number" min="1" max="65535"></label>
-              <label><span data-i18n="ui-profile-height"></span><input class="number-input" name="height" type="number" min="1" max="65535"></label>
-              <label><span data-i18n="ui-profile-quality"></span><input class="number-input" name="quality" type="number" min="1" max="100"></label>
-              <button type="button" class="btn btn-ghost btn-sm" data-i18n="ui-profile-remove"></button>
-            </div>
-          </template>
-          <button type="button" id="profile-add" class="btn btn-secondary btn-sm" data-i18n="ui-profile-add"></button>
-        </div>
-      </section>
-
-      <!-- Enabled Formats per Extension -->
-      <section class="card formats-card" aria-labelledby="heading-formats">
-        <div class="card-header formats-header">
-          <div>
-            <h2 id="heading-formats" data-i18n="ui-section-formats">Context Menu Formats</h2>
-            <p class="section-hint" data-i18n="ui-formats-hint">Enable targets and drag rows to set their menu order per extension</p>
-          </div>
-        </div>
-
-        <div class="formats-workspace">
-          <aside class="ext-sidebar" data-i18n-aria="ui-sources" aria-label="Source extensions">
-            <div class="ext-search-wrap">
-              <svg class="search-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="7" cy="7" r="4.5" />
-                <path d="M10.5 10.5L14 14" />
-              </svg>
-              <input id="ext-search" class="ext-search" type="search" placeholder=".webp, png, pdf..." data-i18n-aria="ui-filter" aria-label="Filter extensions" autocomplete="off" spellcheck="false" />
-            </div>
-            <div id="ext-list" class="ext-list" role="listbox" data-i18n-aria="ui-extensions" aria-label="Extensions"></div>
-          </aside>
-
-          <div class="targets-pane">
-            <div class="targets-toolbar">
-              <div class="selected-ext-meta">
-                <span id="selected-ext-badge" class="ext-title-chip">.webp</span>
-                <div id="selected-ext-actions" class="action-chips" data-i18n-aria="ui-actions" aria-label="Built-in actions"></div>
-              </div>
-              <button type="button" id="reset-ext-btn" class="btn btn-ghost btn-sm" data-i18n="ui-reset-extension">Reset order</button>
-            </div>
-
-            <ul id="target-list" class="target-list" data-i18n-aria="ui-targets" aria-label="Target formats"></ul>
-          </div>
-        </div>
-      </section>
-    </main>
+      </main>
+    </div>
 
     <footer class="app-footer">
       <div id="status-banner" class="status-banner" role="status" aria-live="polite" data-tone="idle">
@@ -257,6 +379,8 @@
     </footer>
   </div>
 
+  <script src="updates.js" defer></script>
+  <script src="activity.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>

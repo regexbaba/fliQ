@@ -18,8 +18,12 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
     window.writes = [];
     window.__TAURI__ = { core: { invoke: async (command, args) => {
       switch (command) {
+        case "update_state":
+          return { current: "0.2.0", automatic: false, canInstall: false, due: false };
         case "get_state":
           return { defaults, config: saved, usage: { webp: { jpg: 5 } }, platform: "windows" };
+        case "dependency_status":
+          return [];
         case "preview_language":
           return { "ui-title": args.language === "tr" ? "fliQ Ayarları" : "fliQ Settings" };
         case "clear_usage":
@@ -40,6 +44,8 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   const row = target => page.locator('[data-target="' + target + '"]');
   const order = () => page.locator(".target-row").evaluateAll(nodes => nodes.map(n => n.dataset.target));
   await row("png").waitFor();
+  assert.equal(await page.locator("#performance-mode").inputValue(), "balanced");
+  await page.locator("#performance-mode").selectOption("eco");
   await page.locator("#profile-add").click();
   const profile = page.locator(".profile-row");
   await profile.locator('[name="name"]').fill("Çeşme & Web");
@@ -69,6 +75,7 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   }), true);
   await page.locator('[data-lang="tr"]').click();
   assert.equal(await page.title(), "fliQ Ayarları");
+  assert.equal(await page.locator("#platform-badge").innerText(), "WINDOWS");
   await page.evaluate(() => { window.failReset = true; });
   await page.locator("#clear-usage-btn").click();
   assert.equal(await page.locator("#status-text").textContent(), "Reset failed");
@@ -102,6 +109,7 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   await profile.locator("button").click();
   await page.locator("#save-btn").click();
   assert.deepEqual(await page.evaluate(() => window.writes.at(-1).profiles), []);
+  assert.equal(writes[0].performance_mode, "eco");
   assert.equal(writes[0].resize, "800x600");
   assert.equal(writes[0].target_kb, 500);
   assert.equal(writes[0].video_quality, "high");
@@ -113,4 +121,189 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   assert.equal(writes[0].jpeg_quality, 89);
   assert.equal(writes[0].notifications, false);
   assert.deepEqual(errors, []);
+});
+
+test("optional tools verify on demand, recover from failures and keep drafts", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 720, height: 560 }, colorScheme: "dark" });
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(defaults => {
+    window.calls = [];
+    window.__TAURI__ = { core: { invoke: async (command, args) => {
+      if (command === "update_state") return { current: "0.2.0", automatic: false };
+      window.calls.push([command, args]);
+      if (command === "get_state") return { defaults, config: { jpeg_quality: 90 }, platform: "windows" };
+      if (command === "dependency_status") {
+        if (window.offline) throw "failed";
+        return [
+          { id: "ffmpeg", status: window.installed ? "ready" : "missing", path: "C:/şehir/" + "a".repeat(90) },
+          { id: "pdfium", status: "invalid", path: "C:/<broken>" }
+        ];
+      }
+      if (command === "install_dependency") {
+        if (window.failure) throw window.failure;
+        window.installed = true;
+      }
+    } } };
+  }, map);
+  await page.goto(pathToFileURL(resolve(__dirname, "../fliq-settings/ui/index.html")).href);
+  const install = page.locator("#install-ffmpeg");
+  const notice = page.locator("#dependencies [role=status]");
+  await install.waitFor();
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    const mark = page.locator(".brand > svg.brand-mark");
+    assert.deepEqual(await mark.evaluate(el => {
+      const style = getComputedStyle(el);
+      return [style.backgroundColor, style.boxShadow, style.borderRadius];
+    }), ["rgba(0, 0, 0, 0)", "none", "0px"]);
+  }
+  assert.equal(await page.locator("#install-pdfium").isVisible(), false);
+  assert.equal(await page.locator("#dep-pdfium code").textContent(), "C:/<broken>");
+  assert.deepEqual(await page.evaluate(() => window.calls.map(c => c[0])), ["get_state", "dependency_status"]);
+  await page.locator("#jpeg-quality").press("ArrowLeft");
+  await page.locator("#dep-ffmpeg summary").click();
+  assert.ok(await page.locator("#app-main").evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.evaluate(() => { window.failure = "cancelled"; });
+  await install.click();
+  assert.match(await notice.textContent(), /cancelled/);
+  await page.evaluate(() => { window.failure = "network"; });
+  await install.click();
+  assert.match(await notice.textContent(), /failed/);
+  await page.evaluate(() => { window.failure = null; });
+  await install.click();
+  await page.locator('#dep-ffmpeg[data-status="ready"]').waitFor();
+  assert.equal(await install.isVisible(), false);
+  await page.evaluate(() => { window.offline = true; });
+  await page.locator("#dep-refresh").click();
+  assert.match(await notice.textContent(), /Could not check/);
+  await page.evaluate(() => { window.offline = false; });
+  await page.locator("#dep-refresh").click();
+  assert.equal(await page.locator("#dep-ffmpeg .dep-status").textContent(), "Verified");
+  assert.equal(await page.locator("#jpeg-quality").inputValue(), "89");
+  const calls = await page.evaluate(() => window.calls);
+  assert.deepEqual(calls.filter(([c]) => c === "install_dependency").map(c => c[1].id), Array(3).fill("ffmpeg"));
+  assert.ok(!calls.some(([c]) => c === "save_config"));
+});
+
+test("operation center polls visible batches, preserves confirmation and keeps running work", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 720, height: 560 }, reducedMotion: "reduce" });
+  page.setDefaultTimeout(6000);
+  await page.addInitScript(defaults => {
+    window.polls = 0;
+    window.__TAURI__ = { core: { invoke: async command => {
+      if (command === "get_state") return { defaults, config: { language: "en" }, platform: "windows" };
+      if (command === "update_state") return { current: "0.2.0", automatic: false };
+      if (command === "dependency_status") return [];
+      if (command === "preview_language") return { "ui-activity-title": "İşlem merkezi" };
+      if (command === "activity_clear") { window.cleared = true; return; }
+      if (command !== "activity_list") throw new Error(command);
+      window.polls++;
+      const active = { id: "a", status: "running", started: Date.now(), total: 4,
+        done: window.advanced ? 2 : 1, failed: 1, skipped: 0, entries: [
+          { id: "0", name: "<img src=x>.webp", status: "failed", canUndo: false, detail: "error" }
+        ] };
+      return window.cleared ? [active] : [active, {
+        id: "b", status: "completed", started: Date.now(), total: 1, done: 1,
+        failed: 0, skipped: 0, entries: [
+          { id: "0", name: "sample.webp", status: "completed", canUndo: true, detail: "sample.png" }
+        ]
+      }];
+    } } };
+  }, map);
+  await page.goto(pathToFileURL(resolve(__dirname, "../fliq-settings/ui/index.html")).href);
+  await page.locator('[data-lang="tr"]').click();
+  await page.locator('a[href="#activity"]').click();
+  await page.locator(".activity-batch").first().waitFor();
+  assert.equal(await page.locator("#activity-title").textContent(), "İşlem merkezi");
+  assert.equal(await page.locator("#activity img").count(), 0);
+  const previous = page.locator(".activity-batch").last();
+  await previous.locator("summary").click();
+  await previous.locator(".activity-undo").click();
+  await page.evaluate(() => { window.advanced = true; });
+  await page.locator('.activity-progress[value="2"]').waitFor();
+  assert.ok(await previous.locator(".activity-confirm").isVisible());
+  await previous.locator(".activity-confirm").press("Escape");
+  await page.locator("#activity-clear").click();
+  await page.waitForFunction(() => document.querySelectorAll(".activity-batch").length === 1);
+  assert.ok(await page.locator("#activity-clear").isDisabled());
+  assert.ok(await page.locator("#app-main").evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.locator('a[href="#section-behavior"]').click();
+  await page.waitForFunction(() => document.querySelector("#activity").getBoundingClientRect().top > innerHeight);
+  const count = await page.evaluate(() => window.polls);
+  await new Promise(resolve => setTimeout(resolve, 1300));
+  assert.equal(await page.evaluate(() => window.polls), count);
+});
+
+test("updates respect opt-in, channels supplied by Rust, manual installs and confirmation", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  for (const mode of ["manual", "automatic", "cached"]) {
+    const page = await browser.newPage({ viewport: { width: 720, height: 560 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(6000);
+    await page.addInitScript(({ defaults, mode }) => {
+      const preferences = { current: "1.0.0", automatic: mode !== "manual",
+        canInstall: mode === "automatic", due: mode !== "cached",
+        available: mode === "cached" ? "1.1.0" : null };
+      window.calls = [];
+      window.__TAURI__ = { core: { invoke: async (command, args) => {
+        window.calls.push([command, args]);
+        switch (command) {
+          case "get_state": return { defaults, config: { language: "en", jpeg_quality: 90 }, platform: "windows" };
+          case "dependency_status": case "activity_list": return [];
+          case "update_state": return preferences;
+          case "update_auto":
+            if (window.failSave) throw "error";
+            preferences.automatic = args.enabled;
+            return preferences;
+          case "update_check":
+            if (window.offline) throw "offline";
+            return "1.1.0";
+          case "update_install": case "update_release": return;
+          default: throw new Error(command);
+        }
+      } } };
+    }, { defaults: map, mode });
+    await page.goto(pathToFileURL(resolve(__dirname, "../fliq-settings/ui/index.html")).href);
+    await page.locator("#jpeg-quality").press("ArrowLeft");
+    await page.locator('a[href="#updates"]').click();
+    await page.locator("#update-check:enabled").waitFor();
+    const calls = name => page.evaluate(n => window.calls.filter(([cmd]) => cmd === n), name);
+    assert.equal((await calls("update_check")).length, mode === "automatic" ? 1 : 0);
+    if (mode === "manual") {
+      await page.evaluate(() => { window.failSave = true; });
+      await page.locator('label[for="update-auto"]').click();
+      assert.equal(await page.locator("#update-auto").isChecked(), false);
+      await page.evaluate(() => { window.failSave = false; window.offline = true; });
+      await page.locator('label[for="update-auto"]').click();
+      assert.equal(await page.locator("#update-auto").isChecked(), true);
+      await page.locator("#update-check").click();
+      await page.locator(".updates-status[data-tone=error]").waitFor();
+      await page.evaluate(() => { window.offline = false; });
+      await page.locator("#update-check").click();
+    }
+    assert.equal(await page.locator(".updates-next-version").textContent(), "1.1.0");
+    assert.equal(await page.locator("#update-install").isVisible(), mode === "automatic");
+    if (mode === "automatic") {
+      await page.locator("#update-install").click();
+      await page.locator("#update-confirm").press("Escape");
+      assert.equal((await calls("update_install")).length, 0);
+      await page.locator("#update-install").click();
+      await page.locator("#update-confirm").click();
+      assert.deepEqual(await calls("update_install"), [["update_install", { version: "1.1.0" }]]);
+      await page.locator('.updates-status[data-tone="success"]').waitFor();
+    } else {
+      await page.locator(".updates-manual").waitFor();
+      await page.locator("#update-release").click();
+      assert.equal((await calls("update_release")).length, 1);
+      assert.equal((await calls("update_install")).length, 0);
+    }
+    assert.equal(await page.locator("#jpeg-quality").inputValue(), "89");
+    assert.equal((await calls("save_config")).length, 0);
+    assert.ok(await page.locator("#app-main").evaluate(el => el.scrollWidth <= el.clientWidth));
+    await page.close();
+  }
 });

@@ -94,6 +94,41 @@ fn consent(windowed: bool, label: &str) -> Result<bool> {
 }
 
 fn install(root: &Path, spec: &Spec, windowed: bool, label: &str) -> Result<Pack> {
+    install_with(root, spec, |system, archive| {
+        if !consent(windowed, label)? {
+            return Err(FliqError::Cancelled);
+        }
+        let status = hidden(&system.join("curl.exe"))
+            .args([
+                "-q",
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--proto",
+                "=https",
+                "--max-time",
+                "600",
+                "--output",
+            ])
+            .arg(archive)
+            .arg(&spec.url)
+            .status()?;
+        if !status.success() {
+            return Err(FliqError::Media(format!(
+                "Component download failed ({status})"
+            )));
+        }
+        Ok(())
+    })
+}
+
+// Keep the lock, integrity checks and publication identical for every download.
+fn install_with(
+    root: &Path,
+    spec: &Spec,
+    download: impl FnOnce(&Path, &Path) -> Result<()>,
+) -> Result<Pack> {
     fs::create_dir_all(root)?;
     let lock = File::options()
         .create(true)
@@ -106,34 +141,11 @@ fn install(root: &Path, spec: &Spec, windowed: bool, label: &str) -> Result<Pack
     if dest.try_exists()? {
         return verify(&dest, spec);
     }
-    if !consent(windowed, label)? {
-        return Err(FliqError::Cancelled);
-    }
     let temp = tempfile::tempdir_in(root)?;
     let archive = temp.path().join("pack.zip");
     let system =
         PathBuf::from(env::var_os("SystemRoot").ok_or(FliqError::WindowsOnly)?).join("System32");
-    let status = hidden(&system.join("curl.exe"))
-        .args([
-            "-q",
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--location",
-            "--proto",
-            "=https",
-            "--max-time",
-            "600",
-            "--output",
-        ])
-        .arg(&archive)
-        .arg(&spec.url)
-        .status()?;
-    if !status.success() {
-        return Err(FliqError::Media(format!(
-            "Component download failed ({status})"
-        )));
-    }
+    download(&system, &archive)?;
     let _archive_guard = checked(&archive, &spec.sha256)?;
     let status = hidden(&system.join("tar.exe"))
         .arg("-xf")
@@ -166,17 +178,84 @@ fn install(root: &Path, spec: &Spec, windowed: bool, label: &str) -> Result<Pack
     verify(&dest, spec)
 }
 
+#[derive(serde::Serialize)]
+pub struct DependencyStatus {
+    id: &'static str,
+    path: PathBuf,
+    status: &'static str,
+}
+
+struct Component {
+    id: &'static str,
+    spec: Spec,
+    label: &'static str,
+}
+
+fn components() -> Result<[Component; 2]> {
+    let map: Map = serde_json::from_str(include_str!("../../assets/formats.json"))?;
+    Ok([
+        Component {
+            id: "ffmpeg",
+            spec: map.ffmpeg,
+            label: "Video pack needed (~80 MB)",
+        },
+        Component {
+            id: "pdfium",
+            spec: map.pdfium,
+            label: "PDF renderer needed (~4 MB)",
+        },
+    ])
+}
+
+fn local_root() -> Result<PathBuf> {
+    env::var_os("LOCALAPPDATA")
+        .map(|base| PathBuf::from(base).join("fliQ"))
+        .ok_or_else(|| FliqError::Media("Missing LOCALAPPDATA".into()))
+}
+
+impl Component {
+    fn inspect(&self, base: &Path) -> DependencyStatus {
+        let path = base.join(self.id).join(&self.spec.sha256);
+        let status = match path.try_exists() {
+            Ok(false) => "missing",
+            Ok(true) if verify(&path, &self.spec).is_ok() => "ready",
+            _ => "invalid",
+        };
+        DependencyStatus {
+            id: self.id,
+            path,
+            status,
+        }
+    }
+}
+
+/// Check installed files without prompting, downloading or creating folders.
+pub fn dependency_status() -> Result<[DependencyStatus; 2]> {
+    let base = local_root()?;
+    Ok(components()?.map(|component| component.inspect(&base)))
+}
+
+fn load_component(id: &str, windowed: bool) -> Result<Pack> {
+    let component = components()?
+        .into_iter()
+        .find(|c| c.id == id)
+        .ok_or_else(|| FliqError::InvalidMap("Unknown dependency".into()))?;
+    install(
+        &local_root()?.join(component.id),
+        &component.spec,
+        windowed,
+        component.label,
+    )
+}
+
+/// Settings must allow a retry after a declined or failed download.
+pub fn install_dependency(id: &str) -> Result<()> {
+    load_component(id, true).map(drop)
+}
+
 pub(super) fn get(windowed: bool) -> Result<&'static Pack> {
     static PACK: OnceLock<Result<Pack>> = OnceLock::new();
-    match PACK.get_or_init(|| {
-        let root = PathBuf::from(
-            env::var_os("LOCALAPPDATA")
-                .ok_or_else(|| FliqError::Media("Missing LOCALAPPDATA".into()))?,
-        )
-        .join("fliQ/ffmpeg");
-        let map: Map = serde_json::from_str(include_str!("../../assets/formats.json"))?;
-        install(&root, &map.ffmpeg, windowed, "Video pack needed (~80 MB)")
-    }) {
+    match PACK.get_or_init(|| load_component("ffmpeg", windowed)) {
         Ok(pack) => Ok(pack),
         Err(FliqError::Cancelled) => Err(FliqError::Cancelled),
         Err(err) => Err(FliqError::Media(err.to_string())),
@@ -191,13 +270,7 @@ pub(crate) fn pdfium_path(windowed: bool) -> Result<PathBuf> {
     if let Some(pack) = cached.as_ref() {
         return Ok(pack.bin.join("pdfium.dll"));
     }
-    let root = PathBuf::from(
-        env::var_os("LOCALAPPDATA")
-            .ok_or_else(|| FliqError::Document("Missing LOCALAPPDATA".into()))?,
-    )
-    .join("fliQ/pdfium");
-    let map: Map = serde_json::from_str(include_str!("../../assets/formats.json"))?;
-    match install(&root, &map.pdfium, windowed, "PDF renderer needed (~4 MB)") {
+    match load_component("pdfium", windowed) {
         Ok(pack) => {
             let path = pack.bin.join("pdfium.dll");
             *cached = Some(pack);
@@ -211,6 +284,97 @@ pub(crate) fn pdfium_path(windowed: bool) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_checks_are_read_only_and_reject_unlisted_tools() {
+        let temp = tempfile::tempdir().unwrap();
+        let [mut tool, pdf] = components().unwrap();
+        assert_eq!(pdf.id, "pdfium");
+        assert_eq!(tool.id, "ffmpeg");
+        tool.spec.files =
+            BTreeMap::from([("tool.exe".into(), format!("{:x}", Sha256::digest(b"ok")))]);
+        let missing = tool.inspect(temp.path());
+        assert_eq!(missing.status, "missing");
+        assert!(!temp.path().join(tool.id).exists());
+        fs::create_dir_all(&missing.path).unwrap();
+        let file = missing.path.join("tool.exe");
+        fs::write(&file, b"ok").unwrap();
+        assert_eq!(tool.inspect(temp.path()).status, "ready");
+        fs::write(&file, b"tampered").unwrap();
+        assert_eq!(tool.inspect(temp.path()).status, "invalid");
+        assert!(install(&temp.path().join(tool.id), &tool.spec, false, "").is_err());
+        assert_eq!(fs::read(file).unwrap(), b"tampered");
+        assert!(matches!(
+            install_dependency("../ffmpeg"),
+            Err(FliqError::InvalidMap(_))
+        ));
+    }
+
+    #[test]
+    fn offline_install_retries_and_publishes_only_verified_files() {
+        for mut tool in components().unwrap() {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().join(tool.id);
+            let (archive_name, folder, filename) = match tool.id {
+                "ffmpeg" => ("sample.zip", "sample", "ffmpeg.exe"),
+                "pdfium" => ("sample.tgz", "bin", "pdfium.dll"),
+                _ => unreachable!(),
+            };
+            let bin = temp.path().join(folder);
+            let bin = if folder == "bin" {
+                bin
+            } else {
+                bin.join("bin")
+            };
+            fs::create_dir_all(&bin).unwrap();
+            fs::write(bin.join(filename), b"fixture").unwrap();
+            fs::write(bin.join("extra.txt"), b"not shipped").unwrap();
+            let archive = temp.path().join(archive_name);
+            let tar = PathBuf::from(env::var_os("SystemRoot").unwrap()).join("System32/tar.exe");
+            assert!(hidden(&tar)
+                .current_dir(temp.path())
+                .args(["-acf", archive_name, folder])
+                .status()
+                .unwrap()
+                .success());
+            tool.spec.url = format!("https://example.invalid/{archive_name}");
+            tool.spec.sha256 = format!("{:x}", Sha256::digest(fs::read(&archive).unwrap()));
+            tool.spec.files =
+                BTreeMap::from([(filename.into(), format!("{:x}", Sha256::digest(b"fixture")))]);
+            let dest = root.join(&tool.spec.sha256);
+
+            assert!(matches!(
+                install_with(&root, &tool.spec, |_, _| Err(FliqError::Cancelled)),
+                Err(FliqError::Cancelled)
+            ));
+            assert!(install_with(&root, &tool.spec, |_, path| Ok(fs::write(
+                path, b"corrupt"
+            )?))
+            .is_err());
+            assert!(!dest.exists());
+            let copy = |_: &Path, path: &Path| -> Result<()> {
+                fs::copy(&archive, path)?;
+                Ok(())
+            };
+            let expected = tool
+                .spec
+                .files
+                .insert(filename.into(), "0".repeat(64))
+                .unwrap();
+            assert!(install_with(&root, &tool.spec, copy).is_err());
+            assert!(!dest.exists());
+            tool.spec.files.insert(filename.into(), expected);
+            drop(install_with(&root, &tool.spec, copy).unwrap());
+            assert_eq!(tool.inspect(temp.path()).status, "ready");
+            assert!(!dest.join("extra.txt").exists());
+            drop(
+                install_with(&root, &tool.spec, |_, _| {
+                    panic!("cache hit must not download")
+                })
+                .unwrap(),
+            );
+        }
+    }
+
     #[test]
     fn pin_and_cache_integrity() {
         let map = serde_json::from_str::<Map>(include_str!("../../assets/formats.json")).unwrap();

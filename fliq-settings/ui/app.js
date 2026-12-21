@@ -24,6 +24,57 @@
     "ui-jpeg-quality": "JPEG quality",
     "ui-webp-quality": "WebP quality",
     "ui-webp-lossless": "Lossless WebP",
+    "ui-nav-behavior": "General",
+    "ui-nav-quality": "Quality",
+    "ui-nav-formats": "Formats",
+    "ui-update-title": "Updates",
+    "ui-update-current": "Current version",
+    "ui-update-auto": "Check automatically",
+    "ui-update-hint": "Check GitHub when Settings opens, at most once a day. This preference is saved immediately.",
+    "ui-update-check": "Check now",
+    "ui-update-checking": "Checking for updates…",
+    "ui-update-latest": "You’re up to date.",
+    "ui-update-available": "New version",
+    "ui-update-install": "Update",
+    "ui-update-confirm": "Download and run setup",
+    "ui-update-cancel": "Cancel",
+    "ui-update-installing": "Downloading and verifying the installer…",
+    "ui-update-error": "Update failed. Check your connection or visit Releases.",
+    "ui-update-manual": "Use Releases to update this installation manually.",
+    "ui-update-launched": "Setup started. Save your edits and close Settings.",
+    "ui-update-release": "Releases ↗",
+    "ui-activity-title": "Operation center",
+    "ui-activity-refresh": "Refresh",
+    "ui-activity-empty": "No recent Explorer operations.",
+    "ui-activity-running": "In progress",
+    "ui-activity-completed": "Completed",
+    "ui-activity-failed": "Failed",
+    "ui-activity-skipped": "Skipped",
+    "ui-activity-interrupted": "Interrupted",
+    "ui-activity-undo": "Undo",
+    "ui-activity-confirm": "Keep as .fliq-undo",
+    "ui-activity-cancel": "Cancel",
+    "ui-activity-undone": "Undone",
+    "ui-activity-error": "Could not update operation history. Try again.",
+    "ui-activity-changed": "Cannot undo. Check whether the output changed, is in use, or already has a backup.",
+    "ui-activity-clear": "Clear history",
+    "ui-activity-progress": "Progress",
+    "ui-activity-hint": "Undo renames the output with a .fliq-undo extension in the same folder. Originals stay unchanged.",
+    "ui-dep-tools": "Optional tools",
+    "ui-dep-refresh": "Check again",
+    "ui-dep-ffmpeg": "Video and audio conversion, video compression",
+    "ui-dep-pdfium": "Render, merge, split and extract PDF pages",
+    "ui-dep-ready": "Verified",
+    "ui-dep-missing": "Not installed",
+    "ui-dep-invalid": "Verification failed",
+    "ui-dep-repair": "Check folder permissions and move the damaged folder aside, then check again.",
+    "ui-dep-location": "Installation folder",
+    "ui-dep-install": "Install",
+    "ui-dep-checking": "Checking local files…",
+    "ui-dep-installing": "Approve the Windows notification to start the download. Please wait while the tool installs.",
+    "ui-dep-cancelled": "Installation cancelled.",
+    "ui-dep-failed": "Installation failed. Check Windows notifications, network access and folder permissions, then try again.",
+    "ui-dep-unavailable": "Could not check local files. Try again.",
     "ui-media-tools": "Video & PDF",
     "ui-video-quality": "Video quality",
     "ui-small": "Small file",
@@ -54,8 +105,13 @@
     "ui-target-hint": "1,000 KB = 1 MB. May reduce resolution.",
     "ui-invalid-size": "Enter 1–100% or a box up to 65535x65535, and 1–1000000 KB.",
     "ui-compress-jpeg-quality": "Compress JPEG quality",
+    "ui-performance-mode": "Resource usage",
+    "ui-mode-eco": "Eco",
+    "ui-mode-balanced": "Balanced",
+    "ui-mode-performance": "Performance",
+    "ui-mode-hint": "Controls concurrency and video threads. Performance tries GPU encoding first for video compression.",
     "ui-max-threads": "Max threads",
-    "ui-max-threads-hint": "0 uses all available CPU cores",
+    "ui-max-threads-hint": "0 lets the resource profile choose the limit",
     "ui-section-behavior": "Behavior & Language",
     "ui-notifications": "Desktop notifications",
     "ui-adaptive-ordering": "Adaptive ordering",
@@ -81,10 +137,12 @@
   ];
 
   const PLATFORM_LABELS = {
-    windows: "Windows",
-    macos: "macOS",
-    linux: "Linux"
+    windows: "WINDOWS",
+    macos: "MACOS",
+    linux: "LINUX"
   };
+
+  const PERFORMANCE_MODES = new Set(["eco", "balanced", "performance"]);
 
   const state = {
     config: {
@@ -98,6 +156,7 @@
       pdf_pages: "1",
       target_kb: 1000,
       compress_jpeg_quality: 82,
+      performance_mode: "balanced",
       max_threads: 0,
       notifications: true,
       language: "en",
@@ -136,6 +195,7 @@
     targetKb: document.getElementById("target-kb"),
     compressJpegQuality: document.getElementById("compress-jpeg-quality"),
     compressJpegQualityValue: document.getElementById("compress-jpeg-quality-value"),
+    performanceMode: document.getElementById("performance-mode"),
     maxThreads: document.getElementById("max-threads"),
     notifications: document.getElementById("notifications"),
     adaptiveOrdering: document.getElementById("adaptive-ordering"),
@@ -200,6 +260,10 @@
     const parsed = Number.parseInt(String(val), 10);
     if (!Number.isFinite(parsed)) return fallback;
     return Math.min(max, Math.max(min, parsed));
+  }
+
+  function normalizePerformanceMode(mode) {
+    return PERFORMANCE_MODES.has(mode) ? mode : "balanced";
   }
 
   function arraysEqual(a, b) {
@@ -338,6 +402,7 @@
       pdf_pages: pages,
       target_kb: Number(state.config.target_kb),
       compress_jpeg_quality: clampInt(state.config.compress_jpeg_quality, 1, 100, 82),
+      performance_mode: normalizePerformanceMode(state.config.performance_mode),
       max_threads: clampInt(state.config.max_threads, 0, 64, 0),
       notifications: Boolean(state.config.notifications),
       language: state.config.language || "en",
@@ -372,6 +437,7 @@
       state.config = {
         ...state.config,
         ...payload.config,
+        performance_mode: normalizePerformanceMode(payload.config.performance_mode ?? state.config.performance_mode),
         profiles: payload.config.profiles || [],
         formats: payload.config.formats ? { ...payload.config.formats } : {}
       };
@@ -422,6 +488,7 @@
     el.compressJpegQuality.value = String(state.config.compress_jpeg_quality);
     el.compressJpegQualityValue.textContent = String(state.config.compress_jpeg_quality);
 
+    el.performanceMode.value = normalizePerformanceMode(state.config.performance_mode);
     el.maxThreads.value = String(state.config.max_threads);
     el.notifications.checked = Boolean(state.config.notifications);
     el.adaptiveOrdering.checked = Boolean(state.config.adaptive_ordering);
@@ -762,6 +829,8 @@
   function renderAll() {
     renderProfiles();
     applyTranslations();
+    document.getElementById("updates").dispatchEvent(new Event("updates-language"));
+    document.getElementById("activity").dispatchEvent(new Event("activity-language"));
     renderControls();
     renderExtensionList();
     renderTargetList();
@@ -865,6 +934,10 @@
     el.pdfPages.addEventListener("input", () => { state.config.pdf_pages = el.pdfPages.value; });
     el.targetKb.addEventListener("input", () => { state.config.target_kb = el.targetKb.value; });
 
+    el.performanceMode.addEventListener("change", () => {
+      state.config.performance_mode = normalizePerformanceMode(el.performanceMode.value);
+    });
+
     el.maxThreads.addEventListener("input", () => {
       if (el.maxThreads.value.trim() === "") return;
       state.config.max_threads = clampInt(el.maxThreads.value, 0, 64, state.config.max_threads);
@@ -940,12 +1013,103 @@
     });
   }
 
+  function initDependencies() {
+    const panel = document.getElementById("dependencies");
+    panel.hidden = state.platform !== "windows";
+    if (panel.hidden) return;
+    document.querySelector('a[href="#dependencies"]').hidden = false;
+
+    const tools = { ffmpeg: "FFmpeg", pdfium: "PDFium" };
+    panel.setAttribute("aria-labelledby", "dep-title");
+    panel.innerHTML = `
+      <div class="card-header">
+        <h2 id="dep-title" data-i18n="ui-dep-tools"></h2>
+        <button type="button" class="btn btn-secondary btn-sm" id="dep-refresh" data-i18n="ui-dep-refresh"></button>
+      </div>
+      <div class="card-body">
+        ${Object.entries(tools).map(([id, name]) => `
+          <div class="dep-row" id="dep-${id}">
+            <div>
+              <strong id="dep-name-${id}">${name}</strong>
+              <p data-i18n="ui-dep-${id}"></p>
+              <details hidden>
+                <summary data-i18n="ui-dep-location"></summary>
+                <code></code>
+              </details>
+              <p class="dep-repair" hidden data-i18n="ui-dep-repair"></p>
+            </div>
+            <span class="dep-status" aria-live="polite"></span>
+            <button hidden type="button" class="btn btn-secondary btn-sm" id="install-${id}"
+              aria-labelledby="install-${id} dep-name-${id}" data-i18n="ui-dep-install"></button>
+          </div>`).join("")}
+        <div role="status"></div>
+      </div>`;
+    const refresh = panel.querySelector("#dep-refresh");
+    const notice = panel.querySelector('[role="status"]');
+    function label(node, key) {
+      node.dataset.i18n = key ? "ui-dep-" + key : "";
+      node.textContent = key ? t(node.dataset.i18n) : "";
+    }
+
+    async function check(installId) {
+      if (refresh.disabled) return;
+      panel.querySelectorAll("button").forEach(btn => { btn.disabled = true; });
+      let result = "";
+      if (installId) {
+        label(notice, "installing");
+        try {
+          await callBackend("install_dependency", { id: installId });
+        } catch (err) {
+          result = String(err) === "cancelled" ? "cancelled" : "failed";
+        }
+      }
+      label(notice, "checking");
+      let items = [];
+      try {
+        items = await callBackend("dependency_status");
+      } catch {
+        result = "unavailable";
+      }
+      for (const id of Object.keys(tools)) {
+        const item = items.find(entry => entry.id === id);
+        const row = panel.querySelector("#dep-" + id);
+        const status = item?.status || "";
+        row.dataset.status = status;
+        label(row.querySelector(".dep-status"), status);
+        row.querySelector("button").hidden = status !== "missing";
+        row.querySelector("details").hidden = !item?.path;
+        row.querySelector("code").textContent = item?.path || "";
+        row.querySelector(".dep-repair").hidden = status !== "invalid";
+      }
+      label(notice, result);
+      panel.querySelectorAll("button").forEach(btn => { btn.disabled = false; });
+    }
+
+    refresh.addEventListener("click", () => check());
+    for (const id of Object.keys(tools)) {
+      panel.querySelector("#install-" + id).addEventListener("click", () => check(id));
+    }
+    applyTranslations();
+    check();
+  }
+
   async function init() {
     setBusy(true);
     bindEvents();
     try {
       const initialState = await callBackend("get_state");
       applyBackendState(initialState, true);
+      initDependencies();
+      if (state.platform === "windows") {
+        const activity = document.getElementById("activity");
+        activity.hidden = false;
+        document.querySelector('a[href="#activity"]').hidden = false;
+        window.initActivity(activity, callBackend, t);
+        const updates = document.getElementById("updates");
+        updates.hidden = false;
+        document.querySelector('a[href="#updates"]').hidden = false;
+        window.initUpdates(updates, callBackend, t);
+      }
       setBusy(false);
       setStatus("idle", "");
     } catch (err) {

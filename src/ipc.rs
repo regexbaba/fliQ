@@ -129,6 +129,26 @@ struct Completion {
     index: usize,
     task: Task,
     result: Result<RunOutput>,
+    published: Option<crate::activity::Published>,
+}
+
+fn execute(task: &Task, notifications: bool) -> Result<RunOutput> {
+    if task.group.is_empty() {
+        return task.to.run(&task.file, &task.opts, Some(notifications));
+    }
+    let _reservation = crate::resources::Reservation::exclusive();
+    let mut files = task.group.clone();
+    let output = if task.to == crate::convert::Operation::Action(crate::convert::Action::MergePdf) {
+        files.sort();
+        crate::documents::edit::merge(&files, true)?
+    } else {
+        crate::documents::combine(files)?
+    };
+    Ok(RunOutput {
+        output,
+        remux: false,
+        source: None,
+    })
 }
 
 async fn serve(
@@ -146,6 +166,7 @@ async fn serve(
     let mut clients = JoinSet::new();
     let (tx, mut rx) = mpsc::unbounded_channel::<Completion>();
     let mut active = None::<Batch>;
+    let mut recorder = None::<crate::activity::Recorder>;
     let mut status = ExitCode::SUCCESS;
     loop {
         let deadline = queue.deadline();
@@ -172,6 +193,9 @@ async fn serve(
                 queue.touch(start.elapsed());
             }
             Some(done) = rx.recv(), if active.is_some() => {
+                if let Some(history) = &mut recorder {
+                    history.record(done.index, &done.task, &done.result, done.published);
+                }
                 match &done.result {
                     Err(_) => status = ExitCode::FAILURE,
                     Ok(outcome) if done.task.group.is_empty() => {
@@ -186,6 +210,7 @@ async fn serve(
                     batch.record(done.index, &done.task, result);
                     if batch.complete() {
                         batch.summarize();
+                        recorder = None;
                         active = None;
                         queue.finish(start.elapsed());
                         // One read and atomic write per batch, from the single queue server.
@@ -198,28 +223,20 @@ async fn serve(
                     return Ok(status);
                 }
                 if let Some(tasks) = queue.start(start.elapsed()) {
+                    recorder = crate::activity::Recorder::start(tasks.len())
+                        .inspect_err(|e| log::report(&format!("Activity: {e}"))).ok();
                     active = Some(Batch::new(tasks.len(), notifications));
                     for (index, task) in tasks.into_iter().enumerate() {
                         let tx = tx.clone();
+                        let track = recorder.is_some() && index < crate::activity::DETAILS;
                         pool.spawn(move || {
-                            let result = if !task.group.is_empty() {
-                                let result=if task.to==crate::convert::Operation::Action(crate::convert::Action::MergePdf){
-                                    let mut files=task.group.clone();
-                                    files.sort();
-                                    crate::documents::edit::merge(&files,true)
-                                }else{crate::documents::combine(task.group.clone())};
-                                result.map(|output| {
-                                    RunOutput {
-                                        output,
-                                        remux: false,
-                                        source: None,
-                                    }
-                                })
+                            let (result, published) = if track {
+                                crate::activity::track(|| execute(&task, notifications))
                             } else {
-                                task.to
-                                    .run(&task.file, &task.opts, Some(notifications))
+                                (execute(&task, notifications), None)
                             };
                             let _ = tx.send(Completion {
+                                published,
                                 index,
                                 task,
                                 result,
