@@ -75,6 +75,21 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   }), true);
   await page.locator('[data-lang="tr"]').click();
   assert.equal(await page.title(), "fliQ Ayarları");
+  assert.equal(await page.locator("html").getAttribute("lang"), "tr");
+  assert.equal(await row("ico").locator(".target-badge").innerText(), "ICO");
+  assert.equal(await row("gif").locator(".target-badge").innerText(), "GIF");
+  const search = page.locator("#ext-search");
+  for (const query of [".İCO", "ICO", "ıco", "GİF"]) {
+    await search.fill(query);
+    const ext = query === "GİF" ? "gif" : "ico";
+    await page.locator(`.ext-item[data-ext="${ext}"]`).click();
+    assert.equal(await page.locator("#selected-ext-badge").innerText(), "." + ext.toUpperCase());
+  }
+  await search.fill("");
+  await page.locator('.ext-item[data-ext="webp"]').click();
+  await page.locator('[data-lang="en"]').click();
+  assert.equal(await page.locator("html").getAttribute("lang"), "en");
+  await page.locator('[data-lang="tr"]').click();
   assert.equal(await page.locator("#platform-badge").innerText(), "WINDOWS");
   await page.evaluate(() => { window.failReset = true; });
   await page.locator("#clear-usage-btn").click();
@@ -151,14 +166,21 @@ test("optional tools verify on demand, recover from failures and keep drafts", a
   const install = page.locator("#install-ffmpeg");
   const notice = page.locator("#dependencies [role=status]");
   await install.waitFor();
+  const themes = [];
   for (const colorScheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme });
+    themes.push(await page.locator("body").evaluate(el => {
+      const style = getComputedStyle(el);
+      return [style.backgroundColor, style.color];
+    }));
     const mark = page.locator(".brand > svg.brand-mark");
     assert.deepEqual(await mark.evaluate(el => {
       const style = getComputedStyle(el);
       return [style.backgroundColor, style.boxShadow, style.borderRadius];
     }), ["rgba(0, 0, 0, 0)", "none", "0px"]);
   }
+  assert.notEqual(themes[0][0], themes[1][0]);
+  assert.notEqual(themes[0][1], themes[1][1]);
   assert.equal(await page.locator("#install-pdfium").isVisible(), false);
   assert.equal(await page.locator("#dep-pdfium code").textContent(), "C:/<broken>");
   assert.deepEqual(await page.evaluate(() => window.calls.map(c => c[0])), ["get_state", "dependency_status"]);

@@ -15,21 +15,30 @@ fliQ works locally and saves each result next to the original. Convert images, v
 
 ## Install
 
-**Preview v0.2.0-preview.3** for Windows x64. Prefer the [stable v0.1.0 release](https://github.com/regexbaba/fliQ/releases/tag/v0.1.0) if you do not want to test preview features.
+**Public beta v0.3.0-beta.1** for Windows x64. Prefer the [stable v0.1.0 release](https://github.com/regexbaba/fliQ/releases/tag/v0.1.0) if you do not want to test beta features.
+
+### Test the Windows beta
+
+Try a conversion on copies of your files. On Windows 11, right-click a file and choose **Show more options → fliQ**. Check the output, try a batch and review the Operation center in Settings. Windows 10 feedback is especially welcome.
+
+[Share beta feedback](https://github.com/regexbaba/fliQ/issues/new?template=beta_feedback.yml) · [Report a bug](https://github.com/regexbaba/fliQ/issues/new?template=bug_report.yml) · [Request a feature](https://github.com/regexbaba/fliQ/issues/new?template=feature_request.yml)
+
+Reports are public. English and Turkish are welcome. Remove private information, file paths and usernames before posting. No files are required.
+
 
 Choose one installation method for Windows 10 or 11 x64.
 
 ### Installer
 
-Download [fliq-0.2.0-preview.3-setup-x64.exe](https://github.com/regexbaba/fliQ/releases/download/v0.2.0-preview.3/fliq-0.2.0-preview.3-setup-x64.exe). Setup installs for your user under `%LOCALAPPDATA%\Programs\fliQ` and registers the classic Explorer menu. Run a newer installer to upgrade in place.
+Download [fliq-0.3.0-beta.1-setup-x64.exe](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.1/fliq-0.3.0-beta.1-setup-x64.exe). Setup installs for your user under `%LOCALAPPDATA%\Programs\fliQ` and registers the classic Explorer menu. Run a newer installer to upgrade in place.
 
 ### Portable ZIP
 
-Extract [the portable ZIP](https://github.com/regexbaba/fliQ/releases/download/v0.2.0-preview.3/fliq-0.2.0-preview.3-portable-x64.zip) to a permanent folder. In that folder, run `.\fliq.exe register` from PowerShell. The CLI works without registration.
+Extract [the portable ZIP](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.1/fliq-0.3.0-beta.1-portable-x64.zip) to a permanent folder. In that folder, run `.\fliq.exe register` from PowerShell. The CLI works without registration.
 
 ### WinGet
 
-Use the installer or ZIP above for this preview. The stable package is pending submission to the community repository. Once it is listed, run:
+Use the installer or ZIP above for this beta. The stable package is pending submission to the community repository. Once it is listed, run:
 
 ```powershell
 winget install --id fliQ.fliQ --exact --scope user
@@ -37,17 +46,17 @@ winget install --id fliQ.fliQ --exact --scope user
 
 ### SmartScreen and download verification
 
-Version 0.2.0-preview.3 is unsigned. Microsoft Defender SmartScreen may warn about an unknown publisher. Download only from the [GitHub release](https://github.com/regexbaba/fliQ/releases/tag/v0.2.0-preview.3). Compare the output below with the matching entry in [SHA256SUMS.txt](https://github.com/regexbaba/fliQ/releases/download/v0.2.0-preview.3/SHA256SUMS.txt). Stop if the source or checksum differs.
+Version 0.3.0-beta.1 is unsigned. Microsoft Defender SmartScreen may warn about an unknown publisher. Download only from the [GitHub release](https://github.com/regexbaba/fliQ/releases/tag/v0.3.0-beta.1). Compare the output below with the matching entry in [SHA256SUMS.txt](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.1/SHA256SUMS.txt). Stop if the source or checksum differs.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\fliq-0.2.0-preview.3-setup-x64.exe
+Get-FileHash -Algorithm SHA256 .\fliq-0.3.0-beta.1-setup-x64.exe
 ```
 
 ### Checking for Windows updates
 
 Open **Settings → Updates → Check now** to check the public GitHub releases. **Check automatically** is off by default. When enabled, opening Settings checks at most once every 24 hours. The toggle takes effect immediately. The choice, last attempt and last available version are stored separately in `%APPDATA%\fliQ\updates.json`. A check sends the current version as part of the user agent. It sends no conversion history or file names.
 
-Stable builds look for newer stable versions. Preview builds can also see newer previews. Settings looks at the 30 most recent releases, ignores drafts and compares semantic versions. A dot on Updates indicates a newer version.
+Stable builds look for newer stable versions. Beta and preview builds also see newer prereleases. Settings looks at the 30 most recent releases, ignores drafts and compares semantic versions. A dot on Updates indicates a newer version.
 
 **Update** requires confirmation and launches the normal Windows setup wizard. The installer must match the expected release, size and GitHub SHA-256 digest. Both the installed Settings executable and the downloaded installer must have valid, timestamped Authenticode signatures from the same non-self-signed certificate. The installer must also carry the expected fliQ product name, description and version. Save your edits and close Settings when setup starts.
 
@@ -55,7 +64,7 @@ Portable and unsigned copies use the **Releases** link for manual upgrades. Use 
 
 ### Uninstall
 
-In **Settings → Apps**, select **fliQ → Uninstall**. You can choose whether to delete settings and logs separately. Both are kept by default and during silent removal.
+In **Settings → Apps**, select **fliQ → Uninstall**. You can separately remove settings including usage counts, operation history including undo records, and diagnostic logs. All three are kept by default and during silent removal. Removing history leaves converted files and recovery backups in place.
 For portable installations run `.\fliq.exe unregister` before deleting or moving the folder.
 
 ## Supported formats
@@ -95,7 +104,7 @@ Explorer offers these common targets. The CLI accepts every pair of the seven im
 
 ## Video and audio
 
-Video and audio support is available in this preview. Re-register the menu after a portable upgrade. Image jobs never need FFmpeg.
+Video and audio support is available in this beta. Re-register the menu after a portable upgrade. Image jobs never need FFmpeg.
 
 The first Explorer media job asks to download an optional ~80 MB [Win64 LGPL build](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45). Choose **Download** to proceed. If notifications are unavailable, run the CLI in a terminal and answer the prompt there. Declining or timing out keeps the pack uninstalled. The downloader uses Windows curl and tar. Downloads go to a staging directory in `%LOCALAPPDATA%\fliQ\ffmpeg`. The archive and runtime files must match the SHA-256 digests embedded from assets/formats.json. A changed cache is rejected. With fliQ closed, remove the affected hash directory and retry to download a clean copy.
 
@@ -112,7 +121,7 @@ The first Explorer media job asks to download an optional ~80 MB [Win64 LGPL bui
 
 **Fit video to size** accepts 1–10,000,000 decimal KB. The default is 25,000 KB (25 MB). It budgets for audio when present, measures the encoded file, and retries at lower bitrates up to three times. It skips inputs already within the limit. If the target cannot be met, no oversized `-fitted.mp4` copy is published.
 
-**Extract audio** creates an MP3 copy. The first video and audio streams are used. Additional tracks and subtitles are omitted. Compatible H.264 or HEVC video with AAC or no audio is copied into MP4 or MOV without re-encoding. The summary labels copied streams **remuxed (lossless)**. H.264 encoding tries NVIDIA, Intel, AMD and then OpenH264. GIF conversion creates a palette first and uses it in a second pass at up to 15 fps and 720 pixels wide.
+**Extract audio** creates an MP3 copy. The first video and audio streams are used. Additional tracks and subtitles are omitted. Compatible H.264 or HEVC video with AAC or no audio is copied into MP4 or MOV without re-encoding. The summary labels copied streams **remuxed (lossless)**. H.264 encoding tries NVIDIA, Intel, AMD and then OpenH264. The bundled OpenH264 encoder accepts up to 9,437,184 pixels per frame. An 8K source needs a compatible hardware encoder or a stream-copy path. fliQ does not reduce the resolution automatically. GIF conversion creates a palette first and uses it in a second pass at up to 15 fps and 720 pixels wide.
 
 After installing the video and PDFium packs, run `cargo test -p fliq --lib real_video_limit_and_collision -- --ignored` and `cargo test -p fliq --lib merge_split_and_extract -- --ignored` to verify size limits, media streams, page order and output collisions.
 
@@ -120,7 +129,7 @@ For Explorer jobs with notifications enabled, choose **Cancel** on the progress 
 
 ## Documents, HEIC and SVG
 
-Document, PDF, spreadsheet, SVG and HEIC support is available in this preview. Re-register the menu after a portable upgrade.
+Document, PDF, spreadsheet, SVG and HEIC support is available in this beta. Re-register the menu after a portable upgrade.
 
 - **Markdown** uses [Pandoc](https://pandoc.org/installing.html) with Lua support for HTML, DOCX and PDF. PDF export also needs a PDF engine such as Typst. fliQ uses Pandoc's sandbox and replaces image references with their descriptions before export. Raw markup and YAML metadata are disabled to prevent documents from supplying renderer instructions.
 - **Office documents** use [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/) in headless mode for DOCX, ODT, PPTX and XLSX to PDF. Each conversion uses a separate profile.
@@ -147,7 +156,7 @@ Document, PDF, spreadsheet, SVG and HEIC support is available in this preview. R
 
 ## Explorer menu
 
-**Windows 11 development builds** can show fliQ directly in the modern context menu with a signed identity package. See [Windows 11 shell setup and signing](docs/windows-11-shell.md). The preview installer and the portable registration command use the classic menu.
+**Windows 11 development builds** can show fliQ directly in the modern context menu with a signed identity package. See [Windows 11 shell setup and signing](docs/windows-11-shell.md). The beta installer and the portable registration command use the classic menu.
 
 
 Keep the converter and worker together. Run `fliq register` to enable the menu for the current user.
@@ -268,7 +277,7 @@ JPEG quality accepts 1–100 and WebP quality accepts 0–100. Set `max_threads`
 
 The conversion worker targets 600 MB (600,000,000 bytes) per process tree. Small JPEG and PNG conversions to JPEG, PNG or WebP can share up to four slots (128 MiB estimated per slot, at least one). Larger inputs, media, PDF and other actions run individually. Separate CLI invocations have independent budgets.
 
-On Windows, fliQ normally requests one decoder thread. NVIDIA H.264 conversions above 2.1 and up to 8.4 megapixels use the P2 preset with no B-frames and up to two decoder threads within the existing profile and thread limits. This overlaps decoding and encoding without increasing the four-surface queue. To offset the size increase from disabling B-frames, these conversions use a constant quality target of 24 instead of 23. This is a small lossy quality tradeoff. File size depends on the footage. Stream copy and video compression retain their own settings.
+On Windows, fliQ normally requests one decoder thread. NVIDIA H.264 conversions above 2.1 and up to 8.4 megapixels use the P2 preset with no B-frames and up to two decoder threads for most sources. MPEG-4 Part 2 inputs on this path can use up to five decoder threads, subject to available CPU, RAM and the configured thread limit. Eco mode requests one. This does not change filter or encoder thread limits. This overlaps decoding and encoding without increasing the four-surface queue. To offset the size increase from disabling B-frames, these conversions use a constant quality target of 24 instead of 23. This is a small lossy quality tradeoff. File size depends on the footage. Stream copy and video compression retain their own settings.
 
 fliQ checks its own working set plus the active FFmpeg encoder approximately every 10 ms. At 520 MB it stops that attempt and tries the next compatible encoder when available. If no attempt succeeds, conversion fails without publishing a partial output. For large frames, NVIDIA encoding uploads YUV frames to CUDA and reduces queued frames. This can increase file size and use GPU memory. Reduced buffering and serial execution can slow batches. The target is not an OS-enforced ceiling. Native allocations, brief spikes between samples, other helpers and in-process image or PDF processing can exceed it.
 
@@ -284,7 +293,7 @@ Unknown keys are ignored. Invalid settings fall back to defaults and are logged.
 
 ## Settings app, adaptive ordering and languages
 
-- **Windows preview**. After setup, open **fliQ** from Start. The developer shortcut is **fliQ (dev)**. In the portable ZIP, keep all three executables together and open `fliq-settings.exe`. The settings window needs the Microsoft Edge WebView2 Runtime. Close it before upgrading. The published v0.1.0 packages predate this window.
+- **Windows beta**. After setup, open **fliQ** from Start. The developer shortcut is **fliQ (dev)**. In the portable ZIP, keep all three executables together and open `fliq-settings.exe`. The settings window needs the Microsoft Edge WebView2 Runtime. Close it before upgrading. The published v0.1.0 packages predate this window.
 - **Settings desktop UI (`fliq-settings`)**. Drag a target by its grip, use the arrow buttons or press Alt+Up/Down on a focused row. Switching between English and Turkish previews the language. **Reset usage history** clears counts immediately and keeps pending edits. **Save settings** writes the draft to `config.toml`. **Re-register menu** saves and refreshes the file manager menus.
 - **Optional tools (Windows)**. Open this section to check FFmpeg and PDFium or see their installation folders. Select **Install** and approve the Windows notification to download a missing tool. Use **Check again** to verify the local files against the built-in SHA-256 hashes. If verification fails, check folder permissions and move the affected folder aside while conversions are idle, then check again. These actions leave unsaved settings intact.
 - Keep the settings executable next to `fliqw.exe` on Windows or `fliq` on Linux and macOS. For AppImage installations, keep the original image at the registered path. Re-register after moving it.
@@ -341,13 +350,13 @@ cargo test
 The workspace builds `fliq.exe`, `fliqw.exe` and the Windows 11 COM extension `fliq_shell.dll`.
 
 To regenerate the multi-size Windows icon from the original square mark, run `.\scripts\make-icon.ps1`.
-To package a release, build the release workspace and run `.\scripts\package.ps1 -Tag v0.2.0-preview.3 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'` with the tag matching Cargo.toml and CHANGELOG.md.
+To package a release, build the release workspace and run `.\scripts\package.ps1 -Tag v0.3.0-beta.1 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'` with the tag matching Cargo.toml and CHANGELOG.md.
 
 ### Signing a Windows release
 
 For a local signed build, supply `-SigningThumbprint` and `-TimestampUrl` to `scripts/package.ps1`. Use the 40-character thumbprint of a production code-signing certificate with a private key in `Cert:\CurrentUser\My` and an HTTPS RFC 3161 timestamp service. The Windows SDK supplies SignTool. Pass `-SdkBin` to override its directory. Packaging signs and verifies the three executables and shell DLL before creating the ZIP. Inno Setup signs setup and the uninstaller. The final hashes cover the finished artifacts. The development MSIX certificate is ineligible.
 
-The GitHub release job requires signing for stable tags. For an exportable production certificate, configure repository secrets `FLIQ_SIGN_PFX_BASE64` and `FLIQ_SIGN_PFX_PASSWORD` and variables `FLIQ_SIGN_THUMBPRINT` and `FLIQ_TIMESTAMP_URL`. Keep private keys out of the repository and protect release tags. The hosted runner imports the certificate for the signing step. Partial configuration fails the job. A preview with all four values absent can still be built unsigned. Hardware-backed keys can be used locally through the Windows certificate store.
+The GitHub release job requires signing for stable tags. For an exportable production certificate, configure repository secrets `FLIQ_SIGN_PFX_BASE64` and `FLIQ_SIGN_PFX_PASSWORD` and variables `FLIQ_SIGN_THUMBPRINT` and `FLIQ_TIMESTAMP_URL`. Keep private keys out of the repository and protect release tags. The hosted runner imports the certificate for the signing step. Partial configuration fails the job. A beta or preview with all four values absent can still be built unsigned. Hardware-backed keys can be used locally through the Windows certificate store.
 
 ### Development shortcuts
 

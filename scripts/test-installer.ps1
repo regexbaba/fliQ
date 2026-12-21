@@ -80,6 +80,14 @@ try {
         Set-Content -LiteralPath $logs -Value 'Silent uninstall retention test'
     }
     $logHash = (Get-FileHash $logs).Hash
+    $retained = @{}
+    foreach ($path in @("$env:APPDATA\fliQ\usage.json", "$env:LOCALAPPDATA\fliQ\activity\history.json")) {
+        if (!(Test-Path -LiteralPath $path)) {
+            New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+            Set-Content -LiteralPath $path -Value '{}' -Encoding ascii
+        }
+        $retained[$path] = (Get-FileHash -LiteralPath $path).Hash
+    }
 } finally {
     Invoke-SilentSetup "$app\unins000.exe"
 }
@@ -88,6 +96,11 @@ if ((Get-FileHash $config).Hash -ne $settings -or (Get-FileHash $logs).Hash -ne 
     throw 'Silent uninstall changed settings or logs'
 }
 
+foreach ($path in $retained.Keys) {
+    if ((Get-FileHash -LiteralPath $path).Hash -ne $retained[$path]) {
+        throw "Silent uninstall changed $path"
+    }
+}
 $preview = "$env:RUNNER_TEMP\preview.exe"
 Invoke-WebRequest https://github.com/regexbaba/fliQ/releases/download/v0.0.1-preview/fliq-0.0.1-preview-setup-x64.exe -OutFile $preview
 if ((Get-FileHash $preview).Hash -ne '7A25051D4EA3CFE7EE183B4FD72CF8A5EDC4B2332237A1A8BA5E6588D0E1E98B') {

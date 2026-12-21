@@ -237,46 +237,63 @@ pub(crate) fn update(register: bool) -> Result<usize> {
     };
     let exe = exe.to_str().ok_or(FliqError::InvalidExecutablePath)?;
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let mut count = 0;
-    if register {
+    let count = if register {
         let config = crate::config::Config::load();
         let (menu, translator) = current_menu(&config)?;
-        let profiles = config.profiles;
-        for (ext, entry) in &menu {
-            // Rewrite from scratch so disabled or reordered targets leave no stale verbs.
-            remove(&hkcu, &root(ext), None)?;
-            if entry.targets.is_empty() && entry.actions.is_empty() {
-                continue;
+        register_in(&hkcu, exe, &menu, &translator, &config.profiles)?
+    } else {
+        unregister_in(&hkcu, exe)?
+    };
+    refresh();
+    Ok(count)
+}
+
+fn register_in(
+    hkcu: &RegKey,
+    exe: &str,
+    menu: &super::Menus,
+    translator: &Translator,
+    profiles: &[crate::profiles::Profile],
+) -> Result<usize> {
+    let mut count = 0;
+    for (ext, entry) in menu {
+        // Rewrite from scratch so disabled or reordered targets leave no stale verbs.
+        remove(hkcu, &root(ext), None)?;
+        if entry.targets.is_empty() && entry.actions.is_empty() {
+            continue;
+        }
+        for (key, name, value) in
+            entries(ext, entry, exe, translator)
+                .into_iter()
+                .chain(profile_entries(
+                    ext,
+                    entry,
+                    exe,
+                    translator.locale(),
+                    profiles,
+                ))
+        {
+            let key = hkcu.create_subkey(key)?.0;
+            match value {
+                Value::Text(text) => key.set_value(name, &text)?,
+                Value::Dword(number) => key.set_value(name, &number)?,
             }
-            for (key, name, value) in
-                entries(ext, entry, exe, &translator)
-                    .into_iter()
-                    .chain(profile_entries(
-                        ext,
-                        entry,
-                        exe,
-                        translator.locale(),
-                        &profiles,
-                    ))
-            {
-                let key = hkcu.create_subkey(key)?.0;
-                match value {
-                    Value::Text(text) => key.set_value(name, &text)?,
-                    Value::Dword(number) => key.set_value(name, &number)?,
-                }
-            }
+        }
+        count += 1;
+    }
+    update_protocol(hkcu, exe, true)?;
+    Ok(count)
+}
+
+fn unregister_in(hkcu: &RegKey, exe: &str) -> Result<usize> {
+    let mut count = 0;
+    // Every shipped extension, even ones the user disabled since registering.
+    for ext in load(EMBEDDED)?.keys() {
+        if remove(hkcu, &root(ext), Some(exe))? {
             count += 1;
         }
-    } else {
-        // Every shipped extension, even ones the user disabled since registering.
-        for ext in load(EMBEDDED)?.keys() {
-            if remove(&hkcu, &root(ext), Some(exe))? {
-                count += 1;
-            }
-        }
     }
-    update_protocol(&hkcu, exe, register)?;
-    refresh();
+    update_protocol(hkcu, exe, false)?;
     Ok(count)
 }
 
@@ -293,6 +310,54 @@ mod tests {
             Value::Text(text) => text,
             Value::Dword(_) => "",
         }
+    }
+
+    #[test]
+    fn private_hive_install_upgrade_and_remove() {
+        let dir = tempfile::tempdir().unwrap();
+        let hive = RegKey::load_app_key(dir.path().join("install.dat"), true).unwrap();
+        let old = r"C:\Önceki konum\fliqw.exe";
+        let new = r"C:\Yeni konum\fliqw.exe";
+        let mut menu = load(EMBEDDED).unwrap();
+        let command =
+            |key: &str| -> String { hive.open_subkey(key).unwrap().get_value("").unwrap() };
+        let png = format!(r"{}\shell\01_png\command", root("webp"));
+        let protocol = format!(r"{PROTOCOL}\shell\open\command");
+        let count = register_in(&hive, old, &menu, &en(), &[]).unwrap();
+        assert_eq!(count, menu.len());
+        assert_eq!(command(&png), format!(r#""{old}" convert "%1" --to png"#));
+        assert_eq!(command(&protocol), protocol_command(old));
+
+        // Re-register at another path with one target disabled and a new locale.
+        menu.get_mut("webp").unwrap().targets.remove(0);
+        let tr = Translator::new("tr");
+        assert_eq!(register_in(&hive, new, &menu, &tr, &[]).unwrap(), count);
+        assert!(hive.open_subkey(&png).is_err());
+        let jpg = format!(r"{}\shell\01_jpg", root("webp"));
+        let label: String = hive
+            .open_subkey(&jpg)
+            .unwrap()
+            .get_value("MUIVerb")
+            .unwrap();
+        assert_eq!(label, tr.convert_to("JPG"));
+        assert_eq!(
+            command(&format!(r"{jpg}\command")),
+            format!(r#""{new}" convert "%1" --to jpg"#)
+        );
+        assert_eq!(unregister_in(&hive, old).unwrap(), 0);
+        assert_eq!(command(&protocol), protocol_command(new));
+        for ext in menu.keys() {
+            let icon: String = hive
+                .open_subkey(root(ext))
+                .unwrap()
+                .get_value("Icon")
+                .unwrap();
+            assert_eq!(icon, format!("{new},0"));
+        }
+        assert_eq!(unregister_in(&hive, new).unwrap(), count);
+        assert!(hive.open_subkey(PROTOCOL).is_err());
+        assert!(menu.keys().all(|ext| hive.open_subkey(root(ext)).is_err()));
+        assert_eq!(unregister_in(&hive, new).unwrap(), 0);
     }
 
     #[test]

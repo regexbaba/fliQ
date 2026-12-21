@@ -166,7 +166,7 @@ fn media_command(
     pack: &manager::Pack,
     input: &Path,
     threads: &str,
-    parallel_decode: bool,
+    decoder_threads: &str,
 ) -> Command {
     let mut cmd = pack.command("ffmpeg.exe");
     cmd.args([
@@ -183,17 +183,24 @@ fn media_command(
         "-filter_complex_threads",
         threads,
         "-threads",
-        if parallel_decode && threads != "1" {
-            "2"
-        } else {
-            "1"
-        },
+        decoder_threads,
         "-protocol_whitelist",
         "file",
         "-i",
     ])
     .arg(input);
     cmd
+}
+
+// The pinned Windows pack rejects larger frames in OpenH264. Keep trying
+// hardware encoders first, and never silently resize the user's video.
+fn check_frame_size(encoder: &str, pixels: u64) -> Result<()> {
+    if encoder == "libopenh264" && pixels > 9_437_184 {
+        return Err(FliqError::Media(
+            "No usable H.264 encoder for this resolution. OpenH264 supports at most 9,437,184 pixels per frame. Try a smaller source or a compatible hardware encoder.".into(),
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn convert(
@@ -211,7 +218,14 @@ pub(crate) fn convert(
         &input.file_name().unwrap_or_default().to_string_lossy(),
         notifications == Some(true),
     );
-    let command = |parallel| media_command(pack, &absolute, &threads, parallel);
+    let command = |parallel| {
+        let decoder = if parallel {
+            crate::resources::decoder_threads(opts, info.video_codec.as_deref())
+        } else {
+            "1".to_owned()
+        };
+        media_command(pack, &absolute, &threads, &decoder)
+    };
     // Build the palette separately so a long clip never has to buffer all
     // frames while waiting for palettegen to flush at the end of the video.
     let palette = if to == Format::Gif {
@@ -242,6 +256,12 @@ pub(crate) fn convert(
     };
     let mut last = FliqError::UnsupportedFormat;
     for plan in plans {
+        if let Some(codec) = plan.args.windows(2).find(|pair| pair[0] == "-c:v") {
+            if let Err(err) = check_frame_size(&codec[1], info.pixels) {
+                last = err;
+                continue;
+            }
+        }
         let mut cmd = command(plan.parallel_decode);
         if let Some(palette) = &palette {
             cmd.arg("-i").arg(palette.path());
@@ -279,6 +299,15 @@ pub(crate) fn convert(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_frames_only_rule_out_the_pinned_software_encoder() {
+        assert!(check_frame_size("libopenh264", 4096 * 2304).is_ok());
+        assert!(check_frame_size("libopenh264", 4096 * 2304 + 1).is_err());
+        assert!(check_frame_size("h264_nvenc", 7680 * 4320).is_ok());
+        assert!(check_frame_size("copy", 7680 * 4320).is_ok());
+    }
+
     #[test]
     fn parses_progress() {
         assert_eq!(read_percent("out_time_us=250000", 1.0), Some(25));

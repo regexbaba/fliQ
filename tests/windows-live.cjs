@@ -220,6 +220,10 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
     assert.equal(await page.locator(".action-chip").first().textContent(), "Sıkıştır");
     assert.equal(await page.locator('label[for="resize"]').textContent(), "Boyutlandır");
     assert.ok((await page.locator(".action-chip").allTextContents()).includes("Hedef boyuta sıkıştır"));
+    assert.equal(await row(page, "ico").locator(".target-badge").innerText(), "ICO");
+    assert.equal(await row(page, "gif").locator(".target-badge").innerText(), "GIF");
+    await page.locator("#ext-search").fill("GİF");
+    await page.locator('.ext-item[data-ext="gif"]').waitFor();
     await page.locator("#ext-search").fill("zzz");
     assert.equal(await page.locator("#ext-list .empty-state").textContent(), "Eşleşen uzantı yok");
     await page.locator("#ext-search").fill("");

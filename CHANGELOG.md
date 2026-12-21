@@ -4,6 +4,31 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+## [0.3.0-beta.1] - 2026-12-22
+
+Try the first public Windows x64 beta on a copy of a file. Install manually or extract the portable ZIP. The installer registers the classic Explorer menu (Shift+F10 on Windows 11). This build is unsigned. SmartScreen may warn about the publisher. Check the download against SHA256SUMS.txt before running it.
+
+[Share beta feedback](https://github.com/regexbaba/fliQ/issues/new?template=beta_feedback.yml) · [Report a bug](https://github.com/regexbaba/fliQ/issues/new?template=bug_report.yml) · [Request a feature](https://github.com/regexbaba/fliQ/issues/new?template=feature_request.yml) · [Stable release](https://github.com/regexbaba/fliQ/releases/latest)
+
+Issues are public. Remove private paths and personal data. English and Turkish are welcome.
+
+### Changed
+
+- Allowed up to five decoder threads for large MPEG-4 Part 2 sources on the fast NVIDIA H.264 conversion path. Kept the Eco, CPU, RAM and user limits, the four-surface queue and the existing quality settings. Added thread-budget tests and updated the Windows performance notes.
+
+### Fixed
+
+- Kept format badges in ASCII when switching to Turkish and made extension search accept dotted and dotless I. Added language-switching and theme regression tests.
+- Included usage counts when users choose to remove settings on Windows. Added a separate opt-in prompt for deleting operation history and undo records. Silent uninstall retains these files. Extended installer checks and documented the choices.
+- Skipped unsupported OpenH264 encoding above 9,437,184 pixels per frame in video conversion and compression. Added a resolution-specific error, boundary tests and documentation. Hardware encoders and stream copy remain available.
+
+### Added
+
+- Opened the Windows x64 public beta with English and Turkish website guidance and GitHub forms for beta feedback, bug reports and feature requests.
+- Updated packaging for beta tags and tested upgrades from preview builds. Unsigned betas require manual installation. Stable releases still require production signing.
+- Tested classic Windows menu registration, translated upgrades, stale command removal and uninstall ownership in a private registry hive. Verified installation, upgrade and silent removal with isolated Inno Setup packages.
+- Added a Windows portable conversion test covering every catalog target and alias with temporary inputs, output validation and original-file checks.
+
 ## [0.2.0-preview.3] - 2026-12-21
 
 This Windows x64 preview adds resource profiles, an operation history with undo, optional tool management and update checks. Verify the download against `SHA256SUMS.txt` before running it. Unsigned builds use manual updates through GitHub.

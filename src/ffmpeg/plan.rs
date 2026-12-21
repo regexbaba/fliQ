@@ -302,7 +302,7 @@ pub(super) fn tune_video(args: &mut Vec<String>, encoder: &str, pixels: u64, fas
                 push_args(args, &["-vf", "format=yuv420p,hwupload_cuda"]);
             }
             // Overlap decode with NVENC within the existing four surfaces.
-            // Removing B-frame reordering frees space for the second decoder thread.
+            // Disabling B-frame reordering leaves room for parallel decoding.
             let bframes = if fast || pixels > 8_400_000 { "0" } else { "1" };
             let delay = if fast { "3" } else { "0" };
             push_args(args, &["-surfaces", "4", "-delay", delay, "-bf", bframes]);

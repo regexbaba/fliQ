@@ -325,6 +325,22 @@ mod tests {
     }
 
     #[test]
+    fn beta_upgrades_preview_without_crossing_the_stable_channel() {
+        let preview = Version::parse("0.2.0-preview.3").unwrap();
+        let stable = Version::parse("0.1.0").unwrap();
+        let beta = "0.3.0-beta.1";
+        let releases = || vec![release("0.2.0-preview.3"), release(beta)];
+        assert_eq!(candidate(&preview, releases()).unwrap().0.to_string(), beta);
+        assert!(candidate(&stable, releases()).is_none());
+        let mut mislabeled = release(beta);
+        mislabeled.prerelease = false;
+        assert!(candidate(&preview, vec![mislabeled]).is_none());
+        let installed = Version::parse(beta).unwrap();
+        assert!(candidate(&installed, releases()).is_none());
+        assert!(candidate(&installed, vec![release("0.3.0")]).is_some());
+    }
+
+    #[test]
     fn selects_newer_versions_by_channel_and_semver() {
         let releases = || {
             vec![

@@ -509,7 +509,7 @@
 
   function getGroupedExtensions() {
     const allExts = Object.keys(state.defaults);
-    const query = state.searchQuery.trim().toLowerCase().replace(/^\./, "");
+    const query = state.searchQuery.trim().normalize("NFC").replace(/[İı]/g, "i").toLowerCase().replace(/^\./, "");
 
     const matches = (ext) => {
       if (!query) return true;
@@ -641,7 +641,7 @@
     const enabledSet = new Set(getEnabledTargets(ext));
     const extUsage = (state.usage && state.usage[ext]) || {};
 
-    el.selectedExtBadge.textContent = `.${ext}`;
+    el.selectedExtBadge.textContent = "." + ext.toUpperCase();
     el.resetExtBtn.disabled = arraysEqual(order, getDefaultTargets(ext));
 
     if (Array.isArray(entry.actions)) {
@@ -698,7 +698,7 @@
       // Target format badge
       const badge = document.createElement("span");
       badge.className = "target-badge";
-      badge.textContent = target;
+      badge.textContent = target.toUpperCase();
 
       // Local usage count badge
       const usageBadge = document.createElement("span");

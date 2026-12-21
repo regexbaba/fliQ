@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest a change to an image workflow.
+description: Suggest an improvement to fliQ or a new conversion workflow.
 body:
   - type: textarea
     id: problem

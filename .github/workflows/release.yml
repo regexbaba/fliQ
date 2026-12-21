@@ -41,8 +41,18 @@ jobs:
           }
           "ISCC=$compiler" >> $env:GITHUB_ENV
           exit 0
+      - name: Classify release tag
+        id: channel
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:preview|beta)\.[0-9]+)?$') {
+            throw "Unsupported release tag $tag"
+          }
+          $prerelease = $tag.Contains('-')
+          "prerelease=$prerelease" >> $env:GITHUB_OUTPUT
       - name: Sign, package and hash
         env:
+          PRERELEASE: ${{ steps.channel.outputs.prerelease }}
           SIGN_PFX: ${{ secrets.FLIQ_SIGN_PFX_BASE64 }}
           SIGN_PASSWORD: ${{ secrets.FLIQ_SIGN_PFX_PASSWORD }}
           SIGN_THUMBPRINT: ${{ vars.FLIQ_SIGN_THUMBPRINT }}
@@ -66,10 +76,10 @@ jobs:
             }
             $options.SigningThumbprint = $env:SIGN_THUMBPRINT
             $options.TimestampUrl = $env:SIGN_TIMESTAMP
-          } elseif ($env:GITHUB_REF_NAME -notmatch '-preview\.') {
+          } elseif ($env:PRERELEASE -ne 'true') {
             throw 'Stable releases require production signing.'
           } else {
-            Write-Warning 'Unsigned preview. In-app installation will be unavailable.'
+            Write-Warning 'Unsigned prerelease. In-app installation will be unavailable.'
           }
           # A production signing step can return this file. Never publish the dev certificate.
           if (Test-Path 'dist\shell\fliQ.msix') {
@@ -85,10 +95,11 @@ jobs:
         run: .\scripts\test-installer.ps1
       - name: Publish release
         env:
+          PRERELEASE: ${{ steps.channel.outputs.prerelease }}
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = $env:GITHUB_REF_NAME
           $prefix = "dist/fliq-$($tag.Substring(1))"
           $options = @('--verify-tag','--title',"fliQ $tag",'--notes-file','dist/release-notes.md')
-          if ($tag.Contains('-preview')) { $options += '--prerelease' }
+          if ($env:PRERELEASE -eq 'true') { $options += @('--prerelease') }
           gh release create $tag "$prefix-setup-x64.exe" "$prefix-portable-x64.zip" dist/SHA256SUMS.txt @options

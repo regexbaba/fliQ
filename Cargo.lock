@@ -1099,7 +1099,7 @@ dependencies = [
 
 [[package]]
 name = "fliq"
-version = "0.2.0-preview.3"
+version = "0.3.0-beta.1"
 dependencies = [
  "anyhow",
  "calamine",
@@ -1138,7 +1138,7 @@ dependencies = [
 
 [[package]]
 name = "fliq-settings"
-version = "0.2.0-preview.3"
+version = "0.3.0-beta.1"
 dependencies = [
  "fliq",
  "serde",
@@ -1150,7 +1150,7 @@ dependencies = [
 
 [[package]]
 name = "fliq-shell"
-version = "0.2.0-preview.3"
+version = "0.3.0-beta.1"
 dependencies = [
  "fluent-bundle",
  "serde",

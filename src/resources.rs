@@ -94,23 +94,85 @@ impl Drop for Reservation {
 #[cfg(windows)]
 pub(crate) fn media_threads(opts: &crate::convert::image::ImageOptions) -> String {
     let cpus = std::thread::available_parallelism().map_or(1, usize::from);
-    let (threads, ram) = budget(opts.performance_mode, cpus, available_mib());
+    let limit = media_limit(
+        opts.performance_mode,
+        opts.max_threads,
+        cpus,
+        available_mib(),
+    );
     let ceiling = match opts.performance_mode {
         PerformanceMode::Eco => 1,
         PerformanceMode::Balanced => 2,
         PerformanceMode::Performance => 4,
     };
-    let cap = if opts.max_threads == 0 {
-        ceiling
+    limit.min(ceiling).to_string()
+}
+
+#[cfg(any(windows, test))]
+fn media_limit(
+    mode: PerformanceMode,
+    max_threads: usize,
+    cpus: usize,
+    free: Option<usize>,
+) -> usize {
+    let (threads, ram) = budget(mode, cpus, free);
+    let cap = if max_threads == 0 {
+        threads
     } else {
-        ceiling.min(opts.max_threads)
+        threads.min(max_threads)
     };
-    threads.min(cap).min((ram / 128).max(1)).to_string()
+    cap.min((ram / 128).max(1))
+}
+
+#[cfg(windows)]
+pub(crate) fn decoder_threads(
+    opts: &crate::convert::image::ImageOptions,
+    codec: Option<&str>,
+) -> String {
+    let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+    let limit = media_limit(
+        opts.performance_mode,
+        opts.max_threads,
+        cpus,
+        available_mib(),
+    );
+    decode_limit(opts.performance_mode, codec, limit).to_string()
+}
+
+#[cfg(any(windows, test))]
+fn decode_limit(mode: PerformanceMode, codec: Option<&str>, limit: usize) -> usize {
+    // Called only for large NVENC transcodes. MPEG-4 Part 2 can overlap
+    // frame decoding with upload without expanding the NVENC surface queue.
+    match (mode, codec) {
+        (PerformanceMode::Eco, _) => 1,
+        (_, Some("mpeg4")) => limit.min(5),
+        _ => limit.min(2),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nvenc_decode_respects_profile_cpu_memory_and_manual_limits() {
+        use PerformanceMode::{Balanced, Eco, Performance};
+        let count = |mode, max, cpus, free| {
+            decode_limit(
+                mode,
+                Some("mpeg4"),
+                media_limit(mode, max, cpus, Some(free)),
+            )
+        };
+        assert_eq!(count(Balanced, 0, 12, 4096), 5);
+        assert_eq!(count(Eco, 0, 12, 4096), 1);
+        assert_eq!(count(Performance, 3, 12, 4096), 3);
+        assert_eq!(count(Balanced, 0, 4, 4096), 2);
+        assert_eq!(count(Balanced, 0, 12, 512), 2);
+        assert_eq!(count(Balanced, 1, 12, 4096), 1);
+        assert_eq!(decode_limit(Performance, Some("hevc"), 8), 2);
+        assert_eq!(decode_limit(Balanced, None, 8), 2);
+    }
+
     #[test]
     fn heavy_task_waits_for_small_tasks() {
         let small = Reservation::reserve(1);

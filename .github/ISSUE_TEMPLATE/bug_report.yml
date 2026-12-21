@@ -1,6 +1,23 @@
 name: Bug report
 description: Report an unexpected result in fliQ.
 body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. Remove names, paths and private data. Do not share confidential files or security vulnerabilities here.
+        Türkçe yazabilirsiniz. Lütfen kişisel bilgileri ve dosya yollarını kaldırın.
+  - type: dropdown
+    id: channel
+    attributes:
+      label: Release channel
+      options:
+        - Stable
+        - Beta
+        - Preview
+        - Source build
+        - Not sure
+    validations:
+      required: true
   - type: textarea
     id: windows
     attributes:
@@ -31,11 +48,16 @@ body:
       label: "Expected and actual results"
     validations:
       required: true
+  - type: input
+    id: tools
+    attributes:
+      label: Optional tools involved
+      placeholder: FFmpeg, PDFium, Pandoc, Typst or LibreOffice
   - type: textarea
     id: log
     attributes:
       label: "Redacted log excerpt from %LOCALAPPDATA%\\fliQ\\logs\\fliq.log or CLI output"
-      description: Remove usernames, paths and private data. Enter unavailable if no log exists.
+      description: Remove usernames, paths and private data. Leave blank if unavailable.
       render: text
     validations:
-      required: true
+      required: false

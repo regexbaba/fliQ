@@ -81,19 +81,31 @@ end;
 
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var
-  ConfigDir, LocalDir, Logs: String;
+  ConfigDir, LocalDir, Logs, Activity: String;
 begin
   if (Step <> usPostUninstall) or UninstallSilent then Exit;
   ConfigDir := ExpandConstant('{userappdata}\fliQ');
   LocalDir := ExpandConstant('{localappdata}\fliQ');
   Logs := LocalDir + '\logs';
+  Activity := LocalDir + '\activity';
   if PlainDirectory(ConfigDir) then
-    if MsgBox('Delete fliQ settings from ' + ConfigDir + '?', mbConfirmation,
+    if MsgBox('Delete fliQ settings and usage counts from ' + ConfigDir + '?', mbConfirmation,
         MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
       DeleteFile(ConfigDir + '\config.toml');
       DeleteFile(ConfigDir + '\updates.json');
+      DeleteFile(ConfigDir + '\usage.json');
+      DeleteFile(ConfigDir + '\usage.lock');
       RemoveDir(ConfigDir);
+    end;
+  if PlainDirectory(LocalDir) and PlainDirectory(Activity) then
+    if MsgBox('Delete operation history and undo records from ' + Activity +
+        '? Converted files and backups will be kept.', mbConfirmation,
+        MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    begin
+      DeleteFile(Activity + '\history.json');
+      DeleteFile(Activity + '\activity.lock');
+      RemoveDir(Activity);
     end;
   if PlainDirectory(LocalDir) and PlainDirectory(Logs) then
     if MsgBox('Delete fliQ diagnostic logs from ' + Logs + '?', mbConfirmation,

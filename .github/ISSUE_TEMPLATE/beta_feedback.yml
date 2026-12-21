@@ -1,0 +1,88 @@
+name: Beta feedback
+description: Share your experience with the fliQ public Windows beta.
+title: "[Beta] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying the fliQ public Windows beta. Feedback in English or Turkish is welcome. Türkçe yazabilirsiniz.
+
+        **Before you post**
+        - This issue is public. Do not include private or confidential information.
+        - Remove personal details from paths, file names and logs. For example, change `C:\Users\YourName\Videos` to `C:\Users\<user>\Videos`.
+        - Do not report security vulnerabilities here. Use the repository's **Security** tab for private reporting options. If none are available, open an issue asking for a private contact and leave out the details.
+
+        No file uploads are needed.
+  - type: input
+    id: version
+    attributes:
+      label: Exact fliQ beta version
+      description: Enter the full version, including any suffix. Please do not write "latest".
+      placeholder: e.g. 0.3.0-beta.1
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows version
+      description: Press Win+R and run `winver` to find the edition, version and build.
+      placeholder: e.g. Windows 11 Pro 24H2, build 26100
+    validations:
+      required: true
+  - type: input
+    id: install-method
+    attributes:
+      label: Installation method
+      description: How did you install fliQ? Mention if you upgraded from an earlier version.
+      placeholder: e.g. Installer from GitHub Releases, new install
+    validations:
+      required: true
+  - type: textarea
+    id: task
+    attributes:
+      label: What were you trying to do?
+      description: Describe the task, including the file formats and the steps you took.
+      placeholder: e.g. Right-clicked three MOV files in File Explorer to convert them to MP4.
+    validations:
+      required: true
+  - type: textarea
+    id: optional-tools
+    attributes:
+      label: Optional tools
+      description: List any optional tools involved and their versions, if known. Write "None" or "Not sure" if that applies.
+    validations:
+      required: false
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: Outcome
+      options:
+        - Worked as expected
+        - Worked, but with problems
+        - Did not work
+        - Could not install or start fliQ
+    validations:
+      required: true
+  - type: textarea
+    id: experience
+    attributes:
+      label: What happened?
+      description: Tell us what went well, what was confusing or what failed. Include the text of any error message, with personal information removed.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestions
+    attributes:
+      label: Suggestions
+      description: What one change would improve fliQ most for you?
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirmation
+    attributes:
+      label: Before submitting
+      options:
+        - label: I understand this issue is public, and I have removed personal paths and private information.
+          required: true
+        - label: This report does not disclose a security vulnerability.
+          required: true

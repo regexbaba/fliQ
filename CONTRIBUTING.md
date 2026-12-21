@@ -28,7 +28,13 @@ Install cargo-about 0.9.3 and run `.\scripts\check-licenses.ps1` from the reposi
 
 The project stays MIT. See about.toml for the individual IJG and Unicode exceptions. The MPL-2.0 exception covers only the unchanged Tauri dependencies `option-ext`, `cssparser`, `cssparser-macros`, `dtoa-short` and `selectors`. The generated report includes their license and versioned source archive links. Verify each archive against Cargo.lock when updating these dependencies. Revisit the notices before shipping patched sources.
 
-For Windows packaging, run `cargo build --workspace --locked --release` and `.\scripts\package.ps1 -Tag v0.2.0-preview.3` with Inno Setup 6 available. Use the tag matching Cargo.toml. Pass `-OutputDirectory` to keep a local build separate from release artifacts. Packaging checks the ZIP against the built executables and license files. The hosted release test also checks the installed binaries, Start shortcut, notification identity, upgrade and removal.
+To exercise the Windows portable format catalog, use Python 3.10+ with Pillow and put FFmpeg, ffprobe, Pandoc, Typst and LibreOffice on PATH. Provide a test HEIC file and a cache containing the pinned FFmpeg and PDFium packs. The test verifies the copied tools and uses temporary inputs without registering Explorer menus.
+
+```powershell
+python tests/windows-formats.py .\target\release\fliq.exe "$env:LOCALAPPDATA\fliQ" .\sample.heic
+```
+
+For Windows packaging, run `cargo build --workspace --locked --release` and `.\scripts\package.ps1 -Tag v0.3.0-beta.1` with Inno Setup 6 available. Use the tag matching Cargo.toml. Pass `-OutputDirectory` to keep a local build separate from release artifacts. Packaging checks the ZIP against the built executables and license files. The hosted release test also checks the installed binaries, Start shortcut, notification identity, upgrade and removal.
 
 ## Submit to WinGet
 

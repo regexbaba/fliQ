@@ -157,6 +157,10 @@ pub(crate) fn compress(
     // or busy. Retry only encoder failures, never cancellation or I/O errors.
     let mut last = FliqError::Media("No H.264 encoder available".into());
     for encoder in candidates(listing, opts.performance_mode) {
+        if let Err(err) = super::check_frame_size(encoder, info.pixels) {
+            last = err;
+            continue;
+        }
         let mut kbps = match cap {
             Some(cap) => Some(video_kbps(cap, info.duration, audio).ok_or(FliqError::SizeLimit)?),
             // Without CRF support, derive a bitrate from the source's average rate.
@@ -178,7 +182,7 @@ pub(crate) fn compress(
             },
             |temp| {
                 for attempt in 0..=RETRIES {
-                    let mut cmd = super::media_command(pack, &absolute, &threads, false);
+                    let mut cmd = super::media_command(pack, &absolute, &threads, "1");
                     let mut args = video_args(encoder, &preset, kbps);
                     super::plan::tune_video(&mut args, encoder, info.pixels, false);
                     cmd.args(["-threads", &threads]).args(args).arg(temp);
