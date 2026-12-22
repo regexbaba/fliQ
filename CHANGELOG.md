@@ -4,14 +4,26 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+## [0.3.0-beta.2] - 2026-12-22
+
+This Windows x64 beta improves PDF grouping in classic Explorer, reduces memory use during RGB8 BMP and TIFF export, and keeps progress visible while long conversions run.
+
+Install manually or extract the portable ZIP. This build is unsigned. SmartScreen may warn about the publisher. Check the download against SHA256SUMS.txt before running it. On Windows 11, press Shift+F10 for the classic menu.
+
+[Share beta feedback](https://github.com/regexbaba/fliQ/issues/new?template=beta_feedback.yml) · [Report a bug](https://github.com/regexbaba/fliQ/issues/new?template=bug_report.yml) · [Stable release](https://github.com/regexbaba/fliQ/releases/latest)
+
+Issues are public. Remove private paths and personal data before posting.
+
 ### Changed
 
+- Prepared the Windows x64 beta.2 installer, portable archive, download links and bilingual release notes. Updated the version example in the feedback form.
 - Accelerated RGB8 BMP export with in-place channel swaps and row writes. Added a photo benchmark and tests for byte parity, row padding, dimensions and short writes.
 - Kept RGB8 pixels in their original layout when writing BMP and TIFF. Small JPEG and PNG inputs can share worker slots for these targets. Added pixel, transparency and mixed-batch recovery tests.
 - The Windows Operation center now renders file rows only for expanded batches and reuses pending history requests when Settings becomes visible again. Added browser tests for 2,000 file entries, fresh details on expansion and overlapping visibility events.
 
 ### Fixed
 
+- Classic Explorer now groups individual PDF combine and merge requests by folder and action for one second after the last new file. Explicit multi-file selections stay separate. Added timing tests for delayed arrivals, busy workers and unrelated conversions.
 - Kept the FFmpeg memory limit error visible when no fallback encoder succeeds during conversion or compression. Tested that a memory stop removes partial output and allows a subsequent write.
 - Saved partial Explorer progress on a 250 ms timer so a slow conversion no longer hides earlier results. Completed batches still save immediately. Restored the 20-batch history limit as concurrent work finishes without dropping running batches. Added regression tests for both cases.
 

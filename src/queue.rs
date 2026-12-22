@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::PathBuf, time::Duration};
 
 const DEBOUNCE: Duration = Duration::from_millis(300);
+const PDF_QUIET: Duration = Duration::from_secs(1);
 const IDLE: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -50,6 +51,7 @@ fn request(to: Operation, opts: &ImageOptions) -> Request {
 #[derive(Default)]
 pub(crate) struct Queue {
     pending: Vec<Task>,
+    classic_pdf: Vec<(Task, Duration)>,
     known: HashSet<(PathBuf, Request)>,
     running: Vec<(PathBuf, Request)>,
     ready_at: Duration,
@@ -58,36 +60,43 @@ pub(crate) struct Queue {
 
 impl Queue {
     pub fn push(&mut self, job: Job, now: Duration) {
-        self.ready_at = now + DEBOUNCE;
         self.idle_since = now;
         if matches!(
             job.to,
             Operation::Action(Action::Combine | Action::MergePdf)
         ) {
-            // A modern selection is one job. Classic Explorer may send one
-            // invocation per file, which we join only within the same folder.
-            if let Some(first) = job.files.first() {
-                if job.files.len() == 1 {
-                    if let Some(task) = self
-                        .pending
-                        .iter_mut()
-                        .find(|t| t.to == job.to && t.file.parent() == first.parent())
-                    {
-                        if !task.group.contains(first) {
-                            task.group.push(first.clone());
-                        }
-                        return;
+            let Some(first) = job.files.first() else {
+                return;
+            };
+            // Classic Explorer launches one process per file. A multi-file
+            // selection is complete and must never absorb later requests.
+            let single = job.files.len() == 1;
+            if single {
+                if let Some((task, until)) = self.classic_pdf.iter_mut().find(|(task, until)| {
+                    now < *until && task.to == job.to && task.file.parent() == first.parent()
+                }) {
+                    if !task.group.contains(first) {
+                        task.group.push(first.clone());
+                        *until = now + PDF_QUIET;
                     }
+                    return;
                 }
-                self.pending.push(Task {
-                    file: first.clone(),
-                    group: job.files,
-                    to: job.to,
-                    opts: job.opts.clone(),
-                });
+            }
+            let task = Task {
+                file: first.clone(),
+                group: job.files,
+                to: job.to,
+                opts: job.opts,
+            };
+            if single {
+                self.classic_pdf.push((task, now + PDF_QUIET));
+            } else {
+                self.pending.push(task);
+                self.ready_at = now + DEBOUNCE;
             }
             return;
         }
+        self.ready_at = now + DEBOUNCE;
         for file in job.files {
             if self
                 .known
@@ -104,10 +113,22 @@ impl Queue {
     }
 
     pub fn start(&mut self, now: Duration) -> Option<Vec<Task>> {
-        if self.pending.is_empty() || !self.running.is_empty() || now < self.ready_at {
+        if !self.running.is_empty() {
             return None;
         }
-        let tasks = std::mem::take(&mut self.pending);
+        let mut tasks = if now >= self.ready_at {
+            std::mem::take(&mut self.pending)
+        } else {
+            Vec::new()
+        };
+        tasks.extend(
+            self.classic_pdf
+                .extract_if(.., |(_, until)| *until <= now)
+                .map(|(task, _)| task),
+        );
+        if tasks.is_empty() {
+            return None;
+        }
         self.running.extend(
             tasks
                 .iter()
@@ -125,16 +146,21 @@ impl Queue {
 
     pub fn deadline(&self) -> Option<Duration> {
         if !self.running.is_empty() {
-            None
-        } else if self.pending.is_empty() {
-            Some(self.idle_since + IDLE)
-        } else {
-            Some(self.ready_at)
+            return None;
         }
+        self.classic_pdf
+            .iter()
+            .map(|(_, until)| *until)
+            .chain((!self.pending.is_empty()).then_some(self.ready_at))
+            .min()
+            .or(Some(self.idle_since + IDLE))
     }
 
     pub fn can_exit(&self, now: Duration) -> bool {
-        self.pending.is_empty() && self.running.is_empty() && now >= self.idle_since + IDLE
+        self.pending.is_empty()
+            && self.classic_pdf.is_empty()
+            && self.running.is_empty()
+            && now >= self.idle_since + IDLE
     }
 
     pub fn touch(&mut self, now: Duration) {
@@ -244,16 +270,85 @@ mod tests {
         q.push(combine(&["a/one.png"]), D::from_millis(100));
         q.push(combine(&["b/three.png"]), D::from_millis(150));
         q.push(combine(&["a/four.png", "a/five.png"]), D::from_millis(200));
-        let tasks = q.start(D::from_millis(500)).unwrap();
-        assert_eq!(tasks.len(), 3);
+        // A classic request in the same folder cannot extend an explicit selection.
+        q.push(combine(&["a/late.jpg"]), D::from_millis(700));
+        let explicit = q.start(D::from_millis(700)).unwrap();
+        assert_eq!(explicit.len(), 1);
         assert_eq!(
-            tasks[0].group,
-            vec![PathBuf::from("a/one.png"), PathBuf::from("a/two.jpg")]
-        );
-        assert_eq!(tasks[1].group, vec![PathBuf::from("b/three.png")]);
-        assert_eq!(
-            tasks[2].group,
+            explicit[0].group,
             vec![PathBuf::from("a/four.png"), PathBuf::from("a/five.png")]
         );
+        q.finish(D::from_millis(800));
+        let other_folder = q.start(D::from_millis(1150)).unwrap();
+        assert_eq!(other_folder.len(), 1);
+        assert_eq!(other_folder[0].group, vec![PathBuf::from("b/three.png")]);
+        q.finish(D::from_millis(1200));
+        assert_eq!(q.deadline(), Some(D::from_millis(1700)));
+        let tasks = q.start(D::from_millis(1700)).unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(
+            tasks[0].group,
+            vec![
+                PathBuf::from("a/one.png"),
+                PathBuf::from("a/two.jpg"),
+                PathBuf::from("a/late.jpg")
+            ]
+        );
+    }
+
+    #[test]
+    fn explicit_pdf_selections_and_different_actions_never_absorb_single_files() {
+        let mut q = Queue::default();
+        for (action, names) in [
+            (Action::Combine, vec!["a.png", "b.png"]),
+            (Action::Combine, vec!["c.png"]),
+            (Action::MergePdf, vec!["d.pdf"]),
+        ] {
+            q.push(
+                Job {
+                    files: names.into_iter().map(PathBuf::from).collect(),
+                    to: Operation::Action(action),
+                    opts: ImageOptions::default(),
+                },
+                D::ZERO,
+            );
+        }
+        let tasks = q.start(D::from_secs(1)).unwrap();
+        assert_eq!(tasks.len(), 3);
+        assert_eq!(tasks[0].group.len(), 2);
+        assert_eq!(tasks[1].group, vec![PathBuf::from("c.png")]);
+        assert_eq!(tasks[2].group, vec![PathBuf::from("d.pdf")]);
+    }
+
+    #[test]
+    fn classic_pdf_windows_are_independent_of_other_work_and_stop_at_the_boundary() {
+        for action in [Action::Combine, Action::MergePdf] {
+            let pdf = |name: &str| Job {
+                files: vec![name.into()],
+                to: Operation::Action(action),
+                opts: ImageOptions::default(),
+            };
+            let mut q = Queue::default();
+            q.push(pdf("a"), D::ZERO);
+            q.push(job(Format::Webp), D::from_millis(10));
+            assert_eq!(q.deadline(), Some(D::from_millis(310)));
+            let regular = q.start(D::from_millis(310)).unwrap();
+            assert_eq!(regular.len(), 1);
+            assert!(regular[0].group.is_empty());
+            q.push(pdf("b"), D::from_millis(999));
+            // Work is still running when the first group expires.
+            q.push(pdf("c"), D::from_millis(1999));
+            q.finish(D::from_millis(2000));
+            let first = q.start(D::from_millis(2000)).unwrap();
+            assert_eq!(first.len(), 1);
+            assert_eq!(first[0].group, vec![PathBuf::from("a"), PathBuf::from("b")]);
+            q.finish(D::from_millis(2100));
+            assert!(!q.can_exit(D::from_secs(10)));
+            assert!(q.start(D::from_millis(2998)).is_none());
+            assert_eq!(
+                q.start(D::from_millis(2999)).unwrap()[0].group,
+                vec![PathBuf::from("c")]
+            );
+        }
     }
 }
