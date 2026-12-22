@@ -26,6 +26,7 @@
   },
   "bundle": {
     "active": false,
+    "publisher": "fliQ contributors",
     "icon": ["../assets/fliq.ico"]
   }
 }

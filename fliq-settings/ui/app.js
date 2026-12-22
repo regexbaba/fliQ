@@ -43,6 +43,10 @@
     "ui-update-manual": "Use Releases to update this installation manually.",
     "ui-update-launched": "Setup started. Save your edits and close Settings.",
     "ui-update-release": "Releases ↗",
+    "ui-report-title": "Report a problem",
+    "ui-report-hint": "Opens a public GitHub form with only the versions below filled in. File names, paths and logs are not included.",
+    "ui-report-open": "Open GitHub form ↗",
+    "ui-report-error": "Could not open the form. Visit github.com/regexbaba/fliQ/issues.",
     "ui-activity-title": "Operation center",
     "ui-activity-refresh": "Refresh",
     "ui-activity-empty": "No recent Explorer operations.",
@@ -1093,6 +1097,33 @@
     check();
   }
 
+  async function initReport() {
+    const button = document.getElementById("report-open");
+    const details = document.getElementById("report-details");
+    document.getElementById("report").hidden = false;
+    document.querySelector('a[href="#report"]').hidden = false;
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        await callBackend("report_open");
+        if (el.statusText.textContent === t("ui-report-error")) setStatus("idle", "");
+      } catch {
+        setStatus("error", t("ui-report-error"));
+      } finally {
+        button.disabled = false;
+      }
+    });
+    try {
+      const { version, windows } = await callBackend("report_details");
+      details.textContent = ["fliQ " + version, windows].filter(Boolean).join(" · ");
+      button.disabled = false;
+    } catch {
+      // Never open a report without showing what it contains.
+      details.dataset.i18n = "ui-report-error";
+      details.textContent = t("ui-report-error");
+    }
+  }
+
   async function init() {
     setBusy(true);
     bindEvents();
@@ -1112,6 +1143,7 @@
       }
       setBusy(false);
       setStatus("idle", "");
+      if (state.platform === "windows") initReport();
     } catch (err) {
       renderAll();
       setStatus("error", err && err.message ? err.message : String(err));

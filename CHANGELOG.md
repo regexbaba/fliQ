@@ -4,6 +4,21 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Added
+
+- Settings on Windows can open a prefilled GitHub bug report. It shows the fliQ and Windows versions before opening the form and adds no file names, paths or logs. Added tests for URL encoding, form field names, the live values, translations and browser launch failures.
+- Documented the code signing policy, release roles and network use in the README.
+
+### Changed
+
+- Moved the macOS menu tests to their own workflow so hosted Mac shortages no longer mark the Windows and Linux CI as failed. Pushes use an Intel runner. A weekly or manual run also covers Apple silicon.
+- Updated the checkout action to its Node.js 24 release.
+- Browser links opened from Settings now accept only fliQ project pages with safe characters and report a failed launch. Added tests for both.
+
+### Fixed
+
+- The Settings executable now names fliQ contributors as its publisher in Windows file properties. Packaging checks the value.
+
 ## [0.3.0-beta.2] - 2026-12-22
 
 This Windows x64 beta improves PDF grouping in classic Explorer, reduces memory use during RGB8 BMP and TIFF export, and keeps progress visible while long conversions run.

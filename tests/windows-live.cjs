@@ -170,6 +170,11 @@ test("WebView2 persists update consent separately and refuses installation from 
     assert.equal(fs.existsSync(prefs), false);
     await page.locator('[data-lang="tr"]').click();
     await page.locator('html[lang="tr"]').waitFor();
+    await page.locator("#report-open:enabled").waitFor();
+    assert.equal(await page.locator("#heading-report").textContent(), "Sorun bildir");
+    const report = await page.locator("#report-details").textContent();
+    assert.match(report, /^fliQ \d+\.\d+\.\d+\S* \(portable\) · Windows 1[01] .*\(build \d+(\.\d+)?\)$/);
+    assert.ok(!report.includes(os.userInfo().username));
     await page.locator('a[href="#updates"]').click();
     assert.equal(await page.locator("#updates-title").textContent(), "Güncellemeler");
     await page.locator('label[for="update-auto"]').click();

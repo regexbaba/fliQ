@@ -91,6 +91,12 @@
           </svg>
           <span data-i18n="ui-nav-formats">Enabled Formats &amp; Order</span>
         </a>
+        <a class="nav-link" href="#report" hidden>
+          <svg class="nav-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2.5 3h11v8H7l-3 2.5V11H2.5zM8 5.2v2.4M8 9.2v.1" />
+          </svg>
+          <span data-i18n="ui-report-title">Report a problem</span>
+        </a>
       </nav>
 
       <main class="app-main" id="app-main">
@@ -361,6 +367,22 @@
 
                 <ul id="target-list" class="target-list" data-i18n-aria="ui-targets" aria-label="Target formats"></ul>
               </div>
+            </div>
+          </section>
+
+          <!-- Report a problem (Windows) -->
+          <section id="report" class="card" hidden aria-labelledby="heading-report">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h2 id="heading-report" data-i18n="ui-report-title">Report a problem</h2>
+              </div>
+            </div>
+            <div class="setting-row number-row">
+              <div class="field-copy">
+                <p id="report-hint" class="field-hint" data-i18n="ui-report-hint">Opens a public GitHub form with only the versions below filled in. File names, paths and logs are not included.</p>
+                <p id="report-details" class="report-details"></p>
+              </div>
+              <button type="button" id="report-open" class="btn btn-secondary btn-sm" data-i18n="ui-report-open" aria-describedby="report-hint report-details" disabled>Open GitHub form ↗</button>
             </div>
           </section>
         </div>

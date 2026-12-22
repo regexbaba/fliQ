@@ -215,19 +215,38 @@ pub fn check(automatic: bool) -> Result<Option<String>> {
 }
 
 pub fn release_page() -> Result<()> {
-    system(r"WindowsPowerShell\v1.0\powershell.exe")?
+    open_page(PAGE)
+}
+
+/// Open a project page in the default browser. The address is quoted for
+/// PowerShell, so it may only contain characters that cannot end the quote.
+pub(crate) fn open_page(url: &str) -> Result<()> {
+    ensure!(project_url(url), "Unexpected page address");
+    start(url)
+}
+
+fn start(target: &str) -> Result<()> {
+    let status = system(r"WindowsPowerShell\v1.0\powershell.exe")?
         .args([
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "Start-Process",
-            PAGE,
+            &format!("Start-Process '{target}'"),
         ])
-        .spawn()?;
+        .status()?;
+    ensure!(status.success(), "Could not open the page");
     Ok(())
 }
 
-fn installed() -> Result<PathBuf> {
+fn project_url(url: &str) -> bool {
+    url.starts_with("https://github.com/regexbaba/fliQ/")
+        && url
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._~:/?&=%".contains(&b))
+}
+
+/// The running Settings executable, if it belongs to the registered installation.
+pub(crate) fn installed_exe() -> Result<PathBuf> {
     let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(
         r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{A079C09B-91A4-4792-A0D8-2923870D7490}_is1")?;
     let folder: String = key.get_value("InstallLocation")?;
@@ -239,6 +258,11 @@ fn installed() -> Result<PathBuf> {
             == exe,
         "Portable installation"
     );
+    Ok(exe)
+}
+
+fn installed() -> Result<PathBuf> {
+    let exe = installed_exe()?;
     verify_signature(&exe, None)?;
     Ok(exe)
 }
@@ -415,6 +439,26 @@ mod tests {
             ..prefs()
         };
         assert!(prefs.state(INTERVAL, false).available.is_none());
+    }
+
+    #[test]
+    fn opens_only_quotable_project_pages() {
+        assert!(project_url(PAGE));
+        for url in [
+            "https://github.com/regexbaba/fliQ-fake/releases",
+            "https://github.com/regexbaba/fliQ/releases'; calc '",
+            "https://github.com/regexbaba/fliQ/releases\u{2019}",
+            "https://github.com/regexbaba/fliQ/a b",
+            "http://github.com/regexbaba/fliQ/releases",
+        ] {
+            assert!(!project_url(url), "{url}");
+            assert!(open_page(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn reports_a_failed_launch() {
+        assert!(start(r"C:\fliq-missing\no-such-file.exe").is_err());
     }
 
     #[test]

@@ -156,6 +156,7 @@ test("optional tools verify on demand, recover from failures and keep drafts", a
           { id: "pdfium", status: "invalid", path: "C:/<broken>" }
         ];
       }
+      if (command === "report_details") return { version: "0.2.0 (portable)", windows: "" };
       if (command === "install_dependency") {
         if (window.failure) throw window.failure;
         window.installed = true;
@@ -183,7 +184,7 @@ test("optional tools verify on demand, recover from failures and keep drafts", a
   assert.notEqual(themes[0][1], themes[1][1]);
   assert.equal(await page.locator("#install-pdfium").isVisible(), false);
   assert.equal(await page.locator("#dep-pdfium code").textContent(), "C:/<broken>");
-  assert.deepEqual(await page.evaluate(() => window.calls.map(c => c[0])), ["get_state", "dependency_status"]);
+  assert.deepEqual(await page.evaluate(() => window.calls.map(c => c[0])), ["get_state", "dependency_status", "report_details"]);
   await page.locator("#jpeg-quality").press("ArrowLeft");
   await page.locator("#dep-ffmpeg summary").click();
   assert.ok(await page.locator("#app-main").evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -326,6 +327,66 @@ test("updates respect opt-in, channels supplied by Rust, manual installs and con
     assert.equal(await page.locator("#jpeg-quality").inputValue(), "89");
     assert.equal((await calls("save_config")).length, 0);
     assert.ok(await page.locator("#app-main").evaluate(el => el.scrollWidth <= el.clientWidth));
+    await page.close();
+  }
+});
+
+test("problem reports show their contents first and recover from errors", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  for (const mode of ["ready", "unavailable", "linux"]) {
+    const page = await browser.newPage({ viewport: { width: 720, height: 560 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(6000);
+    await page.addInitScript(({ defaults, mode }) => {
+      window.calls = [];
+      window.__TAURI__ = { core: { invoke: async (command, args) => {
+        window.calls.push([command, args]);
+        switch (command) {
+          case "get_state": return { defaults, config: { language: "en" }, platform: mode === "linux" ? "linux" : "windows" };
+          case "dependency_status": case "activity_list": return [];
+          case "update_state": return { current: "1.0.0", automatic: false };
+          case "preview_language": return { "ui-report-title": "Sorun bildir", "ui-report-error": "Form açılamadı" };
+          case "report_details":
+            if (mode === "unavailable") throw "error";
+            return { version: "1.0.0 (portable)", windows: "Windows 11 24H2 (build 26100.1)" };
+          case "report_open":
+            if (window.offline) throw "error";
+            return;
+          default: throw new Error(command);
+        }
+      } } };
+    }, { defaults: map, mode });
+    await page.goto(pathToFileURL(resolve(__dirname, "../fliq-settings/ui/index.html")).href);
+    await page.locator(".target-row").first().waitFor();
+    const calls = () => page.evaluate(() => window.calls.filter(([c]) => c.startsWith("report_")));
+    const open = page.locator("#report-open");
+    if (mode === "linux") {
+      assert.equal(await page.locator("#report").isVisible(), false);
+      assert.equal(await page.locator('a[href="#report"]').isVisible(), false);
+      assert.deepEqual(await calls(), []);
+    } else if (mode === "unavailable") {
+      await page.locator("#report-details").filter({ hasText: "Could not open" }).waitFor();
+      assert.ok(await open.isDisabled());
+      await page.locator('[data-lang="tr"]').click();
+      await page.locator("#report-details").filter({ hasText: "Form açılamadı" }).waitFor();
+    } else {
+      await page.locator('a[href="#report"]').click();
+      await page.locator("#report-open:enabled").waitFor();
+      const shown = "fliQ 1.0.0 (portable) · Windows 11 24H2 (build 26100.1)";
+      assert.equal(await page.locator("#report-details").textContent(), shown);
+      assert.equal((await calls()).length, 1);
+      await page.evaluate(() => { window.offline = true; });
+      await open.click();
+      await page.locator('#status-banner[data-tone="error"]').waitFor();
+      await page.evaluate(() => { window.offline = false; });
+      await open.click();
+      await page.locator('#status-banner[data-tone="idle"]').waitFor();
+      assert.deepEqual((await calls()).map(([c]) => c), ["report_details", "report_open", "report_open"]);
+      await page.locator('[data-lang="tr"]').click();
+      await page.locator("#heading-report").filter({ hasText: "Sorun bildir" }).waitFor();
+      assert.equal(await page.locator("#report-details").textContent(), shown);
+      assert.ok(await page.locator("#app-main").evaluate(el => el.scrollWidth <= el.clientWidth));
+    }
     await page.close();
   }
 });

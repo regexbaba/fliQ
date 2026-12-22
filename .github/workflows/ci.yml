@@ -12,7 +12,7 @@ jobs:
   check:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
@@ -88,7 +88,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --locked -p fliq --all-targets -- -D warnings
@@ -102,13 +102,3 @@ jobs:
           dpkg-deb -x dist/*.deb "$RUNNER_TEMP/fliq-deb"
           "$RUNNER_TEMP/fliq-deb/usr/bin/fliq" --help
           python3 tests/unix-menus.py "$RUNNER_TEMP/fliq-deb/usr/bin/fliq"
-
-  macos-menus:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: rustup toolchain install stable --profile minimal
-      - uses: Swatinem/rust-cache@v2
-      - run: 'cargo test --locked -p fliq --lib shell::'
-      - run: cargo build --locked -p fliq --bin fliq
-      - run: python3 tests/unix-menus.py target/debug/fliq

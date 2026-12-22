@@ -1,0 +1,30 @@
+name: macOS
+# Hosted Macs can be cancelled before a job starts when capacity runs out.
+# Keep that separate from the Windows and Linux result in ci.yml.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  menus:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Apple silicon queues are the scarce ones. Test them weekly and on demand.
+        os: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'pull_request') && '["macos-15-intel"]' || '["macos-15-intel","macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - run: 'cargo test --locked -p fliq --lib shell::'
+      - run: cargo build --locked -p fliq --bin fliq
+      - run: python3 tests/unix-menus.py target/debug/fliq

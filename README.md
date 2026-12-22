@@ -62,6 +62,10 @@ Stable builds look for newer stable versions. Beta and preview builds also see n
 
 Portable and unsigned copies use the **Releases** link for manual upgrades. Use the same link if the publisher rotates the signing certificate or a release lacks verifiable metadata. Do not run a download that fails verification.
 
+### Report a problem from Settings
+
+**Settings → Report a problem** opens the public GitHub bug form in your browser. The fliQ version, installation type and Windows version shown there are filled in for you. Choose the release channel yourself. fliQ adds no file names, paths, history or logs. Nothing is posted until you complete and submit the form with your GitHub account.
+
 ### Uninstall
 
 In **Settings → Apps**, select **fliQ → Uninstall**. You can separately remove settings including usage counts, operation history including undo records, and diagnostic logs. All three are kept by default and during silent removal. Removing history leaves converted files and recovery backups in place.
@@ -336,6 +340,14 @@ The Flatpak contains only the CLI. Install Flatpak, flatpak-builder, the Freedes
 **Does removing metadata hide everything in a picture?** It removes embedded location and descriptive metadata. Visible content, the filename and the original file remain unchanged.
 
 **Which environments have been tested?** See the [v0.1 QA record](https://github.com/regexbaba/fliQ/blob/main/docs/qa-v0.1.md). Fresh Windows 10 and 11 VM tests are pending.
+
+## Code signing policy
+
+Current releases are unsigned. Stable releases after v0.1.0 require a production signature, and the release workflow stops without one. fliQ intends to apply to the [SignPath Foundation](https://signpath.org/), which provides free code signing for open source projects. No certificate has been issued, so treat any copy that claims a fliQ signature as untrusted until this section says otherwise.
+
+- **What will be signed**: only binaries that GitHub Actions builds from a tagged commit in this repository. Bundled third-party files keep their own signatures.
+- **Roles**: [regexbaba](https://github.com/regexbaba) maintains the source, reviews outside contributions and approves each release.
+- **Privacy**: fliQ contacts other systems only when you ask it to. That covers update checks (automatic checks are off by default), optional tool downloads and pages you open in the browser. Conversions stay on your computer.
 
 ## Build on Windows
 

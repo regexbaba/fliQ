@@ -9,6 +9,8 @@ pub mod error;
 mod ffmpeg;
 #[cfg(windows)]
 pub use ffmpeg::manager::{dependency_status, install_dependency, DependencyStatus};
+#[cfg(windows)]
+pub mod feedback;
 pub mod formats;
 pub mod i18n;
 #[cfg(windows)]

@@ -237,6 +237,18 @@ async fn update_release() -> Result<(), String> {
     settings_work(fliq::updates::release_page).await
 }
 
+#[cfg(windows)]
+#[tauri::command]
+async fn report_details() -> Result<fliq::feedback::Details, String> {
+    settings_work(|| Ok::<_, String>(fliq::feedback::details())).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn report_open() -> Result<(), String> {
+    settings_work(fliq::feedback::open).await
+}
+
 fn main() {
     if let Err(err) = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -264,7 +276,11 @@ fn main() {
             #[cfg(windows)]
             update_install,
             #[cfg(windows)]
-            update_release
+            update_release,
+            #[cfg(windows)]
+            report_details,
+            #[cfg(windows)]
+            report_open
         ])
         .run(tauri::generate_context!())
     {

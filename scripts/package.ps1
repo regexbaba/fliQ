@@ -41,7 +41,8 @@ try {
     }
 
     $settings = (Get-Item 'target\release\fliq-settings.exe').VersionInfo
-    if ($settings.ProductVersion -cne $version -or $settings.FileDescription -cne 'fliQ Settings') {
+    if ($settings.ProductVersion -cne $version -or $settings.FileDescription -cne 'fliQ Settings' -or
+        $settings.CompanyName -cne 'fliQ contributors') {
         throw 'Stale or missing version information in fliq-settings.exe.'
     }
     $defines = @("/DAppVersion=$version", "/O$dist")
