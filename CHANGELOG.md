@@ -4,6 +4,14 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Changed
+
+- The Windows Operation center now renders file rows only for expanded batches and reuses pending history requests when Settings becomes visible again. Added browser tests for 2,000 file entries, fresh details on expansion and overlapping visibility events.
+
+### Fixed
+
+- Saved partial Explorer progress on a 250 ms timer so a slow conversion no longer hides earlier results. Completed batches still save immediately. Restored the 20-batch history limit as concurrent work finishes without dropping running batches. Added regression tests for both cases.
+
 ## [0.3.0-beta.1] - 2026-12-22
 
 Try the first public Windows x64 beta on a copy of a file. Install manually or extract the portable ZIP. The installer registers the classic Explorer menu (Shift+F10 on Windows 11). This build is unsigned. SmartScreen may warn about the publisher. Check the download against SHA256SUMS.txt before running it.

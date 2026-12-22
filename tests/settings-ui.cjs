@@ -329,3 +329,58 @@ test("updates respect opt-in, channels supplied by Rust, manual installs and con
     await page.close();
   }
 });
+
+test("operation center only mounts expanded rows and refreshes them from the latest snapshot", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.setContent('<section id="activity"></section>');
+  await page.addScriptTag({ path: resolve(__dirname, "../fliq-settings/ui/activity.js") });
+  await page.evaluate(() => {
+    window.revision = 1;
+    window.initActivity(document.querySelector("#activity"), async () =>
+      Array.from({ length: 20 }, (_, i) => ({
+        id: String(i), status: "completed", done: 100, total: 100,
+        entries: Array.from({ length: 100 }, (_, j) => ({
+          id: String(j), status: "completed", name: "file-" + j, canUndo: true,
+          detail: "result-" + window.revision
+        }))
+      })), key => key);
+  });
+  const batches = page.locator(".activity-batch");
+  await batches.last().waitFor();
+  assert.equal(await batches.count(), 20);
+  assert.equal(await page.locator(".activity-entry").count(), 100);
+  const second = batches.nth(1);
+  await page.evaluate(() => { window.revision++; });
+  await page.locator("#activity-refresh").click();
+  await second.locator("summary").click();
+  await second.locator(".activity-entry").last().waitFor();
+  assert.match(await second.locator(".activity-entry").first().innerText(), /result-2/);
+  await second.locator("summary").click();
+  await second.locator(".activity-entry").first().waitFor({ state: "detached" });
+  assert.equal(await page.locator(".activity-entry").count(), 100);
+});
+
+test("visibility changes do not duplicate a pending operation history request", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent('<section id="activity"></section>');
+  await page.addScriptTag({ path: resolve(__dirname, "../fliq-settings/ui/activity.js") });
+  const requests = await page.evaluate(() => {
+    let count = 0;
+    const pending = new Promise(resolve => { window.finishLoad = resolve; });
+    window.initActivity(document.querySelector("#activity"), () => {
+      count++;
+      return pending;
+    }, key => key);
+    document.dispatchEvent(new Event("visibilitychange"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    return count;
+  });
+  assert.equal(requests, 1);
+  await page.evaluate(() => window.finishLoad([{ id: "a", status: "running", total: 2, done: 1 }]));
+  await page.locator('.activity-progress[value="1"]').waitFor({ timeout: 3000 });
+});

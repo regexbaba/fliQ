@@ -170,8 +170,17 @@ async fn serve(
     let mut status = ExitCode::SUCCESS;
     loop {
         let deadline = queue.deadline();
+        let flush_at = recorder
+            .as_ref()
+            .and_then(|r| r.flush_deadline())
+            .map(Instant::from_std);
         tokio::select! {
             biased;
+            _ = sleep_until(flush_at.unwrap_or(start)), if flush_at.is_some() => {
+                if let Some(history) = &mut recorder {
+                    history.flush();
+                }
+            }
             connected = pipe.connect(), if clients.len() < 64 => {
                 connected?;
                 queue.touch(start.elapsed());

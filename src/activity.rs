@@ -198,7 +198,7 @@ pub(crate) struct Recorder {
     dir: PathBuf,
     batch: Batch,
     _live: tempfile::NamedTempFile,
-    last: Instant,
+    flush_at: Option<Instant>,
 }
 
 impl Recorder {
@@ -234,7 +234,7 @@ impl Recorder {
             dir,
             batch,
             _live: live,
-            last: Instant::now(),
+            flush_at: None,
         };
         recorder.save()?;
         Ok(recorder)
@@ -246,13 +246,16 @@ impl Recorder {
                 *batch = self.batch.clone();
             } else {
                 batches.insert(0, self.batch.clone());
-                if batches.len() > KEEP {
-                    if let Some(i) = batches
-                        .iter()
-                        .rposition(|b| b.status(&self.dir) != "running")
-                    {
-                        batches.remove(i);
-                    }
+            }
+            // Active batches may temporarily exceed KEEP. Trim on completion too.
+            let mut excess = batches.len().saturating_sub(KEEP);
+            for i in (0..batches.len()).rev() {
+                if excess == 0 {
+                    break;
+                }
+                if batches[i].status(&self.dir) != "running" {
+                    batches.remove(i);
+                    excess -= 1;
                 }
             }
             Ok(())
@@ -292,11 +295,22 @@ impl Recorder {
                 published,
             });
         }
-        if batch.done == batch.total || self.last.elapsed() >= Duration::from_millis(250) {
-            if let Err(e) = self.save() {
-                crate::log::report(&format!("Activity: {e}"));
-            }
-            self.last = Instant::now();
+        if batch.done == batch.total {
+            self.flush();
+        } else if self.flush_at.is_none() {
+            // Bound write frequency without relying on another task finishing.
+            self.flush_at = Some(Instant::now() + Duration::from_millis(250));
+        }
+    }
+
+    pub(crate) fn flush_deadline(&self) -> Option<Instant> {
+        self.flush_at
+    }
+
+    pub(crate) fn flush(&mut self) {
+        self.flush_at = None;
+        if let Err(e) = self.save() {
+            crate::log::report(&format!("Activity: {e}"));
         }
     }
 }
@@ -428,6 +442,57 @@ mod tests {
         fs::hard_link(&next.path, tmp.path().join("link")).unwrap();
         assert!(next.undo().is_err());
         assert!(next.path.exists());
+    }
+
+    #[tokio::test]
+    async fn partial_progress_has_one_deadline_even_if_the_next_file_is_slow() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut job = Recorder::new(dir.to_owned(), 3).unwrap();
+        let task = Task {
+            file: dir.join("photo.webp"),
+            group: Vec::new(),
+            to: crate::convert::Operation::Convert(crate::formats::Format::Png),
+            opts: Default::default(),
+        };
+        let result = Ok(RunOutput {
+            output: dir.join("photo.png"),
+            remux: false,
+            source: None,
+        });
+        assert!(job.flush_deadline().is_none());
+        job.record(0, &task, &result, None);
+        let deadline = job.flush_deadline().unwrap();
+        job.record(1, &task, &result, None);
+        assert_eq!(job.flush_deadline(), Some(deadline));
+        assert_eq!(read_batches(dir).unwrap()[0].done, 0);
+        tokio::time::sleep_until(deadline.into()).await;
+        job.flush();
+        assert!(job.flush_deadline().is_none());
+        let progress = read_batches(dir).unwrap();
+        assert_eq!(progress[0].done, 2);
+        assert_eq!(progress[0].status(dir), "running");
+        job.record(2, &task, &result, None);
+        assert!(job.flush_deadline().is_none());
+        assert_eq!(read_batches(dir).unwrap()[0].status(dir), "completed");
+    }
+
+    #[test]
+    fn concurrent_batches_shrink_back_to_the_history_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut jobs: Vec<_> = (0..KEEP + 3)
+            .map(|_| Recorder::new(dir.to_owned(), 1).unwrap())
+            .collect();
+        assert_eq!(read_batches(dir).unwrap().len(), jobs.len());
+        for job in &mut jobs {
+            job.batch.done = 1;
+            job.save().unwrap();
+        }
+        let batches = read_batches(dir).unwrap();
+        assert_eq!(batches.len(), KEEP);
+        assert_eq!(batches.first().unwrap().id, jobs.last().unwrap().batch.id);
+        assert!(batches.iter().all(|b| b.status(dir) == "completed"));
     }
 
     #[test]

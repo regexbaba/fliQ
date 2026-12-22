@@ -140,9 +140,9 @@
       details.append(summary, entriesList);
 
       details.addEventListener("toggle", () => {
-        if (reconciling) return;
-        if (details.open) openBatches.add(batchId);
-        else openBatches.delete(batchId);
+        // Ignore queued events from initial expansion or a removed batch.
+        if (reconciling || batchNodes.get(batchId)?.details !== details) return;
+        if (details.open !== openBatches.has(batchId)) render();
       });
 
       return { details, badge, time, failedChip, skippedChip, fraction, progress, entriesList, entryNodes: new Map() };
@@ -226,6 +226,7 @@
         for (const batch of validBatches) {
           const batchId = String(batch.id ?? "");
           activeBatchIds.add(batchId);
+          if (!confirming.size || !openBatches.has(batchId)) continue;
           for (const entry of Array.isArray(batch.entries) ? batch.entries : []) {
             if (!entry || typeof entry !== "object") continue;
             const st = ENTRY_STATUS.has(entry.status) ? entry.status : "error";
@@ -260,7 +261,6 @@
           const done = Math.max(0, Number(batch.done) || 0);
           const failed = Math.max(0, Number(batch.failed) || 0);
           const skipped = Math.max(0, Number(batch.skipped) || 0);
-          const entries = Array.isArray(batch.entries) ? batch.entries : [];
 
           let rec = batchNodes.get(batchId);
           if (!rec) {
@@ -305,6 +305,8 @@
             rec.progress.value = Math.min(done, rec.progress.max);
           }
 
+          // Closed batches need only their summary. Rebuild rows from the latest poll on expansion.
+          const entries = wantOpen && Array.isArray(batch.entries) ? batch.entries : [];
           rec.entriesList.hidden = entries.length === 0;
           const seenEntries = new Set();
           let entryIdx = 0;
@@ -524,7 +526,7 @@
         if (!intersecting && (typeof IntersectionObserver !== "function" || isInViewport())) {
           intersecting = true;
         }
-        if (isVisible() && (immediate || (pollTimer === null && !loading))) load(false);
+        if (isVisible() && !loading && (immediate || pollTimer === null)) load(false);
       } else {
         stopPolling();
       }
