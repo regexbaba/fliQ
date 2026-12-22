@@ -136,9 +136,9 @@ impl Operation {
     ) -> Result<RunOutput> {
         use crate::resources::Reservation;
         let _reservation = match self {
-            Self::Convert(Format::Jpeg | Format::Png | Format::Webp) => {
-                Reservation::conversion(path)
-            }
+            Self::Convert(
+                Format::Jpeg | Format::Png | Format::Webp | Format::Bmp | Format::Tiff,
+            ) => Reservation::conversion(path),
             _ => Reservation::exclusive(),
         };
         #[cfg(windows)]

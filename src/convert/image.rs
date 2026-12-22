@@ -222,10 +222,18 @@ pub(crate) fn encode(
         Format::Ico => write_icon(image, &mut writer)?,
         Format::Png => image.write_to(&mut writer, ImageFormat::Png)?,
         Format::Gif => image.into_rgba8().write_to(&mut writer, ImageFormat::Gif)?,
-        Format::Bmp => image.into_rgba8().write_to(&mut writer, ImageFormat::Bmp)?,
-        Format::Tiff => image
-            .into_rgba8()
-            .write_to(&mut writer, ImageFormat::Tiff)?,
+        Format::Bmp | Format::Tiff => {
+            let format = if to == Format::Bmp {
+                ImageFormat::Bmp
+            } else {
+                ImageFormat::Tiff
+            };
+            // Both encoders accept RGB8 directly. Avoid a second full-size RGBA buffer.
+            match image {
+                DynamicImage::ImageRgb8(rgb) => rgb.write_to(&mut writer, format)?,
+                other => other.into_rgba8().write_to(&mut writer, format)?,
+            }
+        }
         _ => return Err(FliqError::UnsupportedFormat),
     }
     writer.flush()?;
@@ -263,6 +271,28 @@ fn write_icon(image: DynamicImage, writer: impl Write) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bmp_and_tiff_keep_rgb_compact_and_preserve_alpha() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("source.png");
+        let rgb = RgbImage::from_fn(31, 17, |x, y| image::Rgb([x as u8, y as u8, 77]));
+        let rgba = RgbaImage::from_fn(31, 17, |x, y| Rgba([33, x as u8, 90, (y * 15) as u8]));
+        for target in [Format::Bmp, Format::Tiff] {
+            for original in [
+                DynamicImage::ImageRgb8(rgb.clone()),
+                DynamicImage::ImageRgba8(rgba.clone()),
+            ] {
+                let output = write_atomic(&input, target, |file| {
+                    encode(original.clone(), target, &ImageOptions::default(), file)
+                })
+                .unwrap();
+                let result = image::open(output).unwrap();
+                assert_eq!(result.color(), original.color(), "{target:?}");
+                assert_eq!(result.as_bytes(), original.as_bytes());
+            }
+        }
+    }
 
     #[test]
     fn quarter_turn_reuses_pixels_and_matches_exif() {

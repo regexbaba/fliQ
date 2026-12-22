@@ -158,7 +158,7 @@ pub(crate) fn compress(
     let mut last = FliqError::Media("No H.264 encoder available".into());
     for encoder in candidates(listing, opts.performance_mode) {
         if let Err(err) = super::check_frame_size(encoder, info.pixels) {
-            last = err;
+            super::remember_failure(&mut last, err)?;
             continue;
         }
         let mut kbps = match cap {
@@ -217,8 +217,7 @@ pub(crate) fn compress(
                 progress.update(100);
                 return Ok(path);
             }
-            Err(err @ FliqError::Media(_)) => last = err,
-            Err(err) => return Err(err),
+            Err(err) => super::remember_failure(&mut last, err)?,
         }
     }
     Err(last)

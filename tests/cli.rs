@@ -139,3 +139,45 @@ fn windowed_errors_go_to_local_app_data() {
     }
     assert!(text.contains("--to"));
 }
+
+#[test]
+fn mixed_raster_batch_keeps_good_outputs_after_a_decode_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let small = include_bytes!("fixtures/sample.png");
+    std::fs::write(root.join("small.png"), small).unwrap();
+    // A readable header followed by truncated data exercises the shared-slot error path.
+    std::fs::write(root.join("broken.png"), &small[..41]).unwrap();
+    let large = image::RgbImage::from_pixel(2101, 1000, image::Rgb([7, 14, 21]));
+    large.save(root.join("large.png")).unwrap();
+    for target in ["bmp", "tiff"] {
+        let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
+            .current_dir(root)
+            .env("APPDATA", root)
+            .env("XDG_CONFIG_HOME", root)
+            .args([
+                "convert",
+                "small.png",
+                "broken.png",
+                "large.png",
+                "small.png",
+                "--to",
+                target,
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&result.stderr).contains("broken.png"));
+        assert!(!root.join(format!("broken.{target}")).exists());
+        for name in ["small", "small (1)"] {
+            let decoded = image::open(root.join(format!("{name}.{target}"))).unwrap();
+            assert_eq!(
+                decoded.to_rgba8(),
+                image::load_from_memory(small).unwrap().to_rgba8()
+            );
+        }
+        let decoded = image::open(root.join(format!("large.{target}"))).unwrap();
+        assert_eq!(decoded.as_rgb8().unwrap(), &large);
+    }
+    assert_eq!(std::fs::read(root.join("small.png")).unwrap(), small);
+}

@@ -14,6 +14,8 @@ pub enum FliqError {
     Timeout(&'static str),
     #[error("media operation failed: {0}")]
     Media(String),
+    #[error("media operation failed: FFmpeg memory budget reached (520 MB)")]
+    MediaMemoryLimit,
     #[error("cancelled")]
     Cancelled,
     #[error("invalid conversion map: {0}")]

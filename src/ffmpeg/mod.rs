@@ -81,10 +81,28 @@ fn read_percent(line: &str, seconds: f64) -> Option<usize> {
 
 // Drain progress independently. A stalled encoder may produce no lines at
 // all, so cancellation must never block on the stdout reader.
-fn execute(
+// A later unsupported encoder must not hide a memory stop on an earlier attempt.
+fn remember_failure(last: &mut FliqError, error: FliqError) -> Result<()> {
+    match error {
+        FliqError::Media(_) | FliqError::MediaMemoryLimit => {
+            if !matches!(last, FliqError::MediaMemoryLimit) {
+                *last = error;
+            }
+            Ok(())
+        }
+        other => Err(other),
+    }
+}
+
+fn execute(cmd: &mut Command, duration: f64, cancelled: impl FnMut(usize) -> bool) -> Result<()> {
+    execute_monitored(cmd, duration, cancelled, memory_pressure)
+}
+
+fn execute_monitored(
     cmd: &mut Command,
     duration: f64,
     mut cancelled: impl FnMut(usize) -> bool,
+    pressure: impl Fn(&std::process::Child) -> bool,
 ) -> Result<()> {
     let mut errors = tempfile::tempfile()?;
     let mut child = cmd
@@ -115,10 +133,10 @@ fn execute(
             if let Some(status) = child.try_wait()? {
                 return Ok(status);
             }
-            if memory_pressure(&child) {
+            if pressure(&child) {
                 let _ = child.kill();
                 child.wait()?;
-                return Err(FliqError::Media("FFmpeg memory budget reached".into()));
+                return Err(FliqError::MediaMemoryLimit);
             }
             thread::sleep(Duration::from_millis(10));
         }
@@ -258,7 +276,7 @@ pub(crate) fn convert(
     for plan in plans {
         if let Some(codec) = plan.args.windows(2).find(|pair| pair[0] == "-c:v") {
             if let Err(err) = check_frame_size(&codec[1], info.pixels) {
-                last = err;
+                remember_failure(&mut last, err)?;
                 continue;
             }
         }
@@ -289,8 +307,7 @@ pub(crate) fn convert(
                 progress.update(100);
                 return Ok((path, plan.remux));
             }
-            Err(err @ FliqError::Media(_)) => last = err,
-            Err(err) => return Err(err),
+            Err(err) => remember_failure(&mut last, err)?,
         }
     }
     Err(last)
@@ -354,6 +371,42 @@ mod tests {
             thread::sleep(Duration::from_secs(10));
         }
     }
+    #[test]
+    fn memory_stop_cleans_up_and_survives_encoder_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("movie.mkv");
+        std::fs::write(&input, b"original").unwrap();
+        let error = write_media(&input, Format::Mp4, |temp| {
+            let mut cmd = hidden(&std::env::current_exe()?);
+            cmd.args(["--exact", "ffmpeg::tests::cancel_helper"])
+                .env("FLIQ_PARTIAL_TEST_FILE", temp);
+            execute_monitored(
+                &mut cmd,
+                10.0,
+                |_| false,
+                |_| temp.metadata().is_ok_and(|m| m.len() > 0),
+            )
+        })
+        .unwrap_err();
+        let mut last = FliqError::UnsupportedFormat;
+        remember_failure(&mut last, error).unwrap();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        let unsupported = check_frame_size("libopenh264", 7680 * 4320).unwrap_err();
+        remember_failure(&mut last, unsupported).unwrap();
+        assert!(matches!(last, FliqError::MediaMemoryLimit));
+        assert!(matches!(
+            remember_failure(&mut last, FliqError::Cancelled),
+            Err(FliqError::Cancelled)
+        ));
+        let output = write_media(&input, Format::Mp4, |temp| {
+            Ok(std::fs::write(temp, b"complete")?)
+        })
+        .unwrap();
+        assert_eq!(output, input.with_extension("mp4"));
+        assert_eq!(std::fs::read(output).unwrap(), b"complete");
+        assert_eq!(std::fs::read(input).unwrap(), b"original");
+    }
+
     #[test]
     fn cancellation_kills_child_and_removes_partial() {
         let dir = tempfile::tempdir().unwrap();
