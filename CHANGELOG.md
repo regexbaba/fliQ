@@ -6,6 +6,7 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ### Changed
 
+- Accelerated RGB8 BMP export with in-place channel swaps and row writes. Added a photo benchmark and tests for byte parity, row padding, dimensions and short writes.
 - Kept RGB8 pixels in their original layout when writing BMP and TIFF. Small JPEG and PNG inputs can share worker slots for these targets. Added pixel, transparency and mixed-batch recovery tests.
 - The Windows Operation center now renders file rows only for expanded batches and reuses pending history requests when Settings becomes visible again. Added browser tests for 2,000 file entries, fresh details on expansion and overlapping visibility events.
 
@@ -13,6 +14,10 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 - Kept the FFmpeg memory limit error visible when no fallback encoder succeeds during conversion or compression. Tested that a memory stop removes partial output and allows a subsequent write.
 - Saved partial Explorer progress on a 250 ms timer so a slow conversion no longer hides earlier results. Completed batches still save immediately. Restored the 20-batch history limit as concurrent work finishes without dropping running batches. Added regression tests for both cases.
+
+### Added
+
+- Tested beta.1 to beta.2 update selection, stable-channel isolation and downgrade prevention.
 
 ## [0.3.0-beta.1] - 2026-12-22
 

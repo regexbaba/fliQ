@@ -325,6 +325,17 @@ mod tests {
     }
 
     #[test]
+    fn next_beta_is_offered_only_to_older_prerelease_installations() {
+        let next = "0.3.0-beta.2";
+        let feed = || vec![release(next), release("0.3.0-beta.1")];
+        let first = Version::parse("0.3.0-beta.1").unwrap();
+        assert_eq!(candidate(&first, feed()).unwrap().0.to_string(), next);
+        for current in ["0.1.0", next, "0.3.0-beta.3", "0.3.0"] {
+            assert!(candidate(&Version::parse(current).unwrap(), feed()).is_none());
+        }
+    }
+
+    #[test]
     fn beta_upgrades_preview_without_crossing_the_stable_channel() {
         let preview = Version::parse("0.2.0-preview.3").unwrap();
         let stable = Version::parse("0.1.0").unwrap();

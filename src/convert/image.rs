@@ -200,6 +200,46 @@ fn flatten_on_white(pixels: RgbaImage) -> RgbImage {
     RgbImage::from_raw(w, h, bytes).expect("three bytes per pixel")
 }
 
+// Uncompressed 24-bit BMP has a 14-byte file header and a 40-byte BITMAPINFOHEADER.
+fn bmp24_header(width: u32, height: u32) -> Result<[u8; 54]> {
+    if width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32 {
+        return Err(FliqError::InvalidDimensions);
+    }
+    let stride = (u64::from(width) * 3).next_multiple_of(4);
+    let size =
+        u32::try_from(54 + stride * u64::from(height)).map_err(|_| FliqError::InvalidDimensions)?;
+    let mut header = [0; 54];
+    header[..2].copy_from_slice(b"BM");
+    header[2..6].copy_from_slice(&size.to_le_bytes());
+    header[10] = 54; // pixel offset
+    header[14] = 40; // DIB length
+    header[18..22].copy_from_slice(&width.to_le_bytes());
+    header[22..26].copy_from_slice(&height.to_le_bytes());
+    header[26] = 1; // planes
+    header[28] = 24; // bits per pixel
+    header[34..38].copy_from_slice(&(size - 54).to_le_bytes());
+    Ok(header)
+}
+
+fn write_bmp24(rgb: RgbImage, writer: &mut impl Write) -> Result<()> {
+    let (width, height) = rgb.dimensions();
+    writer.write_all(&bmp24_header(width, height)?)?;
+    let row_len = width as usize * 3;
+    let padding = &[0; 3][..row_len.next_multiple_of(4) - row_len];
+    // The owned buffer can be consumed in bottom-up BGR order, one write per row.
+    let mut pixels = rgb.into_raw();
+    for row in pixels[..row_len * height as usize].rchunks_exact_mut(row_len) {
+        for pixel in row.as_chunks_mut::<3>().0 {
+            pixel.swap(0, 2);
+        }
+        writer.write_all(row)?;
+        if !padding.is_empty() {
+            writer.write_all(padding)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn encode(
     image: DynamicImage,
     to: Format,
@@ -230,6 +270,7 @@ pub(crate) fn encode(
             };
             // Both encoders accept RGB8 directly. Avoid a second full-size RGBA buffer.
             match image {
+                DynamicImage::ImageRgb8(rgb) if to == Format::Bmp => write_bmp24(rgb, &mut writer)?,
                 DynamicImage::ImageRgb8(rgb) => rgb.write_to(&mut writer, format)?,
                 other => other.into_rgba8().write_to(&mut writer, format)?,
             }
@@ -271,6 +312,27 @@ fn write_icon(image: DynamicImage, writer: impl Write) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bmp24_matches_reference_bytes_for_every_padding_and_row_order() {
+        for (width, height) in [(1, 1), (2, 3), (3, 5), (4, 7), (31, 17), (6001, 3)] {
+            let rgb = RgbImage::from_fn(width, height, |x, y| image::Rgb([x as u8, y as u8, 213]));
+            let mut reference = std::io::Cursor::new(Vec::new());
+            rgb.write_to(&mut reference, ImageFormat::Bmp).unwrap();
+            let mut bytes = Vec::new();
+            write_bmp24(rgb, &mut bytes).unwrap();
+            assert_eq!(bytes, reference.into_inner());
+        }
+    }
+
+    #[test]
+    fn bmp24_rejects_invalid_dimensions_and_propagates_short_writes() {
+        for (width, height) in [(0, 1), (1, 0), (1, u32::MAX), (u32::MAX, 1), (65536, 65536)] {
+            assert!(bmp24_header(width, height).is_err());
+        }
+        let mut short = [0; 57];
+        assert!(write_bmp24(RgbImage::new(1, 1), &mut short.as_mut_slice()).is_err());
+    }
 
     #[test]
     fn bmp_and_tiff_keep_rgb_compact_and_preserve_alpha() {
