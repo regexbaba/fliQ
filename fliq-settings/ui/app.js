@@ -60,6 +60,8 @@
     "ui-activity-skipped": "Skipped",
     "ui-activity-stills": "first frame only",
     "ui-activity-still": "Only the first frame of animated files was kept.",
+    "ui-activity-partials": "from an incomplete file",
+    "ui-activity-partial": "The source file is incomplete, so part of the picture may be missing.",
     "ui-activity-help": "How to fix",
     "ui-activity-help-failed": "Could not open the page. Visit fliqconvert.vercel.app/en/errors in your browser.",
     "ui-activity-retry": "Retry failed files",
@@ -67,6 +69,7 @@
     "ui-activity-retry-failed": "Could not start the retry. Refresh the list and try again.",
     "ui-activity-interrupted": "Interrupted",
     "ui-activity-undo": "Undo",
+    "ui-activity-undo-all": "Undo all listed",
     "ui-activity-confirm": "Keep as .fliq-undo",
     "ui-activity-cancel": "Cancel",
     "ui-activity-undone": "Undone",
@@ -1585,7 +1588,7 @@
       if (opsLink) opsLink.hidden = !isWindows;
       if (toolsLink) toolsLink.hidden = !isWindows;
 
-      const hashRoute = resolveHash(window.location.hash);
+      let hashRoute = resolveHash(window.location.hash);
       let initialBatches = null;
       if (isWindows && !hashRoute) {
         try {
@@ -1594,6 +1597,8 @@
         } catch {
           initialBatches = null;
         }
+        // The user may have chosen a view while the history was loading.
+        hashRoute = resolveHash(window.location.hash);
       }
 
       const hasOperations = Array.isArray(initialBatches) && initialBatches.some((b) => b && typeof b === "object");

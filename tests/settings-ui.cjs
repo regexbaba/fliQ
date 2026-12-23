@@ -363,7 +363,8 @@ test("operation center polls visible batches, preserves confirmation and keeps r
       if (command === "preview_language") return { "ui-activity-title": "İşlem merkezi",
         "ui-activity-help": "Nasıl çözülür?", "ui-activity-help-failed": "Sayfa açılamadı.",
         "ui-activity-retry": "Başarısızları yeniden dene", "ui-activity-retry-started": "Deneniyor.",
-        "ui-activity-retry-failed": "Başlatılamadı.", "ui-activity-stills": "yalnız ilk kare", "ui-activity-still": "Animasyon korunmadı." };
+        "ui-activity-retry-failed": "Başlatılamadı.", "ui-activity-stills": "yalnız ilk kare", "ui-activity-still": "Animasyon korunmadı.",
+        "ui-activity-partials": "eksik", "ui-activity-partial": "Dosya eksik." };
       if (command === "activity_clear") { window.cleared = true; return; }
       if (command === "activity_retry") { if (window.offline) throw "x"; window.retried = args; return; }
       if (command === "error_page") { window.opened = args; if (window.offline) throw "x"; return; }
@@ -376,8 +377,8 @@ test("operation center polls visible batches, preserves confirmation and keeps r
         ] };
       return window.cleared ? [active] : [active, {
         id: "b", status: "completed", started: Date.now(), total: 3, done: 3,
-        failed: 2, skipped: 0, stills: 1, retry: window.retried ? 0 : 2, entries: [
-          { id: "0", name: "sample.webp", status: "completed", canUndo: true, detail: "sample.png", stills: 1 }
+        failed: 2, skipped: 0, stills: 1, partial: 1, retry: window.retried ? 0 : 2, entries: [
+          { id: "0", name: "sample.webp", status: "completed", canUndo: true, detail: "sample.png", stills: 1, partial: 1 }
         ]
       }];
     } } };
@@ -392,9 +393,9 @@ test("operation center polls visible batches, preserves confirmation and keeps r
   assert.equal(await page.locator("#activity img").count(), 0);
   const previous = page.locator(".activity-batch").last();
   // The count stays visible while the batch is closed.
-  assert.equal(await previous.locator('.activity-count[data-tone="warning"]').innerText(), "1 yalnız ilk kare");
+  assert.equal(await previous.locator('.activity-count[data-tone="warning"]').innerText(), "1 yalnız ilk kare · 1 eksik");
   await previous.locator("summary").click();
-  assert.equal(await previous.locator(".activity-warning").innerText(), "Animasyon korunmadı.");
+  assert.equal(await previous.locator(".activity-warning").innerText(), "Animasyon korunmadı. Dosya eksik.");
   const active = page.locator(".activity-batch").first();
   assert.ok(await active.locator('.activity-count[data-tone="warning"]').isHidden());
   assert.ok(await active.locator(".activity-warning").isHidden());
@@ -564,7 +565,7 @@ test("problem reports show their contents first and recover from errors", async 
       await page.locator('#status-banner[data-tone="error"]').waitFor();
       await page.evaluate(() => { window.offline = false; });
       await open.click();
-      await page.locator('#status-banner[data-tone="idle"]').waitFor();
+      await page.locator('#status-banner[data-tone="idle"]').waitFor({ state: "attached" });
       assert.deepEqual((await calls()).map(([c]) => c), ["report_details", "report_open", "report_open"]);
       await page.locator('a[href="#general"]').click();
       await page.locator('[data-lang="tr"]').click();
@@ -922,4 +923,53 @@ test("optional tools poll dependency_progress and show download sizes on Install
   const pollsAfter = await page.evaluate(() => window.progressPolls);
   await new Promise(resolve => setTimeout(resolve, 350));
   assert.equal(await page.evaluate(() => window.progressPolls), pollsAfter);
+});
+
+test("a whole selection can be undone after one confirmation", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 720, height: 560 }, reducedMotion: "reduce" });
+  page.setDefaultTimeout(6000);
+  await page.addInitScript(defaults => {
+    window.undone = [];
+    window.__TAURI__ = { core: { invoke: async (command, args) => {
+      if (command === "get_state") return { defaults, config: { language: "en" }, platform: "windows" };
+      if (command === "update_state") return { current: "0.3.0", automatic: false };
+      if (command === "activity_undo") {
+        if (args.entryId === "1" && !window.unlocked) throw "in use";
+        window.undone.push(args.entryId);
+        return;
+      }
+      if (command !== "activity_list") return [];
+      const entry = id => ({ id, name: id + ".webp", status: window.undone.includes(id) ? "undone" : "completed",
+        canUndo: !window.undone.includes(id) });
+      return [{ id: "a", status: "running", started: 2, total: 3, done: 2, entries: [entry("8"), entry("9")] },
+        { id: "b", status: "completed", started: 1, total: 4, done: 4, failed: 1,
+          entries: [entry("0"), entry("1"), entry("2"), { id: "3", name: "x.webp", status: "failed" }] }];
+    } } };
+  }, map);
+  await page.goto(UI_URL);
+  const batch = page.locator(".activity-batch").last();
+  await page.locator(".activity-batch").first().waitFor();
+  // Work in progress keeps running, so its results are not offered yet.
+  assert.ok(await page.locator(".activity-batch").first().locator(".activity-undo-all").isHidden());
+  assert.ok(await batch.locator(".activity-progress").isHidden());
+  await batch.locator("summary").click();
+  const start = batch.locator(".activity-undo-all");
+  assert.equal(await start.textContent(), "Undo all listed (3)");
+  await start.click();
+  await page.keyboard.press("Escape");
+  assert.ok(await start.evaluate(node => node === document.activeElement));
+  await start.click();
+  assert.deepEqual(await page.evaluate(() => window.undone), []);
+  await batch.locator(".activity-confirm-all").click();
+  // One failure does not stop the others and stays available.
+  await page.locator('.activity-notice[data-tone="error"]').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.undone), ["0", "2"]);
+  assert.ok(await start.isHidden());
+  await page.evaluate(() => { window.unlocked = true; });
+  await batch.locator(".activity-undo").click();
+  await batch.locator(".activity-confirm").click();
+  await page.locator('.activity-notice[data-tone="success"]').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.undone), ["0", "2", "1"]);
 });

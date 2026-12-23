@@ -227,7 +227,15 @@ pub fn check(automatic: bool) -> Result<Option<String>> {
 }
 
 pub fn release_page() -> Result<()> {
-    open_page(PAGE)
+    let prefs = read_prefs().unwrap_or_default();
+    open_page(&release_url(prefs.available_version()))
+}
+
+fn release_url(version: Option<&str>) -> String {
+    match version {
+        Some(version) => format!("{PAGE}/tag/v{version}"),
+        None => PAGE.to_owned(),
+    }
 }
 
 /// Open the website's explanation of an error code. Only known codes reach it.
@@ -495,7 +503,8 @@ mod tests {
 
     #[test]
     fn opens_only_quotable_project_pages() {
-        assert!(project_url(PAGE));
+        assert!(project_url(&release_url(None)));
+        assert!(project_url(&release_url(Some("1.2.3-beta.4"))));
         for url in [
             "https://github.com/regexbaba/fliQ-fake/releases",
             "https://github.com/regexbaba/fliQ/releases'; calc '",

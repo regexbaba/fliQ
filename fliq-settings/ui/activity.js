@@ -100,6 +100,8 @@
     let reconciling = false;
     let hasLoaded = false;
     let retrying = null;
+    let confirmingAll = null;
+    let undoingAll = false;
 
     function setNotice(suffix, tone, source) {
       notice = { suffix, tone, source };
@@ -137,10 +139,10 @@
       failedChip.dataset.tone = "failed";
       const skippedChip = el("span", "activity-count");
       skippedChip.dataset.tone = "skipped";
-      const stillsChip = el("span", "activity-count");
-      stillsChip.dataset.tone = "warning";
+      const warningChip = el("span", "activity-count");
+      warningChip.dataset.tone = "warning";
       const fraction = el("span", "activity-fraction");
-      counts.append(failedChip, skippedChip, stillsChip, fraction);
+      counts.append(failedChip, skippedChip, warningChip, fraction);
       top.append(chevron, badge, time, counts);
 
       const progress = el("progress", "activity-progress");
@@ -148,10 +150,19 @@
       const retry = el("button", "btn btn-subtle btn-sm activity-retry");
       retry.type = "button";
       retry.hidden = true;
+      const undoAll = {};
+      for (const [name, cls] of [["start", "activity-undo-all btn-subtle"], ["confirm", "activity-confirm-all"], ["cancel", "activity-cancel-all btn-ghost"]]) {
+        const button = el("button", "btn btn-sm " + cls);
+        button.type = "button";
+        button.hidden = true;
+        undoAll[name] = button;
+      }
+      const batchActions = el("div", "activity-batch-actions");
+      batchActions.append(retry, undoAll.start, undoAll.confirm, undoAll.cancel);
       const truncatedEl = el("p", "activity-truncated");
       truncatedEl.hidden = true;
       const entriesList = el("ul", "activity-entries");
-      details.append(summary, retry, truncatedEl, entriesList);
+      details.append(summary, batchActions, truncatedEl, entriesList);
 
       details.addEventListener("toggle", () => {
         // Ignore queued events from initial expansion or a removed batch.
@@ -159,7 +170,7 @@
         if (details.open !== openBatches.has(batchId)) render();
       });
 
-      return { details, badge, time, failedChip, skippedChip, stillsChip, fraction, progress, retry, truncatedEl, entriesList, entryNodes: new Map() };
+      return { details, badge, time, failedChip, skippedChip, warningChip, fraction, progress, retry, undoAll, batchActions, truncatedEl, entriesList, entryNodes: new Map() };
     }
 
     function createEntryNode(entryId) {
@@ -312,16 +323,29 @@
           if (failed > 0) rec.failedChip.textContent = `${failed} ${tr("failed")}`;
           rec.skippedChip.hidden = skipped === 0;
           if (skipped > 0) rec.skippedChip.textContent = `${skipped} ${tr("skipped")}`;
-          const stills = Math.max(0, Number(batch.stills) || 0);
-          rec.stillsChip.hidden = stills === 0;
-          if (stills > 0) rec.stillsChip.textContent = `${stills} ${tr("stills")}`;
+          const warnings = [[batch.stills, "stills"], [batch.partial, "partials"]]
+            .filter(([count]) => Number(count) > 0).map(([count, text]) => `${count} ${tr(text)}`);
+          rec.warningChip.hidden = !warnings.length;
+          rec.warningChip.textContent = warnings.join(" · ");
 
           const retryable = Math.max(0, Number(batch.retry) || 0);
           rec.retry.hidden = retryable === 0;
           rec.retry.disabled = retrying !== null || clearing;
           rec.retry.textContent = `${tr("retry")} (${retryable})`;
 
+          const undoable = status === "running" ? 0 : undoableIds(batch).length;
+          if (confirmingAll === batchId && undoable < 2) confirmingAll = null;
+          const asking = confirmingAll === batchId;
+          rec.undoAll.start.hidden = undoable < 2 || asking;
+          rec.undoAll.confirm.hidden = rec.undoAll.cancel.hidden = !asking;
+          rec.undoAll.start.textContent = `${tr("undo-all")} (${undoable})`;
+          rec.undoAll.confirm.textContent = `${tr("confirm")} (${undoable})`;
+          rec.undoAll.cancel.textContent = tr("cancel");
+          for (const button of Object.values(rec.undoAll)) button.disabled = undoingAll || clearing;
+          rec.batchActions.hidden = retryable === 0 && undoable < 2;
+
           const pLabel = progressText(done, total);
+          rec.progress.hidden = status !== "running";
           rec.fraction.textContent = `${done}/${total}`;
           rec.fraction.title = pLabel;
           rec.progress.setAttribute("aria-label", pLabel);
@@ -368,8 +392,10 @@
             eRec.detail.textContent = detailText;
             eRec.detail.hidden = !detailText;
 
-            eRec.warning.hidden = !(Number(entry.stills) > 0);
-            eRec.warning.textContent = eRec.warning.hidden ? "" : tr("still");
+            const warnings = [["stills", "still"], ["partial", "partial"]]
+              .filter(([count]) => Number(entry[count]) > 0).map(([, text]) => tr(text));
+            eRec.warning.hidden = !warnings.length;
+            eRec.warning.textContent = warnings.join(" ");
 
             const code = /^FQ-\d{3}$/.test(entry.code) ? entry.code : "";
             eRec.help.hidden = !code;
@@ -509,6 +535,41 @@
       }
     }
 
+    function undoableIds(batch) {
+      return (Array.isArray(batch?.entries) ? batch.entries : [])
+        .filter((entry) => entry?.canUndo && entry.status !== "undone").map((entry) => String(entry.id ?? ""));
+    }
+
+    function cancelAll(details) {
+      confirmingAll = null;
+      render(false);
+      details.querySelector(".activity-undo-all").focus();
+    }
+
+    async function performUndoAll(batchId) {
+      if (undoingAll || clearing) return;
+      undoingAll = true;
+      const ids = undoableIds(batches.find((batch) => String(batch?.id ?? "") === batchId));
+      const keys = ids.map((id) => entryKey(batchId, id)).filter((key) => !inFlightUndo.has(key));
+      keys.forEach((key) => inFlightUndo.add(key));
+      render(false);
+      stopPolling();
+      let failed = 0;
+      for (const entryId of ids) {
+        try {
+          await callBackend("activity_undo", { batchId, entryId });
+        } catch {
+          failed += 1;
+        }
+      }
+      keys.forEach((key) => inFlightUndo.delete(key));
+      undoingAll = false;
+      confirmingAll = null;
+      setNotice(failed ? "changed" : "undone", failed ? "error" : "success", "action");
+      await load(false, true);
+      refocus(batchNodes.get(batchId)?.details.querySelector("summary"));
+    }
+
     async function retryFailed(batchId) {
       if (retrying || clearing) return;
       retrying = batchId;
@@ -573,8 +634,23 @@
       }
       const li = btn.closest(".activity-entry");
       const details = btn.closest(".activity-batch");
-      if (!li || !details) return;
+      if (!details) return;
       const batchId = details.dataset.batchId;
+      if (btn.classList.contains("activity-undo-all")) {
+        confirmingAll = batchId;
+        render(false);
+        details.querySelector(".activity-confirm-all").focus();
+        return;
+      }
+      if (btn.classList.contains("activity-cancel-all")) {
+        cancelAll(details);
+        return;
+      }
+      if (btn.classList.contains("activity-confirm-all")) {
+        performUndoAll(batchId);
+        return;
+      }
+      if (!li) return;
       const entryId = li.dataset.entryId;
       const key = entryKey(batchId, entryId);
 
@@ -593,6 +669,11 @@
 
     listEl.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
+      if (event.target.matches(".activity-confirm-all, .activity-cancel-all")) {
+        event.preventDefault();
+        cancelAll(event.target.closest(".activity-batch"));
+        return;
+      }
       const group = event.target.closest(".activity-confirm-group");
       if (!group) return;
       const li = group.closest(".activity-entry");

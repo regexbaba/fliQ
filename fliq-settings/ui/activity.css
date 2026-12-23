@@ -96,7 +96,6 @@
 }
 
 .activity-time {
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: 12px;
   color: var(--text-muted);
@@ -112,7 +111,6 @@
 }
 
 .activity-fraction {
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: 12.5px;
   font-weight: 600;
@@ -120,7 +118,6 @@
 }
 
 .activity-count {
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: 12px;
   font-weight: 500;
@@ -190,20 +187,11 @@
   background: var(--accent);
 }
 
-.activity-batch[data-status="completed"] .activity-progress::-webkit-progress-value,
-.activity-batch[data-status="completed"] .activity-progress::-moz-progress-bar {
-  background: var(--success);
-}
-
-.activity-batch[data-status="completed"][data-has-failed="true"] .activity-progress::-webkit-progress-value,
-.activity-batch[data-status="completed"][data-has-failed="true"] .activity-progress::-moz-progress-bar,
-.activity-batch[data-status="interrupted"] .activity-progress::-webkit-progress-value,
-.activity-batch[data-status="interrupted"] .activity-progress::-moz-progress-bar {
-  background: var(--warn);
-}
-
 /* Entry rows */
-.activity-retry {
+.activity-batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin: 0 0 10px 16px;
 }
 

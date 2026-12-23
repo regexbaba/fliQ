@@ -103,6 +103,8 @@
       confirming = false; available = ""; status = "checking"; render();
       const res = await callBackend("update_check", { automatic });
       available = typeof res === "string" ? res.trim() : "";
+      // Whether this copy can install it is only checked once there is an update.
+      if (available) applyState(await callBackend("update_state"));
       status = available ? "available" : "latest";
     };
 
@@ -112,6 +114,7 @@
       runBusy(async () => {
         try { applyState(await callBackend("update_auto", { enabled: pendingAuto })); if (status === "error") status = ""; }
         finally { pendingAuto = null; }
+        if (state.automatic && state.due) await doCheck(true);
       });
     });
     checkBtn.addEventListener("click", () => runBusy(doCheck));
