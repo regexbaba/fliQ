@@ -1,5 +1,5 @@
 use crate::{
-    error::{FliqError, Result},
+    error::{Code, FliqError, Result},
     formats::Format,
     output::write_atomic,
 };
@@ -138,14 +138,18 @@ fn run(name: &'static str, exe: &Path, args: &[String], dir: &Path, timeout: u32
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()?;
+        .spawn()
+        .map_err(|e| FliqError::Start(name, e))?;
     let deadline = Instant::now() + Duration::from_millis(u64::from(timeout));
     loop {
         if let Some(status) = child.try_wait()? {
             return if status.success() {
                 Ok(())
             } else {
-                Err(FliqError::Document(format!("{name} exited with {status}")))
+                Err(FliqError::document(
+                    Code::HelperFailed,
+                    format!("{name} exited with {status}"),
+                ))
             };
         }
         if Instant::now() >= deadline {
@@ -171,7 +175,7 @@ impl Drop for Handle {
 
 #[cfg(windows)]
 fn win(e: windows::core::Error) -> FliqError {
-    FliqError::Document(e.to_string())
+    FliqError::document(Code::ToolStart, e.to_string())
 }
 
 #[cfg(windows)]
@@ -241,9 +245,10 @@ fn run(name: &'static str, exe: &Path, args: &[String], dir: &Path, timeout: u32
                 if code == 0 {
                     Ok(())
                 } else {
-                    Err(FliqError::Document(format!(
-                        "{name} exited with code {code}"
-                    )))
+                    Err(FliqError::document(
+                        Code::HelperFailed,
+                        format!("{name} exited with code {code}"),
+                    ))
                 }
             }
             _ => Err(win(windows::core::Error::from_thread())),
@@ -332,13 +337,18 @@ pub(super) fn convert(input: &Path, source: Format, to: Format) -> Result<PathBu
         &mut File::create_new(dir.join(&original))?,
     )?;
     run(name, &exe, &args, dir, TIMEOUT_MS)?;
-    let mut result = File::open(dir.join(output))
-        .map_err(|e| FliqError::Document(format!("{name} produced no output: {e}")))?;
+    let mut result = File::open(dir.join(output)).map_err(|e| {
+        FliqError::document(
+            Code::HelperNoOutput,
+            format!("{name} produced no output: {e}"),
+        )
+    })?;
     write_atomic(input, to, |file| {
         if io::copy(&mut result, file)? == 0 {
-            return Err(FliqError::Document(format!(
-                "{name} produced an empty file"
-            )));
+            return Err(FliqError::document(
+                Code::HelperNoOutput,
+                format!("{name} produced an empty file"),
+            ));
         }
         Ok(())
     })

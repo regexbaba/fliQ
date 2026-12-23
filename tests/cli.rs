@@ -91,7 +91,8 @@ fn mixed_batch_continues_in_order() {
     assert_eq!(result.status.code(), Some(1));
     let errors = String::from_utf8(result.stderr).unwrap();
     assert!(errors.contains("✗ bad.txt: unsupported format"));
-    assert!(errors.contains("only the first GIF frame"));
+    // The animation is kept, so there is nothing to warn about.
+    assert!(!errors.contains("warning"), "{errors}");
     assert_eq!(
         String::from_utf8(result.stdout)
             .unwrap()
@@ -180,4 +181,86 @@ fn mixed_raster_batch_keeps_good_outputs_after_a_decode_failure() {
         assert_eq!(decoded.as_rgb8().unwrap(), &large);
     }
     assert_eq!(std::fs::read(root.join("small.png")).unwrap(), small);
+}
+
+#[test]
+fn every_failure_carries_the_code_of_its_cause() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let picture = fs::read("tests/fixtures/sample.png").unwrap();
+    fs::write(dir.join("good.png"), &picture).unwrap();
+    fs::write(dir.join("cut.png"), &picture[..picture.len() / 2]).unwrap();
+    fs::write(dir.join("empty.png"), b"").unwrap();
+    fs::write(dir.join("note.txt"), b"plain text").unwrap();
+    fs::write(
+        dir.join("locked.docx"),
+        b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 encrypted",
+    )
+    .unwrap();
+    fs::write(dir.join("bad.csv"), b"ad,\xfe\xfdehir\n1,2\n").unwrap();
+    let run = |args: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
+            .current_dir(dir)
+            .env("APPDATA", dir)
+            .env("LOCALAPPDATA", dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "{result:?}");
+        String::from_utf8(result.stderr).unwrap()
+    };
+    for (file, to, code) in [
+        ("gone.png", "webp", 101),
+        ("note.txt", "png", 201),
+        ("good.png", "mp4", 202),
+        ("good.png", "nonsense", 202),
+        ("empty.png", "webp", 203),
+        ("cut.png", "webp", 301),
+        ("locked.docx", "pdf", 412),
+        ("bad.csv", "xlsx", 408),
+    ] {
+        let errors = run(&["convert", "--to", to, file]);
+        let mut lines = errors.lines();
+        let line = lines.next().unwrap();
+        assert!(line.starts_with(&format!("✗ {file}: ")), "{errors}");
+        assert!(line.ends_with(&format!(" (FQ-{code})")), "{errors}");
+        assert_eq!(
+            lines.collect::<Vec<_>>(),
+            ["Error codes explained: https://fliqconvert.vercel.app/en/errors"]
+        );
+    }
+    // A group names the file that stopped it.
+    let errors = run(&["combine-pdf", "good.png", "empty.png"]);
+    assert!(
+        errors.starts_with("✗ empty.png: the file is empty (FQ-203)"),
+        "{errors}"
+    );
+    fs::create_dir_all(dir.join("fliQ")).unwrap();
+    fs::write(dir.join("fliQ/config.toml"), "language = \"tr\"\n").unwrap();
+    assert!(run(&["convert", "--to", "webp", "empty.png"]).contains("/tr/errors"));
+}
+
+#[test]
+#[cfg(windows)]
+fn a_file_open_elsewhere_is_reported_as_in_use() {
+    use std::fs;
+    use std::os::windows::fs::OpenOptionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("open.png");
+    fs::copy("tests/fixtures/sample.png", &path).unwrap();
+    let _lock = fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
+        .env("APPDATA", tmp.path())
+        .env("LOCALAPPDATA", tmp.path())
+        .args(["convert", "--to", "webp"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    let errors = String::from_utf8(result.stderr).unwrap();
+    assert!(errors.contains("(FQ-103)"), "{errors}");
 }

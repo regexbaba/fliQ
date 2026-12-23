@@ -174,7 +174,7 @@ It keeps the active file and two backups, up to 1 MiB each.
 
 ### Operation center on Windows
 
-Open **Settings → Operation center** to follow Explorer batches. Progress counts finished tasks, including failures and skips. A merge or combine operation counts as one task. Expand a batch to inspect file names, results and errors. The panel refreshes while visible. A batch interrupted by a worker exit is marked as interrupted. Console conversions are outside this history.
+Open **Settings → Operation center** to follow Explorer batches. Progress counts finished tasks, including failures and skips. A merge or combine operation counts as one task. Expand a batch to inspect file names, results and errors. Animated files that kept only their first frame are counted and marked. The panel refreshes while visible. A batch interrupted by a worker exit is marked as interrupted. Console conversions are outside this history.
 
 **Undo** is available for eligible single-file outputs after a batch stops. Confirm to append `.fliq-undo` to the output name in the same folder. To restore it, remove that suffix when the original output name is available. Undo checks file identity and SHA-256, refuses edits, replacements and hard links, and never overwrites an existing backup. Skipped inputs and folders of rendered or split PDF pages have no undo action.
 
@@ -200,9 +200,18 @@ The CLI checks file signatures first and warns when it falls back to the extensi
 It skips matching formats and keeps originals. Outputs go beside each input, with suffixes from (1) through (999) when needed.
 
 JPEG uses quality 90 and a white background. WebP uses lossy quality 85 by default.
-ICO files include 16, 32, 48 and 256 pixel frames with transparent padding. The largest frame uses PNG compression. GIF input uses only the first frame.
+ICO files include 16, 32, 48 and 256 pixel frames with transparent padding. The largest frame uses PNG compression.
+
+Converting between GIF, WebP and PNG keeps an animation with its timing, repeat count and transparency. GIF allows 256 colours per frame, so detailed frames lose some colour.
+
+Other formats and PDF cannot hold an animation, so they receive only the first frame. The same happens when a later frame is damaged. fliQ says so each time: the CLI prints a warning, and on Windows the notification and the Operation center report it. The original keeps its animation. A warning does not change the exit code.
+
 The command exits with 0 on success or 1 if any file fails. Invalid command syntax returns 2.
 The console runs its own parallel conversions without the Explorer queue. It reports results in argument order.
+
+### Error codes
+
+Each failure ends with a code that names its cause, such as `FQ-103` for a file that another program keeps open. The [error code page](https://fliqconvert.vercel.app/en/errors) explains every code and how to fix it. In the Operation center, the code beside a failed file opens its explanation. A notification shows the code when all failures in the batch share it. The list is kept in `assets/errors.json`.
 
 ## Image profiles
 

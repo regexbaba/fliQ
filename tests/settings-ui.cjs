@@ -217,22 +217,25 @@ test("operation center polls visible batches, preserves confirmation and keeps r
   page.setDefaultTimeout(6000);
   await page.addInitScript(defaults => {
     window.polls = 0;
-    window.__TAURI__ = { core: { invoke: async command => {
+    window.__TAURI__ = { core: { invoke: async (command, args) => {
       if (command === "get_state") return { defaults, config: { language: "en" }, platform: "windows" };
       if (command === "update_state") return { current: "0.2.0", automatic: false };
       if (command === "dependency_status") return [];
-      if (command === "preview_language") return { "ui-activity-title": "İşlem merkezi" };
+      if (command === "preview_language") return { "ui-activity-title": "İşlem merkezi",
+        "ui-activity-help": "Nasıl çözülür?", "ui-activity-help-failed": "Sayfa açılamadı.",
+        "ui-activity-stills": "yalnız ilk kare", "ui-activity-still": "Animasyon korunmadı." };
       if (command === "activity_clear") { window.cleared = true; return; }
+      if (command === "error_page") { window.opened = args; if (window.offline) throw "x"; return; }
       if (command !== "activity_list") throw new Error(command);
       window.polls++;
       const active = { id: "a", status: "running", started: Date.now(), total: 4,
         done: window.advanced ? 2 : 1, failed: 1, skipped: 0, entries: [
-          { id: "0", name: "<img src=x>.webp", status: "failed", canUndo: false, detail: "error" }
+          { id: "0", name: "<img src=x>.webp", status: "failed", canUndo: false, detail: "error", code: "FQ-103" }
         ] };
       return window.cleared ? [active] : [active, {
         id: "b", status: "completed", started: Date.now(), total: 1, done: 1,
-        failed: 0, skipped: 0, entries: [
-          { id: "0", name: "sample.webp", status: "completed", canUndo: true, detail: "sample.png" }
+        failed: 0, skipped: 0, stills: 1, entries: [
+          { id: "0", name: "sample.webp", status: "completed", canUndo: true, detail: "sample.png", stills: 1 }
         ]
       }];
     } } };
@@ -244,7 +247,23 @@ test("operation center polls visible batches, preserves confirmation and keeps r
   assert.equal(await page.locator("#activity-title").textContent(), "İşlem merkezi");
   assert.equal(await page.locator("#activity img").count(), 0);
   const previous = page.locator(".activity-batch").last();
+  // The count stays visible while the batch is closed.
+  assert.equal(await previous.locator('.activity-count[data-tone="warning"]').innerText(), "1 yalnız ilk kare");
   await previous.locator("summary").click();
+  assert.equal(await previous.locator(".activity-warning").innerText(), "Animasyon korunmadı.");
+  const active = page.locator(".activity-batch").first();
+  assert.ok(await active.locator('.activity-count[data-tone="warning"]').isHidden());
+  assert.ok(await active.locator(".activity-warning").isHidden());
+  // A failure links to its explanation, a success and older records do not.
+  assert.ok(await previous.locator(".activity-help").isHidden());
+  const help = active.locator(".activity-help");
+  assert.equal(await help.innerText(), "FQ-103 · Nasıl çözülür?");
+  await help.click();
+  assert.deepEqual(await page.evaluate(() => window.opened), { language: "tr", code: "FQ-103" });
+  await page.evaluate(() => { window.offline = true; });
+  await help.click();
+  await page.locator('.activity-notice[data-tone="error"]').waitFor();
+  assert.equal(await page.locator(".activity-notice").innerText(), "Sayfa açılamadı.");
   await previous.locator(".activity-undo").click();
   await page.evaluate(() => { window.advanced = true; });
   await page.locator('.activity-progress[value="2"]').waitFor();

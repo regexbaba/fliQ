@@ -1,5 +1,5 @@
 use crate::{
-    error::{FliqError, Result},
+    error::{Code, FliqError, Result},
     formats::Format,
     output::write_atomic,
 };
@@ -39,12 +39,14 @@ fn csv_to_xlsx(input: &Path) -> Result<PathBuf> {
 
     for (row_idx, record) in reader.records().enumerate() {
         let record = record.map_err(csv_read_err)?;
-        let row = u32::try_from(row_idx)
-            .map_err(|_| FliqError::Document("CSV exceeds maximum XLSX row limit".into()))?;
+        let row = u32::try_from(row_idx).map_err(|_| {
+            FliqError::document(Code::SheetTooLarge, "CSV exceeds maximum XLSX row limit")
+        })?;
 
         for (col_idx, raw_field) in record.iter().enumerate() {
-            let col = u16::try_from(col_idx)
-                .map_err(|_| FliqError::Document("CSV exceeds maximum XLSX column limit".into()))?;
+            let col = u16::try_from(col_idx).map_err(|_| {
+                FliqError::document(Code::SheetTooLarge, "CSV exceeds maximum XLSX column limit")
+            })?;
             let field = if row_idx == 0 && col_idx == 0 {
                 raw_field.strip_prefix('\u{feff}').unwrap_or(raw_field)
             } else {
@@ -89,7 +91,12 @@ fn xlsx_to_json(input: &Path) -> Result<PathBuf> {
         let mut writer = BufWriter::new(file);
         serde_json::Serializer::pretty(&mut writer)
             .collect_seq(objects)
-            .map_err(|err| FliqError::Document(format!("failed to write JSON: {err}")))?;
+            .map_err(|err| {
+                if err.is_io() {
+                    return FliqError::Io(err.into());
+                }
+                FliqError::document(Code::SheetWrite, format!("failed to write JSON: {err}"))
+            })?;
         writer.write_all(b"\n")?;
         writer.flush()?;
         Ok(())
@@ -98,15 +105,21 @@ fn xlsx_to_json(input: &Path) -> Result<PathBuf> {
 
 fn read_first_sheet(input: &Path) -> Result<Range<Data>> {
     let file = File::open(input)?;
-    let mut workbook: Xlsx<_> = Xlsx::new(BufReader::new(file))
-        .map_err(|err| FliqError::Document(format!("failed to open XLSX workbook: {err}")))?;
+    let mut workbook: Xlsx<_> = Xlsx::new(BufReader::new(file)).map_err(|err| {
+        FliqError::document(
+            Code::WorkbookUnreadable,
+            format!("failed to open XLSX workbook: {err}"),
+        )
+    })?;
     match workbook.worksheet_range_at(0) {
         Some(Ok(range)) => Ok(range),
-        Some(Err(err)) => Err(FliqError::Document(format!(
-            "failed to read first worksheet: {err}"
-        ))),
-        None => Err(FliqError::Document(
-            "XLSX workbook contains no worksheets".into(),
+        Some(Err(err)) => Err(FliqError::document(
+            Code::WorkbookUnreadable,
+            format!("failed to read first worksheet: {err}"),
+        )),
+        None => Err(FliqError::document(
+            Code::WorkbookUnreadable,
+            "XLSX workbook contains no worksheets",
         )),
     }
 }
@@ -319,15 +332,28 @@ fn format_excel_datetime(dt: &ExcelDateTime) -> String {
 }
 
 fn csv_read_err(err: csv::Error) -> FliqError {
-    FliqError::Document(format!("failed to read CSV: {err}"))
+    csv_err(err, Code::CsvUnreadable, "read")
 }
 
 fn csv_write_err(err: csv::Error) -> FliqError {
-    FliqError::Document(format!("failed to write CSV: {err}"))
+    csv_err(err, Code::SheetWrite, "write")
+}
+
+fn csv_err(err: csv::Error, code: Code, verb: &str) -> FliqError {
+    let text = format!("failed to {verb} CSV: {err}");
+    match err.into_kind() {
+        csv::ErrorKind::Io(err) => err.into(),
+        _ => FliqError::document(code, text),
+    }
 }
 
 fn xlsx_write_err(err: XlsxError) -> FliqError {
-    FliqError::Document(format!("failed to write XLSX: {err}"))
+    let code = match err {
+        XlsxError::IoError(err) => return err.into(),
+        XlsxError::RowColumnLimitError | XlsxError::MaxStringLengthExceeded => Code::SheetTooLarge,
+        _ => Code::SheetWrite,
+    };
+    FliqError::document(code, format!("failed to write XLSX: {err}"))
 }
 
 #[cfg(test)]

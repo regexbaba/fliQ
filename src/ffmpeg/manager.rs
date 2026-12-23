@@ -1,5 +1,5 @@
 use super::hidden;
-use crate::error::{FliqError, Result};
+use crate::error::{Code, FliqError, Result};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -45,10 +45,10 @@ fn checked(path: &Path, expected: &str) -> Result<File> {
     let mut hash = Sha256::new();
     io::copy(&mut file, &mut hash)?;
     if format!("{:x}", hash.finalize()) != expected {
-        return Err(FliqError::Media(format!(
-            "SHA-256 mismatch for {}",
-            path.display()
-        )));
+        return Err(FliqError::media(
+            Code::ComponentInvalid,
+            format!("SHA-256 mismatch for {}", path.display()),
+        ));
     }
     Ok(file)
 }
@@ -62,11 +62,14 @@ fn verify(bin: &Path, spec: &Spec) -> Result<Pack> {
             .files
             .get(name.to_string_lossy().as_ref())
             .filter(|_| entry.file_type().is_ok_and(|ty| ty.is_file()))
-            .ok_or_else(|| FliqError::Media("Unexpected component file".into()))?;
+            .ok_or_else(|| FliqError::media(Code::ComponentInvalid, "Unexpected component file"))?;
         guards.push(checked(&entry.path(), expected)?);
     }
     if guards.len() != spec.files.len() {
-        return Err(FliqError::Media("Incomplete component".into()));
+        return Err(FliqError::media(
+            Code::ComponentInvalid,
+            "Incomplete component",
+        ));
     }
     Ok(Pack {
         bin: bin.to_owned(),
@@ -79,8 +82,9 @@ fn consent(windowed: bool, label: &str) -> Result<bool> {
         return crate::notify::download_consent(label);
     }
     if !io::stdin().is_terminal() {
-        return Err(FliqError::Media(
-            "Run this command in an interactive console to approve the component download".into(),
+        return Err(FliqError::media(
+            Code::ConsentNeeded,
+            "Run this command in an interactive console to approve the component download",
         ));
     }
     eprint!("{label}. Download? [y/N] ");
@@ -113,11 +117,13 @@ fn install(root: &Path, spec: &Spec, windowed: bool, label: &str) -> Result<Pack
             ])
             .arg(archive)
             .arg(&spec.url)
-            .status()?;
+            .status()
+            .map_err(|e| FliqError::Start("curl", e))?;
         if !status.success() {
-            return Err(FliqError::Media(format!(
-                "Component download failed ({status})"
-            )));
+            return Err(FliqError::media(
+                Code::DownloadFailed,
+                format!("Component download failed ({status})"),
+            ));
         }
         Ok(())
     })
@@ -152,9 +158,13 @@ fn install_with(
         .arg(&archive)
         .arg("-C")
         .arg(temp.path())
-        .status()?;
+        .status()
+        .map_err(|e| FliqError::Start("tar", e))?;
     if !status.success() {
-        return Err(FliqError::Media("Component extraction failed".into()));
+        return Err(FliqError::media(
+            Code::ExtractFailed,
+            "Component extraction failed",
+        ));
     }
     let bin = if spec.url.ends_with(".tgz") {
         temp.path().join("bin")
@@ -210,7 +220,7 @@ fn components() -> Result<[Component; 2]> {
 fn local_root() -> Result<PathBuf> {
     env::var_os("LOCALAPPDATA")
         .map(|base| PathBuf::from(base).join("fliQ"))
-        .ok_or_else(|| FliqError::Media("Missing LOCALAPPDATA".into()))
+        .ok_or_else(|| FliqError::media(Code::Internal, "Missing LOCALAPPDATA"))
 }
 
 impl Component {
@@ -258,7 +268,7 @@ pub(super) fn get(windowed: bool) -> Result<&'static Pack> {
     match PACK.get_or_init(|| load_component("ffmpeg", windowed)) {
         Ok(pack) => Ok(pack),
         Err(FliqError::Cancelled) => Err(FliqError::Cancelled),
-        Err(err) => Err(FliqError::Media(err.to_string())),
+        Err(err) => Err(FliqError::media(err.code(), err.to_string())),
     }
 }
 
@@ -277,7 +287,7 @@ pub(crate) fn pdfium_path(windowed: bool) -> Result<PathBuf> {
             Ok(path)
         }
         Err(FliqError::Cancelled) => Err(FliqError::Cancelled),
-        Err(err) => Err(FliqError::Document(err.to_string())),
+        Err(err) => Err(FliqError::document(err.code(), err.to_string())),
     }
 }
 

@@ -1,0 +1,1272 @@
+{
+  "groups": [
+    {
+      "id": "files",
+      "title": {
+        "en": "Files, folders and drives",
+        "tr": "Dosyalar, klasörler ve sürücüler"
+      },
+      "codes": [
+        {
+          "code": "FQ-101",
+          "en": {
+            "title": "File not found",
+            "cause": "The file was moved, renamed or deleted before fliQ reached it.",
+            "fix": [
+              "Check that the file is still in the same folder.",
+              "Select it again in File Explorer and retry."
+            ]
+          },
+          "tr": {
+            "title": "Dosya bulunamadı",
+            "cause": "fliQ sıraya gelene kadar dosya taşınmış, yeniden adlandırılmış veya silinmiş.",
+            "fix": [
+              "Dosyanın hâlâ aynı klasörde olduğunu denetleyin.",
+              "Dosya Gezgini'nde yeniden seçip tekrar deneyin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-102",
+          "en": {
+            "title": "Access denied",
+            "cause": "Windows does not let fliQ read the file or write to its folder.",
+            "fix": [
+              "Copy the file to a folder of your own, such as Documents or Desktop, and convert the copy.",
+              "If Controlled folder access is on in Windows Security, allow fliQ there."
+            ]
+          },
+          "tr": {
+            "title": "Erişim engellendi",
+            "cause": "Windows, fliQ'in dosyayı okumasına veya bulunduğu klasöre yazmasına izin vermiyor.",
+            "fix": [
+              "Dosyayı Belgeler veya Masaüstü gibi kendi klasörünüze kopyalayıp kopyayı dönüştürün.",
+              "Windows Güvenliği'nde Denetimli klasör erişimi açıksa fliQ'e izin verin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-103",
+          "en": {
+            "title": "The file is in use",
+            "cause": "Another program has the file open and locked.",
+            "fix": [
+              "Close the program that uses the file, such as Word, Excel or a video editor.",
+              "If a download or a sync is still running, wait for it to finish.",
+              "Convert the file again."
+            ]
+          },
+          "tr": {
+            "title": "Dosya kullanımda",
+            "cause": "Başka bir program dosyayı açık tutuyor ve kilitlemiş.",
+            "fix": [
+              "Dosyayı kullanan programı kapatın. Örneğin Word, Excel veya video düzenleyici.",
+              "İndirme veya eşitleme sürüyorsa bitmesini bekleyin.",
+              "Dosyayı yeniden dönüştürün."
+            ]
+          }
+        },
+        {
+          "code": "FQ-104",
+          "en": {
+            "title": "Not enough disk space",
+            "cause": "The drive is full, a storage quota is used up, or the drive cannot hold a file this large.",
+            "fix": [
+              "Free some space on the drive that holds the file and retry.",
+              "On a FAT32 USB drive, files over 4 GB do not fit. Copy the source to another drive first."
+            ]
+          },
+          "tr": {
+            "title": "Diskte yer yok",
+            "cause": "Sürücü dolmuş, depolama kotası bitmiş veya sürücü bu büyüklükte bir dosyayı alamıyor.",
+            "fix": [
+              "Dosyanın bulunduğu sürücüde yer açıp yeniden deneyin.",
+              "FAT32 biçimli USB belleklere 4 GB'tan büyük dosya sığmaz. Kaynağı önce başka bir sürücüye kopyalayın."
+            ]
+          }
+        },
+        {
+          "code": "FQ-105",
+          "en": {
+            "title": "The drive is write protected",
+            "cause": "fliQ saves next to the original, and this drive only allows reading.",
+            "fix": [
+              "Turn off the lock switch on the memory card or USB drive if it has one.",
+              "Otherwise copy the file to your computer and convert it there."
+            ]
+          },
+          "tr": {
+            "title": "Sürücü yazmaya karşı korumalı",
+            "cause": "fliQ çıktıyı özgün dosyanın yanına kaydeder. Bu sürücü yalnızca okumaya izin veriyor.",
+            "fix": [
+              "Bellek kartında veya USB bellekte kilit anahtarı varsa kapatın.",
+              "Yoksa dosyayı bilgisayarınıza kopyalayıp orada dönüştürün."
+            ]
+          }
+        },
+        {
+          "code": "FQ-106",
+          "en": {
+            "title": "The path is too long or invalid",
+            "cause": "The folder names and the file name together are too long, or contain characters Windows does not accept.",
+            "fix": [
+              "Shorten the file name.",
+              "Or move the file to a folder closer to the root, such as Documents, and retry."
+            ]
+          },
+          "tr": {
+            "title": "Dosya yolu çok uzun veya geçersiz",
+            "cause": "Klasör adlarıyla dosya adı birlikte çok uzun veya Windows'un kabul etmediği karakterler içeriyor.",
+            "fix": [
+              "Dosya adını kısaltın.",
+              "Ya da dosyayı Belgeler gibi daha üst bir klasöre taşıyıp yeniden deneyin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-107",
+          "en": {
+            "title": "The cloud file could not be downloaded",
+            "cause": "The file is stored only online in OneDrive or a similar service, and the service could not deliver it.",
+            "fix": [
+              "Check your internet connection and that the sync program is running and signed in.",
+              "Right-click the file, choose Always keep on this device, wait for the download and retry."
+            ]
+          },
+          "tr": {
+            "title": "Bulut dosyası indirilemedi",
+            "cause": "Dosya yalnızca OneDrive veya benzeri bir hizmette çevrimiçi duruyor ve hizmet dosyayı getiremedi.",
+            "fix": [
+              "İnternet bağlantınızı ve eşitleme programının açık, oturumun etkin olduğunu denetleyin.",
+              "Dosyaya sağ tıklayıp Her zaman bu cihazda tut seçeneğini seçin, indirme bitince yeniden deneyin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-108",
+          "en": {
+            "title": "The drive or network is disconnected",
+            "cause": "A USB drive was removed, or a network folder stopped responding.",
+            "fix": [
+              "Reconnect the drive, or open the network folder in File Explorer to check it.",
+              "For large files, copy the source to your computer first."
+            ]
+          },
+          "tr": {
+            "title": "Sürücü veya ağ bağlantısı kesildi",
+            "cause": "USB bellek çıkarılmış veya ağ klasörü yanıt vermiyor.",
+            "fix": [
+              "Sürücüyü yeniden bağlayın veya ağ klasörünü Dosya Gezgini'nde açarak denetleyin.",
+              "Büyük dosyalarda kaynağı önce bilgisayarınıza kopyalayın."
+            ]
+          }
+        },
+        {
+          "code": "FQ-109",
+          "en": {
+            "title": "The file could not be read completely",
+            "cause": "The file ends early or the drive reports a read error.",
+            "fix": [
+              "Open the file in its usual program. If it does not open there either, use another copy or download it again.",
+              "If several files on the same drive fail, back up the drive and check it for errors."
+            ]
+          },
+          "tr": {
+            "title": "Dosya sonuna kadar okunamadı",
+            "cause": "Dosya yarıda bitiyor veya sürücü okuma hatası veriyor.",
+            "fix": [
+              "Dosyayı normalde kullandığınız programda açın. Orada da açılmıyorsa başka bir kopya kullanın veya yeniden indirin.",
+              "Aynı sürücüdeki birden çok dosya hata veriyorsa sürücüyü yedekleyip hatalara karşı denetleyin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-110",
+          "en": {
+            "title": "Blocked by security software",
+            "cause": "Your antivirus stopped access to the file because it looks harmful.",
+            "fix": [
+              "Open your antivirus and read what it reported about the file.",
+              "Do not convert the file if you do not trust where it came from."
+            ]
+          },
+          "tr": {
+            "title": "Güvenlik yazılımı engelledi",
+            "cause": "Antivirüs programınız dosyayı zararlı gördüğü için erişimi durdurdu.",
+            "fix": [
+              "Antivirüs programınızı açıp dosya hakkında ne bildirdiğine bakın.",
+              "Kaynağına güvenmiyorsanız dosyayı dönüştürmeyin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-111",
+          "en": {
+            "title": "No free output name",
+            "cause": "fliQ never overwrites files. The folder already holds outputs numbered up to (999) for this name.",
+            "fix": [
+              "Move or delete the old outputs, or rename the source file, and retry."
+            ]
+          },
+          "tr": {
+            "title": "Boş çıktı adı kalmadı",
+            "cause": "fliQ hiçbir dosyanın üzerine yazmaz. Klasörde bu ad için (999)'a kadar numaralanmış çıktılar var.",
+            "fix": [
+              "Eski çıktıları taşıyın veya silin ya da kaynak dosyanın adını değiştirip yeniden deneyin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-199",
+          "en": {
+            "title": "Another file error",
+            "cause": "Windows reported a less common problem while reading or writing.",
+            "fix": [
+              "Copy the file to Documents and convert the copy.",
+              "If it fails again, restart the computer and send us the message shown next to the code."
+            ]
+          },
+          "tr": {
+            "title": "Diğer dosya hatası",
+            "cause": "Windows okuma veya yazma sırasında daha seyrek görülen bir sorun bildirdi.",
+            "fix": [
+              "Dosyayı Belgeler klasörüne kopyalayıp kopyayı dönüştürün.",
+              "Yine olmazsa bilgisayarı yeniden başlatın ve kodun yanındaki iletiyi bize gönderin."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "types",
+      "title": {
+        "en": "File types and limits",
+        "tr": "Dosya türleri ve sınırlar"
+      },
+      "codes": [
+        {
+          "code": "FQ-201",
+          "en": {
+            "title": "File type not supported",
+            "cause": "fliQ looks at the contents, not only the extension, and does not recognize this file.",
+            "fix": [
+              "Check the supported formats on the home page.",
+              "If the extension was changed by hand, restore the original one. Renaming a file does not convert it.",
+              "Open the file in the program that made it and export it in a common format."
+            ]
+          },
+          "tr": {
+            "title": "Dosya türü desteklenmiyor",
+            "cause": "fliQ yalnızca uzantıya değil içeriğe de bakar ve bu dosyayı tanımadı.",
+            "fix": [
+              "Ana sayfadaki desteklenen formatlara bakın.",
+              "Uzantı elle değiştirildiyse eski hâline getirin. Dosyanın adını değiştirmek onu dönüştürmez.",
+              "Dosyayı oluşturan programda açıp yaygın bir formatta dışa aktarın."
+            ]
+          }
+        },
+        {
+          "code": "FQ-202",
+          "en": {
+            "title": "Not available for this type",
+            "cause": "fliQ knows the file, but this conversion or action does not exist for it.",
+            "fix": [
+              "Right-click the file and pick one of the options listed for it.",
+              "In a mixed selection, select only files of the same kind.",
+              "Convert in two steps if needed. For example, first to PNG and then to the format you want."
+            ]
+          },
+          "tr": {
+            "title": "Bu tür için kullanılamıyor",
+            "cause": "fliQ dosyayı tanıyor ama seçilen dönüştürme veya işlem bu tür için yok.",
+            "fix": [
+              "Dosyaya sağ tıklayıp onun için listelenen seçeneklerden birini seçin.",
+              "Karışık seçimlerde yalnızca aynı türdeki dosyaları seçin.",
+              "Gerekirse iki adımda dönüştürün. Örneğin önce PNG'ye, sonra istediğiniz formata."
+            ]
+          }
+        },
+        {
+          "code": "FQ-203",
+          "en": {
+            "title": "The file is empty",
+            "cause": "The file is 0 bytes. This usually comes from an unfinished download or copy.",
+            "fix": [
+              "Download or copy the file again.",
+              "Check that its size in File Explorer is larger than 0 KB."
+            ]
+          },
+          "tr": {
+            "title": "Dosya boş",
+            "cause": "Dosya 0 bayt. Genellikle yarım kalan bir indirme veya kopyalamadan kaynaklanır.",
+            "fix": [
+              "Dosyayı yeniden indirin veya kopyalayın.",
+              "Dosya Gezgini'nde boyutunun 0 KB'tan büyük olduğunu denetleyin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-204",
+          "en": {
+            "title": "The target size cannot be reached",
+            "cause": "Reaching the requested file size would ruin the quality.",
+            "fix": [
+              "Raise the target size in fliQ Settings.",
+              "Shorten the video or resize the image first."
+            ]
+          },
+          "tr": {
+            "title": "Hedef boyuta inilemiyor",
+            "cause": "İstenen dosya boyutuna inmek kaliteyi aşırı bozacaktı.",
+            "fix": [
+              "fliQ Ayarları'nda hedef boyutu yükseltin.",
+              "Videoyu kısaltın veya önce görseli yeniden boyutlandırın."
+            ]
+          }
+        },
+        {
+          "code": "FQ-205",
+          "en": {
+            "title": "The image is too large",
+            "cause": "The width, height or memory need is above what fliQ or the target format allows. WebP, for example, stops at 16,383 pixels per side.",
+            "fix": [
+              "Resize the image to a smaller size first.",
+              "Or pick PNG or TIFF, which allow larger images."
+            ]
+          },
+          "tr": {
+            "title": "Görsel çok büyük",
+            "cause": "Genişlik, yükseklik veya gereken bellek fliQ'in ya da hedef formatın sınırını aşıyor. Örneğin WebP'de bir kenar en fazla 16.383 piksel olabilir.",
+            "fix": [
+              "Önce görseli küçültün.",
+              "Ya da daha büyük görsellere izin veren PNG veya TIFF'i seçin."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "images",
+      "title": {
+        "en": "Images",
+        "tr": "Görseller"
+      },
+      "codes": [
+        {
+          "code": "FQ-301",
+          "en": {
+            "title": "The image is damaged",
+            "cause": "Part of the image is missing or its data is not valid.",
+            "fix": [
+              "Open the image in Photos. If it looks cut off or does not open, download or copy it again.",
+              "If it does open, save it again from an image editor and convert the new file."
+            ]
+          },
+          "tr": {
+            "title": "Görsel bozuk",
+            "cause": "Görselin bir bölümü eksik veya verisi geçersiz.",
+            "fix": [
+              "Görseli Fotoğraflar'da açın. Yarım görünüyor veya açılmıyorsa yeniden indirin ya da kopyalayın.",
+              "Açılıyorsa bir görsel düzenleyicide yeniden kaydedip yeni dosyayı dönüştürün."
+            ]
+          }
+        },
+        {
+          "code": "FQ-302",
+          "en": {
+            "title": "Unsupported kind of image",
+            "cause": "The format is supported, but this file uses a rare color type or compression.",
+            "fix": [
+              "Open the image in an editor and save it as a standard 8-bit RGB PNG or JPEG.",
+              "Convert the new file."
+            ]
+          },
+          "tr": {
+            "title": "Desteklenmeyen görsel çeşidi",
+            "cause": "Format destekleniyor ama bu dosya seyrek kullanılan bir renk türü veya sıkıştırma içeriyor.",
+            "fix": [
+              "Görseli bir düzenleyicide açıp standart 8 bit RGB PNG veya JPEG olarak kaydedin.",
+              "Yeni dosyayı dönüştürün."
+            ]
+          }
+        },
+        {
+          "code": "FQ-303",
+          "en": {
+            "title": "Animated images cannot be resized or compressed",
+            "cause": "This action would leave only one frame, so fliQ stops instead of losing the animation.",
+            "fix": [
+              "To keep the animation, use a plain conversion between GIF, WebP and PNG.",
+              "If one frame is enough, convert to JPG first and run the action on that file."
+            ]
+          },
+          "tr": {
+            "title": "Hareketli görsel boyutlandırılamaz veya sıkıştırılamaz",
+            "cause": "Bu işlem yalnızca tek kare bırakırdı. fliQ animasyonu kaybetmek yerine durur.",
+            "fix": [
+              "Animasyonu korumak için GIF, WebP ve PNG arasında düz dönüştürme kullanın.",
+              "Tek kare yeterliyse önce JPG'ye dönüştürün ve işlemi o dosyada yapın."
+            ]
+          }
+        },
+        {
+          "code": "FQ-304",
+          "en": {
+            "title": "The image could not be saved",
+            "cause": "The image was read, but the target format could not store it.",
+            "fix": [
+              "Try another target, such as PNG.",
+              "If it fails again, send us the message shown next to the code."
+            ]
+          },
+          "tr": {
+            "title": "Görsel kaydedilemedi",
+            "cause": "Görsel okundu ama hedef formata yazılamadı.",
+            "fix": [
+              "PNG gibi başka bir hedef deneyin.",
+              "Yine olmazsa kodun yanındaki iletiyi bize gönderin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-305",
+          "en": {
+            "title": "The image profile is missing or invalid",
+            "cause": "The profile was deleted, or one of its values is outside the allowed range.",
+            "fix": [
+              "Open fliQ Settings and check the profile's size and quality.",
+              "Save the settings and pick the profile again from the menu."
+            ]
+          },
+          "tr": {
+            "title": "Görsel profili yok veya geçersiz",
+            "cause": "Profil silinmiş veya değerlerinden biri izin verilen aralığın dışında.",
+            "fix": [
+              "fliQ Ayarları'nı açıp profilin boyut ve kalite değerlerini denetleyin.",
+              "Ayarları kaydedip profili menüden yeniden seçin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-306",
+          "en": {
+            "title": "The SVG could not be read",
+            "cause": "The drawing contains an error or a part fliQ cannot draw.",
+            "fix": [
+              "Open the SVG in a browser. If it does not show, export it again from the program that made it.",
+              "In Inkscape, saving as Plain SVG often helps."
+            ]
+          },
+          "tr": {
+            "title": "SVG okunamadı",
+            "cause": "Çizimde bir hata veya fliQ'in çizemediği bir bölüm var.",
+            "fix": [
+              "SVG'yi tarayıcıda açın. Görünmüyorsa onu oluşturan programdan yeniden dışa aktarın.",
+              "Inkscape'te Düz SVG olarak kaydetmek çoğu zaman işe yarar."
+            ]
+          }
+        },
+        {
+          "code": "FQ-307",
+          "en": {
+            "title": "Windows could not decode the HEIC photo",
+            "cause": "The HEIC decoder of Windows reported an error for this photo.",
+            "fix": [
+              "Open the photo in Photos. If Photos asks for an extension, install it.",
+              "If the photo came from a phone, copy it again, or set the phone to transfer photos as JPEG."
+            ]
+          },
+          "tr": {
+            "title": "Windows HEIC fotoğrafını açamadı",
+            "cause": "Windows'un HEIC çözücüsü bu fotoğraf için hata verdi.",
+            "fix": [
+              "Fotoğrafı Fotoğraflar'da açın. Bir uzantı isterse kurun.",
+              "Fotoğraf telefondan geldiyse yeniden kopyalayın veya telefonu fotoğrafları JPEG olarak aktaracak şekilde ayarlayın."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "documents",
+      "title": {
+        "en": "Documents and spreadsheets",
+        "tr": "Belgeler ve tablolar"
+      },
+      "codes": [
+        {
+          "code": "FQ-401",
+          "en": {
+            "title": "The PDF is damaged",
+            "cause": "The file is not a complete, valid PDF.",
+            "fix": [
+              "Open it in a browser. If it does not open, download it again.",
+              "If it does open, print it to Microsoft Print to PDF and use the new file."
+            ]
+          },
+          "tr": {
+            "title": "PDF bozuk",
+            "cause": "Dosya eksiksiz ve geçerli bir PDF değil.",
+            "fix": [
+              "Tarayıcıda açın. Açılmıyorsa yeniden indirin.",
+              "Açılıyorsa Microsoft Print to PDF ile yazdırıp yeni dosyayı kullanın."
+            ]
+          }
+        },
+        {
+          "code": "FQ-402",
+          "en": {
+            "title": "The PDF is protected by a password",
+            "cause": "fliQ does not open password protected PDFs and never asks for the password.",
+            "fix": [
+              "If you are allowed to use the file, open it with its password and save a copy without one.",
+              "Convert the copy."
+            ]
+          },
+          "tr": {
+            "title": "PDF parola korumalı",
+            "cause": "fliQ parola korumalı PDF'leri açmaz ve şifre sormaz.",
+            "fix": [
+              "Dosyayı kullanma hakkınız varsa parolasıyla açıp parolasız bir kopya kaydedin.",
+              "Kopyayı dönüştürün."
+            ]
+          }
+        },
+        {
+          "code": "FQ-403",
+          "en": {
+            "title": "The page selection is not valid",
+            "cause": "The selection is written incorrectly or names a page the PDF does not have.",
+            "fix": [
+              "Write pages like 1-3,5 in fliQ Settings.",
+              "Check that every number is within the page count of the PDF."
+            ]
+          },
+          "tr": {
+            "title": "Sayfa seçimi geçersiz",
+            "cause": "Seçim yanlış yazılmış veya PDF'te olmayan bir sayfayı içeriyor.",
+            "fix": [
+              "fliQ Ayarları'nda sayfaları 1-3,5 biçiminde yazın.",
+              "Tüm sayıların PDF'in sayfa sayısı içinde olduğunu denetleyin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-405",
+          "en": {
+            "title": "The PDF has no pages or too many",
+            "cause": "The PDF is empty, or the result would exceed the page limit of the PDF engine.",
+            "fix": [
+              "Check that the PDF opens and shows pages.",
+              "Process very large documents in parts."
+            ]
+          },
+          "tr": {
+            "title": "PDF'te sayfa yok veya çok fazla",
+            "cause": "PDF boş veya sonuç PDF motorunun sayfa sınırını aşıyor.",
+            "fix": [
+              "PDF'in açıldığını ve sayfa gösterdiğini denetleyin.",
+              "Çok büyük belgeleri parçalar hâlinde işleyin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-406",
+          "en": {
+            "title": "The PDF could not be processed",
+            "cause": "The PDF engine opened the file but could not finish the work.",
+            "fix": [
+              "Print the PDF to Microsoft Print to PDF and use the new file.",
+              "Try with fewer pages to find the page that causes it."
+            ]
+          },
+          "tr": {
+            "title": "PDF işlenemedi",
+            "cause": "PDF motoru dosyayı açtı ama işi tamamlayamadı.",
+            "fix": [
+              "PDF'i Microsoft Print to PDF ile yazdırıp yeni dosyayı kullanın.",
+              "Soruna yol açan sayfayı bulmak için daha az sayfayla deneyin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-407",
+          "en": {
+            "title": "Select at least two PDFs",
+            "cause": "Merging needs two or more PDF files.",
+            "fix": [
+              "Hold Ctrl, click every PDF you want, right-click one of them and choose merge."
+            ]
+          },
+          "tr": {
+            "title": "En az iki PDF seçin",
+            "cause": "Birleştirme için iki veya daha fazla PDF gerekir.",
+            "fix": [
+              "Ctrl tuşunu basılı tutup istediğiniz PDF'lere tıklayın, birine sağ tıklayıp birleştirmeyi seçin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-408",
+          "en": {
+            "title": "The CSV could not be read",
+            "cause": "The text is not UTF-8. Older programs save CSV files in a regional encoding.",
+            "fix": [
+              "Open the file in Excel, choose Save as and pick CSV UTF-8 (Comma delimited).",
+              "In Notepad, Save as with UTF-8 selected also works."
+            ]
+          },
+          "tr": {
+            "title": "CSV okunamadı",
+            "cause": "Metin UTF-8 değil. Eski programlar CSV dosyalarını bölgesel bir kodlamayla kaydeder.",
+            "fix": [
+              "Dosyayı Excel'de açın, Farklı kaydet ile CSV UTF-8 (Virgülle ayrılmış) türünü seçin.",
+              "Not Defteri'nde kodlamayı UTF-8 seçerek farklı kaydetmek de olur."
+            ]
+          }
+        },
+        {
+          "code": "FQ-409",
+          "en": {
+            "title": "The table is too large for Excel",
+            "cause": "An Excel sheet holds at most 1,048,576 rows, 16,384 columns and 32,767 characters per cell.",
+            "fix": [
+              "Split the CSV into smaller files.",
+              "Or convert it to JSON, which has no such limit."
+            ]
+          },
+          "tr": {
+            "title": "Tablo Excel için çok büyük",
+            "cause": "Bir Excel sayfası en fazla 1.048.576 satır, 16.384 sütun ve hücre başına 32.767 karakter alır.",
+            "fix": [
+              "CSV'yi daha küçük dosyalara bölün.",
+              "Ya da böyle bir sınırı olmayan JSON'a dönüştürün."
+            ]
+          }
+        },
+        {
+          "code": "FQ-410",
+          "en": {
+            "title": "The workbook could not be read",
+            "cause": "The Excel file is damaged or its first sheet holds no table.",
+            "fix": [
+              "Open it in Excel and accept the repair if it offers one.",
+              "Move the table to the first sheet, save as .xlsx and retry."
+            ]
+          },
+          "tr": {
+            "title": "Çalışma kitabı okunamadı",
+            "cause": "Excel dosyası bozuk veya ilk sayfasında tablo yok.",
+            "fix": [
+              "Excel'de açın ve onarma önerirse kabul edin.",
+              "Tabloyu ilk sayfaya taşıyıp .xlsx olarak kaydedin ve yeniden deneyin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-411",
+          "en": {
+            "title": "The table could not be saved",
+            "cause": "The data was read, but the output could not be written.",
+            "fix": [
+              "Check the free disk space and retry.",
+              "If it fails again, send us the message shown next to the code."
+            ]
+          },
+          "tr": {
+            "title": "Tablo kaydedilemedi",
+            "cause": "Veri okundu ama çıktı yazılamadı.",
+            "fix": [
+              "Diskteki boş yeri denetleyip yeniden deneyin.",
+              "Yine olmazsa kodun yanındaki iletiyi bize gönderin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-412",
+          "en": {
+            "title": "The Office file is protected, damaged or old",
+            "cause": "The file has a password, is incomplete, or is an older Office file with a new extension.",
+            "fix": [
+              "Open it in Word, Excel or PowerPoint.",
+              "Remove the password under File, Info, Protect if there is one.",
+              "Save it again as .docx, .xlsx or .pptx and convert the new file."
+            ]
+          },
+          "tr": {
+            "title": "Office dosyası korumalı, bozuk veya eski",
+            "cause": "Dosyada parola (şifre) var, dosya eksik veya yeni uzantı verilmiş eski bir Office dosyası.",
+            "fix": [
+              "Word, Excel veya PowerPoint'te açın.",
+              "Parola varsa Dosya, Bilgi, Koru bölümünden kaldırın.",
+              "Yeniden .docx, .xlsx veya .pptx olarak kaydedip yeni dosyayı dönüştürün."
+            ]
+          }
+        },
+        {
+          "code": "FQ-413",
+          "en": {
+            "title": "Pandoc or LibreOffice reported an error",
+            "cause": "The helper program started but could not convert the document.",
+            "fix": [
+              "Open the document in its usual program and save it again.",
+              "Close LibreOffice if it is open and retry.",
+              "Update Pandoc or LibreOffice."
+            ]
+          },
+          "tr": {
+            "title": "Pandoc veya LibreOffice hata verdi",
+            "cause": "Yardımcı program başladı ama belgeyi dönüştüremedi.",
+            "fix": [
+              "Belgeyi normalde kullandığınız programda açıp yeniden kaydedin.",
+              "LibreOffice açıksa kapatıp yeniden deneyin.",
+              "Pandoc'u veya LibreOffice'i güncelleyin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-414",
+          "en": {
+            "title": "The helper program made no output",
+            "cause": "Pandoc or LibreOffice finished without creating the file.",
+            "fix": [
+              "Close LibreOffice if it is open and retry.",
+              "Check that the document opens and is not empty."
+            ]
+          },
+          "tr": {
+            "title": "Yardımcı program çıktı üretmedi",
+            "cause": "Pandoc veya LibreOffice dosyayı oluşturmadan kapandı.",
+            "fix": [
+              "LibreOffice açıksa kapatıp yeniden deneyin.",
+              "Belgenin açıldığını ve boş olmadığını denetleyin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-415",
+          "en": {
+            "title": "The conversion took too long",
+            "cause": "Pandoc or LibreOffice did not finish within 120 seconds.",
+            "fix": [
+              "Close other heavy programs and retry.",
+              "Split very large documents, or make the pictures in them smaller."
+            ]
+          },
+          "tr": {
+            "title": "Dönüştürme çok uzun sürdü",
+            "cause": "Pandoc veya LibreOffice 120 saniye içinde bitiremedi.",
+            "fix": [
+              "Bilgisayarı yoran diğer programları kapatıp yeniden deneyin.",
+              "Çok büyük belgeleri bölün veya içlerindeki görselleri küçültün."
+            ]
+          }
+        },
+        {
+          "code": "FQ-416",
+          "en": {
+            "title": "The PDF would be too large",
+            "cause": "The images together exceed the size a PDF can hold.",
+            "fix": [
+              "Combine fewer images at a time, or resize them first."
+            ]
+          },
+          "tr": {
+            "title": "PDF çok büyük olacaktı",
+            "cause": "Görsellerin toplamı bir PDF'in alabileceği boyutu aşıyor.",
+            "fix": [
+              "Tek seferde daha az görsel birleştirin veya önce onları küçültün."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "media",
+      "title": {
+        "en": "Video and audio",
+        "tr": "Video ve ses"
+      },
+      "codes": [
+        {
+          "code": "FQ-501",
+          "en": {
+            "title": "The video or audio is damaged",
+            "cause": "The file is incomplete, or its contents are not valid media. Interrupted recordings often end like this.",
+            "fix": [
+              "Play the file. If it does not play, download or copy it again.",
+              "For a recording that was cut off, use the repair tool of the camera or recording program."
+            ]
+          },
+          "tr": {
+            "title": "Video veya ses bozuk",
+            "cause": "Dosya eksik veya içeriği geçerli bir medya değil. Yarıda kesilen kayıtlar çoğu zaman böyle olur.",
+            "fix": [
+              "Dosyayı oynatın. Oynamıyorsa yeniden indirin veya kopyalayın.",
+              "Yarıda kesilen bir kayıtsa kameranın veya kayıt programının onarma aracını kullanın."
+            ]
+          }
+        },
+        {
+          "code": "FQ-502",
+          "en": {
+            "title": "There is no sound in the file",
+            "cause": "The chosen conversion needs sound, and the file has no audio track.",
+            "fix": [
+              "Play the file and check that you hear sound.",
+              "Choose a video format instead of an audio format."
+            ]
+          },
+          "tr": {
+            "title": "Dosyada ses yok",
+            "cause": "Seçilen dönüştürme ses gerektiriyor ama dosyada ses kanalı yok.",
+            "fix": [
+              "Dosyayı oynatıp ses geldiğini denetleyin.",
+              "Ses formatı yerine video formatı seçin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-503",
+          "en": {
+            "title": "There is no picture in the file",
+            "cause": "The chosen conversion needs video, and the file only holds sound.",
+            "fix": [
+              "Choose an audio format such as MP3 or WAV."
+            ]
+          },
+          "tr": {
+            "title": "Dosyada görüntü yok",
+            "cause": "Seçilen dönüştürme görüntü gerektiriyor ama dosyada yalnızca ses var.",
+            "fix": [
+              "MP3 veya WAV gibi bir ses formatı seçin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-504",
+          "en": {
+            "title": "No suitable encoder",
+            "cause": "The FFmpeg on this computer lacks the encoder this format needs.",
+            "fix": [
+              "Open Optional tools in fliQ Settings and check that FFmpeg is shown as verified.",
+              "Update your graphics driver.",
+              "Try another target, such as MP4."
+            ]
+          },
+          "tr": {
+            "title": "Uygun kodlayıcı yok",
+            "cause": "Bu bilgisayardaki FFmpeg'de bu format için gereken kodlayıcı bulunmuyor.",
+            "fix": [
+              "fliQ Ayarları'nda İsteğe bağlı araçlar bölümünü açıp FFmpeg'in doğrulandığını denetleyin.",
+              "Ekran kartı sürücünüzü güncelleyin.",
+              "MP4 gibi başka bir hedef deneyin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-505",
+          "en": {
+            "title": "The video resolution is too high",
+            "cause": "Without a supported graphics card, fliQ can encode at most 9,437,184 pixels per frame, about 4096 × 2304.",
+            "fix": [
+              "Update your graphics driver so the hardware encoder can be used.",
+              "Or lower the resolution of the video first."
+            ]
+          },
+          "tr": {
+            "title": "Video çözünürlüğü çok yüksek",
+            "cause": "Uygun bir ekran kartı yoksa fliQ kare başına en fazla 9.437.184 piksel kodlayabilir. Bu yaklaşık 4096 × 2304'tür.",
+            "fix": [
+              "Donanım kodlayıcısının kullanılabilmesi için ekran kartı sürücünüzü güncelleyin.",
+              "Ya da önce videonun çözünürlüğünü düşürün."
+            ]
+          }
+        },
+        {
+          "code": "FQ-506",
+          "en": {
+            "title": "The length of the video is unknown",
+            "cause": "Compressing to a size needs the length, and the file does not state it.",
+            "fix": [
+              "Convert the video to MP4 first and compress the new file."
+            ]
+          },
+          "tr": {
+            "title": "Videonun süresi bilinmiyor",
+            "cause": "Belirli bir boyuta sıkıştırmak için süre gerekir ama dosyada yazmıyor.",
+            "fix": [
+              "Önce videoyu MP4'e dönüştürüp yeni dosyayı sıkıştırın."
+            ]
+          }
+        },
+        {
+          "code": "FQ-507",
+          "en": {
+            "title": "FFmpeg could not convert the file",
+            "cause": "FFmpeg started but stopped with an error.",
+            "fix": [
+              "Try another target, such as MP4 or MP3.",
+              "Play the file to the end to check that it is not damaged.",
+              "If it fails again, send us the message shown next to the code."
+            ]
+          },
+          "tr": {
+            "title": "FFmpeg dosyayı dönüştüremedi",
+            "cause": "FFmpeg başladı ama hata vererek durdu.",
+            "fix": [
+              "MP4 veya MP3 gibi başka bir hedef deneyin.",
+              "Bozuk olmadığından emin olmak için dosyayı sonuna kadar oynatın.",
+              "Yine olmazsa kodun yanındaki iletiyi bize gönderin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-508",
+          "en": {
+            "title": "The output was empty",
+            "cause": "FFmpeg finished but wrote nothing. fliQ removed the empty file.",
+            "fix": [
+              "Check that the source plays and is longer than a moment.",
+              "Try another target format."
+            ]
+          },
+          "tr": {
+            "title": "Çıktı boş kaldı",
+            "cause": "FFmpeg bitti ama hiçbir şey yazmadı. fliQ boş dosyayı kaldırdı.",
+            "fix": [
+              "Kaynağın oynadığını ve bir andan uzun olduğunu denetleyin.",
+              "Başka bir hedef format deneyin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-509",
+          "en": {
+            "title": "The memory limit was reached",
+            "cause": "To keep the computer usable, fliQ stops a conversion that needs more than 520 MB of memory.",
+            "fix": [
+              "Lower the resolution of the video first.",
+              "Convert one video at a time."
+            ]
+          },
+          "tr": {
+            "title": "Bellek sınırına ulaşıldı",
+            "cause": "fliQ, bilgisayar kullanılabilir kalsın diye 520 MB'tan fazla bellek isteyen dönüştürmeyi durdurur.",
+            "fix": [
+              "Önce videonun çözünürlüğünü düşürün.",
+              "Videoları tek tek dönüştürün."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "tools",
+      "title": {
+        "en": "Optional tools",
+        "tr": "İsteğe bağlı araçlar"
+      },
+      "codes": [
+        {
+          "code": "FQ-601",
+          "en": {
+            "title": "A helper program is missing",
+            "cause": "Some documents need Pandoc, LibreOffice or a PDF engine such as Typst. All of them are free.",
+            "fix": [
+              "Install the program named in the message from the address shown there.",
+              "Convert the file again."
+            ]
+          },
+          "tr": {
+            "title": "Yardımcı program eksik",
+            "cause": "Bazı belgeler Pandoc, LibreOffice veya Typst gibi bir PDF motoru gerektirir. Hepsi ücretsizdir.",
+            "fix": [
+              "İletide adı geçen programı orada yazan adresten kurun.",
+              "Dosyayı yeniden dönüştürün."
+            ]
+          }
+        },
+        {
+          "code": "FQ-602",
+          "en": {
+            "title": "HEIF Image Extensions are missing",
+            "cause": "Windows needs this free Microsoft extension to open HEIC and HEIF photos.",
+            "fix": [
+              "Install HEIF Image Extensions from the Microsoft Store.",
+              "If photos still do not open, Windows may also need HEVC Video Extensions, which the Store sells separately.",
+              "Convert the photo again."
+            ]
+          },
+          "tr": {
+            "title": "HEIF Görüntü Uzantıları eksik",
+            "cause": "Windows'un HEIC ve HEIF fotoğraflarını açması için bu ücretsiz Microsoft uzantısı gerekir.",
+            "fix": [
+              "Microsoft Store'dan HEIF Görüntü Uzantıları'nı kurun.",
+              "Fotoğraflar yine açılmazsa Windows, Store'da ayrıca satılan HEVC Video Uzantıları'nı da isteyebilir.",
+              "Fotoğrafı yeniden dönüştürün."
+            ]
+          }
+        },
+        {
+          "code": "FQ-603",
+          "en": {
+            "title": "The download failed",
+            "cause": "fliQ could not download FFmpeg or PDFium from GitHub.",
+            "fix": [
+              "Check your internet connection and retry.",
+              "On a work or school network, a firewall may block GitHub. Try another network."
+            ]
+          },
+          "tr": {
+            "title": "İndirme başarısız",
+            "cause": "fliQ, FFmpeg'i veya PDFium'u GitHub'dan indiremedi.",
+            "fix": [
+              "İnternet bağlantınızı denetleyip yeniden deneyin.",
+              "İş veya okul ağında güvenlik duvarı GitHub'ı engelliyor olabilir. Başka bir ağ deneyin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-604",
+          "en": {
+            "title": "An optional tool failed verification",
+            "cause": "A file of FFmpeg or PDFium is missing or differs from the published one, so fliQ refuses to run it.",
+            "fix": [
+              "Open Optional tools in fliQ Settings and note the folder shown there.",
+              "Move the damaged folder elsewhere, check again and install the tool."
+            ]
+          },
+          "tr": {
+            "title": "İsteğe bağlı araç doğrulanamadı",
+            "cause": "FFmpeg veya PDFium dosyalarından biri eksik ya da yayımlanandan farklı. fliQ bu yüzden çalıştırmıyor.",
+            "fix": [
+              "fliQ Ayarları'nda İsteğe bağlı araçlar bölümünü açıp orada yazan klasöre bakın.",
+              "Bozuk klasörü başka bir yere taşıyın, yeniden denetleyip aracı kurun."
+            ]
+          }
+        },
+        {
+          "code": "FQ-605",
+          "en": {
+            "title": "The tool could not be unpacked",
+            "cause": "The download arrived but its files could not be extracted.",
+            "fix": [
+              "Check the free disk space.",
+              "Install the tool again from Optional tools in fliQ Settings.",
+              "Check whether your antivirus blocked it."
+            ]
+          },
+          "tr": {
+            "title": "Araç paketten çıkarılamadı",
+            "cause": "İndirme tamamlandı ama içindeki dosyalar çıkarılamadı.",
+            "fix": [
+              "Diskteki boş yeri denetleyin.",
+              "fliQ Ayarları'ndaki İsteğe bağlı araçlar bölümünden aracı yeniden kurun.",
+              "Antivirüs programınızın engelleyip engellemediğine bakın."
+            ]
+          }
+        },
+        {
+          "code": "FQ-606",
+          "en": {
+            "title": "fliQ could not ask for permission",
+            "cause": "fliQ downloads a tool only after you agree, and the question could not be shown.",
+            "fix": [
+              "Install the tool from Optional tools in fliQ Settings.",
+              "Turn on Windows notifications for fliQ."
+            ]
+          },
+          "tr": {
+            "title": "fliQ izin isteyemedi",
+            "cause": "fliQ bir aracı yalnızca siz onaylarsanız indirir ama soru gösterilemedi.",
+            "fix": [
+              "Aracı fliQ Ayarları'ndaki İsteğe bağlı araçlar bölümünden kurun.",
+              "fliQ için Windows bildirimlerini açın."
+            ]
+          }
+        },
+        {
+          "code": "FQ-607",
+          "en": {
+            "title": "The PDF engine could not be loaded",
+            "cause": "PDFium is missing or Windows could not open it.",
+            "fix": [
+              "Install PDFium from Optional tools in fliQ Settings.",
+              "If it is already installed, move its folder elsewhere and install it again."
+            ]
+          },
+          "tr": {
+            "title": "PDF motoru yüklenemedi",
+            "cause": "PDFium eksik veya Windows onu açamadı.",
+            "fix": [
+              "PDFium'u fliQ Ayarları'ndaki İsteğe bağlı araçlar bölümünden kurun.",
+              "Zaten kuruluysa klasörünü başka bir yere taşıyıp yeniden kurun."
+            ]
+          }
+        },
+        {
+          "code": "FQ-608",
+          "en": {
+            "title": "A helper program could not start",
+            "cause": "Windows could not start FFmpeg, Pandoc, LibreOffice or another helper.",
+            "fix": [
+              "Check whether your antivirus blocked or removed the program.",
+              "Install the program again.",
+              "Restart the computer."
+            ]
+          },
+          "tr": {
+            "title": "Yardımcı program başlatılamadı",
+            "cause": "Windows; FFmpeg, Pandoc, LibreOffice veya başka bir yardımcıyı başlatamadı.",
+            "fix": [
+              "Antivirüs programınızın onu engelleyip engellemediğine veya silip silmediğine bakın.",
+              "Programı yeniden kurun.",
+              "Bilgisayarı yeniden başlatın."
+            ]
+          }
+        },
+        {
+          "code": "FQ-609",
+          "en": {
+            "title": "Works only on Windows",
+            "cause": "Video, audio and HEIC conversions use parts that fliQ provides only on Windows.",
+            "fix": [
+              "Run this conversion on a Windows 10 or 11 computer."
+            ]
+          },
+          "tr": {
+            "title": "Yalnızca Windows'ta çalışır",
+            "cause": "Video, ses ve HEIC dönüştürme, fliQ'in yalnızca Windows'ta sunduğu bölümleri kullanır.",
+            "fix": [
+              "Bu dönüştürmeyi Windows 10 veya 11 yüklü bir bilgisayarda yapın."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "app",
+      "title": {
+        "en": "fliQ itself",
+        "tr": "fliQ'in kendisi"
+      },
+      "codes": [
+        {
+          "code": "FQ-901",
+          "en": {
+            "title": "The conversion was cancelled",
+            "cause": "You cancelled the conversion or declined the download of a tool. The original was not changed.",
+            "fix": [
+              "Start the conversion again when you are ready."
+            ]
+          },
+          "tr": {
+            "title": "Dönüştürme iptal edildi",
+            "cause": "Dönüştürmeyi iptal ettiniz veya bir aracın indirilmesini onaylamadınız. Özgün dosya değişmedi.",
+            "fix": [
+              "Hazır olduğunuzda dönüştürmeyi yeniden başlatın."
+            ]
+          }
+        },
+        {
+          "code": "FQ-902",
+          "en": {
+            "title": "The background queue did not respond",
+            "cause": "The menu could not hand the files to the part of fliQ that converts them.",
+            "fix": [
+              "Wait a few seconds and retry.",
+              "Restart the computer if it keeps happening.",
+              "Select fewer files at a time."
+            ]
+          },
+          "tr": {
+            "title": "Arka plan kuyruğu yanıt vermedi",
+            "cause": "Menü, dosyaları fliQ'in dönüştürme yapan bölümüne iletemedi.",
+            "fix": [
+              "Birkaç saniye bekleyip yeniden deneyin.",
+              "Sürerse bilgisayarı yeniden başlatın.",
+              "Tek seferde daha az dosya seçin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-903",
+          "en": {
+            "title": "Internal error",
+            "cause": "Something unexpected happened inside fliQ. This is a mistake on our side.",
+            "fix": [
+              "Install the latest version of fliQ.",
+              "Send us the message shown next to the code and what you were converting."
+            ]
+          },
+          "tr": {
+            "title": "İç hata",
+            "cause": "fliQ içinde beklenmeyen bir şey oldu. Bu bizim hatamız.",
+            "fix": [
+              "fliQ'in son sürümünü kurun.",
+              "Kodun yanındaki iletiyi ve ne dönüştürdüğünüzü bize gönderin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-904",
+          "en": {
+            "title": "Not enough memory",
+            "cause": "The computer ran out of memory during the conversion.",
+            "fix": [
+              "Close other programs and retry.",
+              "Choose the Eco mode in fliQ Settings.",
+              "Convert fewer files at a time."
+            ]
+          },
+          "tr": {
+            "title": "Bellek yetersiz",
+            "cause": "Dönüştürme sırasında bilgisayarın belleği bitti.",
+            "fix": [
+              "Diğer programları kapatıp yeniden deneyin.",
+              "fliQ Ayarları'nda Tasarruf modunu seçin.",
+              "Tek seferde daha az dosya dönüştürün."
+            ]
+          }
+        },
+        {
+          "code": "FQ-905",
+          "en": {
+            "title": "The right-click menu could not be set up",
+            "cause": "A file fliQ needs is missing, or another program's file is in its place.",
+            "fix": [
+              "Choose Re-register menu in fliQ Settings, or install fliQ again.",
+              "If the message names a file you do not recognize, move it elsewhere first."
+            ]
+          },
+          "tr": {
+            "title": "Sağ tık menüsü kurulamadı",
+            "cause": "fliQ'in ihtiyaç duyduğu bir dosya eksik veya yerinde başka bir programın dosyası var.",
+            "fix": [
+              "fliQ Ayarları'nda Menüyü yeniden kaydet düğmesine basın veya fliQ'i yeniden kurun.",
+              "İletide tanımadığınız bir dosya yazıyorsa önce onu başka bir yere taşıyın."
+            ]
+          }
+        },
+        {
+          "code": "FQ-906",
+          "en": {
+            "title": "The Open folder link has expired",
+            "cause": "Links in notifications work for 7 days, and only while the output is still in place.",
+            "fix": [
+              "Open the folder yourself in File Explorer. Outputs are next to the originals."
+            ]
+          },
+          "tr": {
+            "title": "Klasörü aç bağlantısının süresi doldu",
+            "cause": "Bildirimlerdeki bağlantılar 7 gün ve yalnızca çıktı yerinde durduğu sürece çalışır.",
+            "fix": [
+              "Klasörü Dosya Gezgini'nde kendiniz açın. Çıktılar özgün dosyaların yanındadır."
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

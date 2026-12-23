@@ -1,3 +1,4 @@
+use super::{animated, animation};
 use crate::{
     error::{FliqError, Result},
     formats::{detect, Format},
@@ -52,30 +53,35 @@ impl Default for ImageOptions {
 
 /// Return the original path for a same-format request.
 pub fn convert(input: &Path, to: Format, opts: &ImageOptions) -> Result<PathBuf> {
-    convert_detected(input, detect(input)?, to, opts)
+    convert_detected(input, detect(input)?, to, opts).map(|(output, _)| output)
 }
 
+/// The output, and whether it holds only the first frame of an animation.
 pub(super) fn convert_detected(
     input: &Path,
     source: Format,
     to: Format,
     opts: &ImageOptions,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, bool)> {
     if source.is_video() || source.is_audio() || to.is_video() || to.is_audio() {
         return Err(FliqError::UnsupportedFormat);
     }
     if source == to {
-        return Ok(input.to_owned());
+        return Ok((input.to_owned(), false));
     }
-    if source == Format::Gif {
-        // TODO: Preserve animation when multi-frame output is supported.
-        eprintln!(
-            "warning: {}: only the first GIF frame will be converted",
-            input.display()
-        );
+    let moving = animation::is_animated(input, source);
+    if moving && animated::supports(to) {
+        match write_atomic(input, to, |file| {
+            animated::convert(input, source, to, opts, file)
+        }) {
+            // A later frame may be damaged, or stored in a way that cannot be
+            // read. The first one is still worth keeping, with a warning.
+            Err(FliqError::Image(_) | FliqError::InvalidDimensions) => {}
+            result => return result.map(|output| (output, false)),
+        }
     }
     let image = decode(input)?;
-    write_atomic(input, to, |file| encode(image, to, opts, file))
+    write_atomic(input, to, |file| encode(image, to, opts, file)).map(|output| (output, moving))
 }
 
 pub(crate) fn decode(input: &Path) -> Result<DynamicImage> {

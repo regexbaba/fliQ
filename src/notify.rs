@@ -1,8 +1,8 @@
 #[path = "notify_media.rs"]
 mod media;
 use crate::{
-    convert::{Action, Operation},
-    error::{FliqError, Result},
+    convert::{animation, Action, Operation, RunOutput},
+    error::{Code, FliqError, Result},
     log,
     queue::Task,
 };
@@ -200,7 +200,9 @@ pub(crate) struct Batch {
     combined: usize,
     missing: std::collections::BTreeSet<(&'static str, &'static str)>,
     failed: usize,
+    codes: Vec<Code>,
     remuxed: usize,
+    stills: usize,
     skipped: usize,
     first: Option<(usize, PathBuf, Operation)>,
     mixed: bool,
@@ -229,19 +231,23 @@ impl Batch {
         self.done == self.total
     }
 
-    pub fn record(&mut self, index: usize, task: &Task, result: Result<(PathBuf, bool)>) {
-        let result = result.map(|(out, remux)| {
-            self.remuxed += usize::from(remux);
-            out
+    pub fn record(&mut self, index: usize, task: &Task, result: Result<RunOutput>) {
+        let result = result.map(|outcome| {
+            self.remuxed += usize::from(outcome.remux);
+            self.stills += outcome.stills;
+            outcome.output
         });
         self.done += 1;
         match result {
             Err(e) => {
-                if let FliqError::MissingTool(name, url) = &e {
+                if let FliqError::MissingTool(name, url) = e.root() {
                     self.missing.insert((*name, *url));
                 }
                 self.failed += 1;
-                log::report(&format!("✗ {}: {e}", task.file.display()));
+                if !self.codes.contains(&e.code()) {
+                    self.codes.push(e.code());
+                }
+                log::report(&format!("✗ {}: {}", task.file.display(), e.report()));
             }
             Ok(out) if out == task.file => {
                 self.skipped += 1;
@@ -320,14 +326,16 @@ impl Batch {
             ),
             None => (succeeded, "processed", String::new()),
         };
+        // One shared reason fits here. The Operation center lists the rest.
+        let failed = match self.codes.as_slice() {
+            [code] => format!("{} failed ({code})", self.failed),
+            _ => format!("{} failed", self.failed),
+        };
         if self.skipped > 0 {
-            return format!(
-                "{count} {verb}, {} failed, {} skipped",
-                self.failed, self.skipped
-            );
+            return format!("{count} {verb}, {failed}, {} skipped", self.skipped);
         }
         if self.failed > 0 {
-            return format!("{count} {verb}, {} failed", self.failed);
+            return format!("{count} {verb}, {failed}");
         }
         format!(
             "{count} {} {verb}{suffix}",
@@ -339,6 +347,9 @@ impl Batch {
         let mut message = self.counts();
         if self.remuxed > 0 {
             message.push_str(&format!(". {} remuxed (lossless)", self.remuxed));
+        }
+        if self.stills > 0 {
+            message.push_str(&format!(". {}", animation::note(self.stills)));
         }
         message
     }
@@ -386,6 +397,16 @@ impl Batch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn done(output: &str) -> RunOutput {
+        RunOutput {
+            output: output.into(),
+            remux: false,
+            source: None,
+            stills: 0,
+        }
+    }
+
     #[test]
     fn creates_progress_and_protocol_toasts_without_showing_them() -> WinResult<()> {
         let data = progress_data(25, 50)?;
@@ -429,8 +450,15 @@ mod tests {
             to: Operation::Convert(crate::formats::Format::Mp4),
             opts: Default::default(),
         };
-        batch.record(0, &task, Ok(("clip.mp4".into(), true)));
-        batch.record(1, &task, Ok(("clip (1).mp4".into(), false)));
+        batch.record(
+            0,
+            &task,
+            Ok(RunOutput {
+                remux: true,
+                ..done("clip.mp4")
+            }),
+        );
+        batch.record(1, &task, Ok(done("clip (1).mp4")));
         assert_eq!(
             batch.message(),
             "2 files converted to MP4. 1 remuxed (lossless)"
@@ -445,13 +473,58 @@ mod tests {
             to: Operation::Convert(crate::formats::Format::Png),
             opts: Default::default(),
         };
-        batch.record(1, &task, Ok(("second.png".into(), false)));
-        batch.record(0, &task, Ok(("first.png".into(), false)));
+        batch.record(1, &task, Ok(done("second.png")));
+        batch.record(0, &task, Ok(done("first.png")));
         assert!(batch.complete());
         assert_eq!(batch.first.as_ref().unwrap().1, PathBuf::from("first.png"));
         assert_eq!(batch.message(), "2 files converted to PNG");
         batch.failed = 1;
         assert_eq!(batch.message(), "1 converted, 1 failed");
+    }
+
+    #[test]
+    fn summary_names_a_code_only_when_every_failure_shares_it() {
+        let mut batch = Batch::new(3, false);
+        let task = Task {
+            group: vec![],
+            file: "input.webp".into(),
+            to: Operation::Convert(crate::formats::Format::Png),
+            opts: Default::default(),
+        };
+        batch.record(0, &task, Err(FliqError::EmptyFile));
+        batch.record(1, &task, Err(FliqError::EmptyFile));
+        assert_eq!(batch.message(), "0 processed, 2 failed (FQ-203)");
+        batch.record(2, &task, Err(FliqError::SizeLimit));
+        assert_eq!(batch.message(), "0 processed, 3 failed");
+    }
+
+    #[test]
+    fn summary_reports_animations_that_became_still_images() {
+        let mut batch = Batch::new(3, true);
+        let task = Task {
+            group: vec![],
+            file: "loop.gif".into(),
+            to: Operation::Convert(crate::formats::Format::Png),
+            opts: Default::default(),
+        };
+        let still = |output| {
+            Ok(RunOutput {
+                stills: 1,
+                ..done(output)
+            })
+        };
+        batch.record(0, &task, Ok(done("photo.png")));
+        assert_eq!(batch.message(), "1 file converted to PNG");
+        batch.record(1, &task, still("loop.png"));
+        assert_eq!(
+            batch.message(),
+            "2 files converted to PNG. 1 animated file kept only its first frame"
+        );
+        batch.record(2, &task, still("loop (1).png"));
+        assert_eq!(
+            batch.message(),
+            "3 files converted to PNG. 2 animated files kept only their first frame"
+        );
     }
 
     #[test]
@@ -496,7 +569,7 @@ mod tests {
             to: Operation::Action(Action::Combine),
             opts: Default::default(),
         };
-        batch.record(0, &task, Ok(("a.pdf".into(), false)));
+        batch.record(0, &task, Ok(done("a.pdf")));
         assert!(batch.complete());
         assert_eq!(batch.message(), "3 files combined into PDF");
     }

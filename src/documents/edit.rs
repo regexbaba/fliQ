@@ -1,6 +1,6 @@
-use super::pdf::{staged_pages, with_pdfium};
+use super::pdf::{pdf_error, staged_pages, with_pdfium};
 use crate::{
-    error::{FliqError, Result},
+    error::{Code, FliqError, Result},
     formats::{detect, Format},
     output::write_variant_with,
 };
@@ -10,8 +10,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn error(msg: impl std::fmt::Display) -> FliqError {
-    FliqError::Document(format!("PDF: {msg}"))
+fn error(code: Code, msg: impl std::fmt::Display) -> FliqError {
+    FliqError::document(code, format!("PDF: {msg}"))
 }
 
 fn check(path: &Path) -> Result<()> {
@@ -23,7 +23,7 @@ fn check(path: &Path) -> Result<()> {
 
 pub(crate) fn ranges(spec: &str, count: i32) -> Result<Vec<std::ops::RangeInclusive<i32>>> {
     if spec.len() > 1024 {
-        return Err(error("Page selection too long"));
+        return Err(error(Code::PageSelection, "Page selection too long"));
     }
     let mut total = 0_i64;
     let mut result = Vec::new();
@@ -31,21 +31,26 @@ pub(crate) fn ranges(spec: &str, count: i32) -> Result<Vec<std::ops::RangeInclus
         let (first, last) = part.split_once('-').unwrap_or((part, part));
         let page = |v: &str| {
             if !v.trim().bytes().all(|b| b.is_ascii_digit()) {
-                return Err(error("Expected a page number"));
+                return Err(error(Code::PageSelection, "Expected a page number"));
             }
             v.trim()
                 .parse::<i32>()
                 .ok()
                 .filter(|i| (1..=count).contains(i))
-                .ok_or_else(|| error(format!("Expected page number in 1..={count}")))
+                .ok_or_else(|| {
+                    error(
+                        Code::PageSelection,
+                        format!("Expected page number in 1..={count}"),
+                    )
+                })
         };
         let (a, b) = (page(first)?, page(last)?);
         if a > b {
-            return Err(error("Reversed page range"));
+            return Err(error(Code::PageSelection, "Reversed page range"));
         }
         total += i64::from(b - a + 1);
         if total > 65535 {
-            return Err(error("Too many selected pages"));
+            return Err(error(Code::PageSelection, "Too many selected pages"));
         }
         result.push(a - 1..=b - 1);
     }
@@ -60,32 +65,35 @@ fn append(
     let at = dest.pages().len();
     let end = i64::from(at) + i64::from(*range.end()) - i64::from(*range.start()) + 1;
     if range.is_empty() || end > 65535 {
-        return Err(error("Empty PDF or too many pages"));
+        return Err(error(Code::PdfPages, "Empty PDF or too many pages"));
     }
     dest.pages_mut()
         .copy_page_range_from_document(src, range, at)
-        .map_err(error)?;
+        .map_err(pdf_error)?;
     if i64::from(dest.pages().len()) != end {
-        return Err(error("Incomplete page import"));
+        return Err(error(Code::PdfFailed, "Incomplete page import"));
     }
     Ok(())
 }
 
 pub(crate) fn merge(files: &[PathBuf], windowed: bool) -> Result<PathBuf> {
     if files.len() < 2 {
-        return Err(error("Select at least two PDF files"));
+        return Err(error(Code::MergeCount, "Select at least two PDF files"));
     }
     for path in files {
-        check(path)?;
+        check(path).map_err(|e| e.in_group(path))?;
     }
     with_pdfium(windowed, |engine| {
-        let mut dest = engine.create_new_pdf().map_err(error)?;
+        let mut dest = engine.create_new_pdf().map_err(pdf_error)?;
         for path in files {
-            let src = engine.load_pdf_from_file(path, None).map_err(error)?;
-            append(&mut dest, &src, 0..=src.pages().len() - 1)?;
+            engine
+                .load_pdf_from_file(path, None)
+                .map_err(pdf_error)
+                .and_then(|src| append(&mut dest, &src, 0..=src.pages().len() - 1))
+                .map_err(|e| e.in_group(path))?;
         }
         write_variant_with(&files[0], Format::Pdf, "-merged", |file| {
-            dest.save_to_writer(file).map_err(error)
+            dest.save_to_writer(file).map_err(pdf_error)
         })
     })
 }
@@ -93,14 +101,14 @@ pub(crate) fn merge(files: &[PathBuf], windowed: bool) -> Result<PathBuf> {
 pub(crate) fn extract(input: &Path, pages: &str, windowed: bool) -> Result<PathBuf> {
     check(input)?;
     with_pdfium(windowed, |engine| {
-        let src = engine.load_pdf_from_file(input, None).map_err(error)?;
+        let src = engine.load_pdf_from_file(input, None).map_err(pdf_error)?;
         let selection = ranges(pages, src.pages().len())?;
-        let mut dest = engine.create_new_pdf().map_err(error)?;
+        let mut dest = engine.create_new_pdf().map_err(pdf_error)?;
         for range in selection {
             append(&mut dest, &src, range)?;
         }
         write_variant_with(input, Format::Pdf, "-extracted", |file| {
-            dest.save_to_writer(file).map_err(error)
+            dest.save_to_writer(file).map_err(pdf_error)
         })
     })
 }
@@ -108,18 +116,18 @@ pub(crate) fn extract(input: &Path, pages: &str, windowed: bool) -> Result<PathB
 pub(crate) fn split(input: &Path, windowed: bool) -> Result<PathBuf> {
     check(input)?;
     with_pdfium(windowed, |engine| {
-        let src = engine.load_pdf_from_file(input, None).map_err(error)?;
+        let src = engine.load_pdf_from_file(input, None).map_err(pdf_error)?;
         let count = src.pages().len();
         if !(1..=65535).contains(&count) {
-            return Err(error("Empty PDF or too many pages"));
+            return Err(error(Code::PdfPages, "Empty PDF or too many pages"));
         }
         let width = count.to_string().len().max(3);
         staged_pages(input, "-split", |dir| {
             for i in 0..count {
-                let mut dest = engine.create_new_pdf().map_err(error)?;
+                let mut dest = engine.create_new_pdf().map_err(pdf_error)?;
                 append(&mut dest, &src, i..=i)?;
                 let mut file = File::create_new(dir.join(format!("page-{:0width$}.pdf", i + 1)))?;
-                dest.save_to_writer(&mut file).map_err(error)?;
+                dest.save_to_writer(&mut file).map_err(pdf_error)?;
                 file.sync_all()?;
             }
             Ok(())
@@ -144,25 +152,25 @@ mod tests {
         use pdfium_render::prelude::{PdfPagePaperSize, PdfPoints};
         let make = |path: &Path, widths: &[f32]| {
             with_pdfium(false, |pdfium| {
-                let mut doc = pdfium.create_new_pdf().map_err(error)?;
+                let mut doc = pdfium.create_new_pdf().map_err(pdf_error)?;
                 for &w in widths {
                     doc.pages_mut()
                         .create_page_at_end(PdfPagePaperSize::Custom(
                             PdfPoints::new(w),
                             PdfPoints::new(400.0),
                         ))
-                        .map_err(error)?;
+                        .map_err(pdf_error)?;
                 }
-                doc.save_to_file(path).map_err(error)
+                doc.save_to_file(path).map_err(pdf_error)
             })
             .unwrap();
         };
         let widths = |path: &Path| -> Vec<f32> {
             with_pdfium(false, |pdfium| {
-                let doc = pdfium.load_pdf_from_file(path, None).map_err(error)?;
+                let doc = pdfium.load_pdf_from_file(path, None).map_err(pdf_error)?;
                 let pages = doc.pages();
                 (0..pages.len())
-                    .map(|i| Ok(pages.get(i).map_err(error)?.width().value))
+                    .map(|i| Ok(pages.get(i).map_err(pdf_error)?.width().value))
                     .collect()
             })
             .unwrap()

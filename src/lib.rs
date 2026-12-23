@@ -32,7 +32,7 @@ pub mod usage;
 use clap::Parser;
 use cli::{Cli, Command};
 use config::Config;
-use convert::{Action, Operation};
+use convert::{Action, Operation, RunOutput};
 use error::{FliqError, Result};
 use formats::Format;
 use rayon::prelude::*;
@@ -46,7 +46,7 @@ pub fn run(args: impl IntoIterator<Item = impl Into<OsString> + Clone>) -> Resul
 /// Run Explorer commands with file-based error reporting.
 pub fn run_windowed(args: impl IntoIterator<Item = impl Into<OsString> + Clone>) -> ExitCode {
     dispatch(args, true).unwrap_or_else(|err| {
-        log::report(&err.to_string());
+        log::report(&err.report());
         ExitCode::FAILURE
     })
 }
@@ -257,23 +257,38 @@ fn process_config(
     #[cfg(not(windows))]
     let _ = windowed;
     if let Some(Operation::Action(action @ (Action::Combine | Action::MergePdf))) = target {
+        let mut stills = 0;
         let result = if action == Action::MergePdf {
             documents::edit::merge(&files, false)
         } else {
-            documents::combine(files)
+            documents::combine(files.clone())
+                .inspect(|_| stills = convert::animation::count(&files))
         };
+        if stills > 0 {
+            writeln!(
+                std::io::stderr(),
+                "warning: {}",
+                convert::animation::note(stills)
+            )?;
+        }
         return match result {
             Ok(path) => {
                 writeln!(std::io::stdout(), "✓ Combined into {}", path.display())?;
                 Ok(ExitCode::SUCCESS)
             }
             Err(e) => {
-                writeln!(std::io::stderr(), "✗ {e}")?;
+                writeln!(std::io::stderr(), "✗ {}", e.report())?;
+                error_help(config.language.as_str())?;
                 Ok(ExitCode::FAILURE)
             }
         };
     }
     console(files, target, &config)
+}
+
+fn error_help(language: &str) -> Result<()> {
+    let url = error::help_url(language, None);
+    Ok(writeln!(std::io::stderr(), "Error codes explained: {url}")?)
 }
 
 fn pool(config: &Config) -> Result<rayon::ThreadPool> {
@@ -296,12 +311,11 @@ fn console(files: Vec<PathBuf>, target: Option<Operation>, config: &Config) -> R
             .into_par_iter()
             .flat_map_iter(|(file, indices)| {
                 indices.into_iter().map(move |index| {
-                    let result =
-                        request
-                            .ok_or(FliqError::UnsupportedFormat)
-                            .and_then(|(to, options)| {
-                                to.run(file, options, None).map(|outcome| (outcome, *to))
-                            });
+                    let result = request
+                        .ok_or_else(|| FliqError::UnsupportedFormat.for_file(file))
+                        .and_then(|(to, options)| {
+                            to.run(file, options, None).map(|outcome| (outcome, *to))
+                        });
                     (index, result)
                 })
             })
@@ -312,6 +326,13 @@ fn console(files: Vec<PathBuf>, target: Option<Operation>, config: &Config) -> R
     let mut used = Vec::new();
     for (index, result) in results {
         let input = &files[index];
+        if let Ok((RunOutput { stills: 1.., .. }, _)) = &result {
+            writeln!(
+                std::io::stderr(),
+                "warning: {}: animated image, only the first frame was converted",
+                input.display()
+            )?;
+        }
         match result {
             Ok((outcome, to)) if &outcome.output == input => writeln!(
                 std::io::stdout(),
@@ -335,9 +356,17 @@ fn console(files: Vec<PathBuf>, target: Option<Operation>, config: &Config) -> R
             }
             Err(error) => {
                 status = ExitCode::FAILURE;
-                writeln!(std::io::stderr(), "✗ {}: {}", input.display(), error)?;
+                writeln!(
+                    std::io::stderr(),
+                    "✗ {}: {}",
+                    input.display(),
+                    error.report()
+                )?;
             }
         }
+    }
+    if status != ExitCode::SUCCESS {
+        error_help(&config.language)?;
     }
     // Counted after the parallel work so one process writes usage.json once.
     usage::record_all(&used);

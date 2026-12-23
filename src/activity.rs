@@ -136,6 +136,11 @@ struct Entry {
     name: String,
     status: String,
     detail: String,
+    // Histories saved by earlier versions lack the fields with a default.
+    #[serde(default)]
+    stills: usize,
+    #[serde(default)]
+    code: Option<String>,
     published: Option<Published>,
 }
 
@@ -147,6 +152,8 @@ struct Batch {
     done: usize,
     failed: usize,
     skipped: usize,
+    #[serde(default)]
+    stills: usize,
     entries: Vec<Entry>,
 }
 
@@ -228,6 +235,7 @@ impl Recorder {
             done: 0,
             failed: 0,
             skipped: 0,
+            stills: 0,
             entries: Vec::new(),
         };
         let recorder = Self {
@@ -286,12 +294,17 @@ impl Recorder {
                 ("completed", filename(&out.output), receipt)
             }
         };
+        let stills = result.as_ref().map_or(0, |out| out.stills);
+        let code = result.as_ref().err().map(|e| e.code().to_string());
+        batch.stills += stills;
         if index < DETAILS {
             batch.entries.push(Entry {
                 id: index.to_string(),
                 name: filename(&task.file),
                 status: status.into(),
                 detail,
+                stills,
+                code,
                 published,
             });
         }
@@ -331,10 +344,11 @@ pub fn list() -> io::Result<serde_json::Value> {
         let status = b.status(&dir);
         let entries: Vec<_> = b.entries.iter().map(|e| serde_json::json!({
             "id": e.id, "name": e.name, "detail": e.detail, "status": e.status,
+            "stills": e.stills, "code": e.code,
             "canUndo": status != "running" && e.published.is_some()
         })).collect();
         serde_json::json!({"id": b.id, "started": b.started, "total": b.total, "done": b.done,
-            "failed": b.failed, "skipped": b.skipped, "status": status, "entries": entries})
+            "failed": b.failed, "skipped": b.skipped, "stills": b.stills, "status": status, "entries": entries})
     }).collect()))
 }
 
@@ -459,6 +473,7 @@ mod tests {
             output: dir.join("photo.png"),
             remux: false,
             source: None,
+            stills: 0,
         });
         assert!(job.flush_deadline().is_none());
         job.record(0, &task, &result, None);
@@ -475,6 +490,42 @@ mod tests {
         job.record(2, &task, &result, None);
         assert!(job.flush_deadline().is_none());
         assert_eq!(read_batches(dir).unwrap()[0].status(dir), "completed");
+    }
+
+    #[test]
+    fn lost_animations_are_counted_past_the_detail_limit_and_older_history_loads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut job = Recorder::new(dir.to_owned(), 2).unwrap();
+        let task = Task {
+            file: dir.join("loop.gif"),
+            group: Vec::new(),
+            to: crate::convert::Operation::Convert(crate::formats::Format::Png),
+            opts: Default::default(),
+        };
+        let result = Ok(RunOutput {
+            output: dir.join("loop.png"),
+            remux: false,
+            source: None,
+            stills: 1,
+        });
+        job.record(0, &task, &result, None);
+        job.record(DETAILS, &task, &result, None);
+        let saved = read_batches(dir).unwrap();
+        assert_eq!(saved[0].stills, 2);
+        assert_eq!(saved[0].entries.len(), 1);
+        assert_eq!(saved[0].entries[0].stills, 1);
+
+        let mut old = serde_json::to_value(&saved).unwrap();
+        old[0].as_object_mut().unwrap().remove("stills").unwrap();
+        old[0]["entries"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("stills")
+            .unwrap();
+        fs::write(dir.join("history.json"), old.to_string()).unwrap();
+        let loaded = read_batches(dir).unwrap();
+        assert_eq!((loaded[0].stills, loaded[0].entries[0].stills), (0, 0));
     }
 
     #[test]

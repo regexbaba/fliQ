@@ -9,6 +9,9 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 - Settings on Windows can open a prefilled GitHub bug report. It shows the fliQ and Windows versions before opening the form and adds no file names, paths or logs. Added tests for URL encoding, form field names, the live values, translations and browser launch failures.
 - Documented the code signing policy, release roles and network use in the README.
 - Added a benchmark script that compares two builds on images. It alternates runs, reads CPU time and peak memory from the operating system and checks that output bytes match.
+- Converting between GIF, WebP and PNG now keeps the animation, with its frame timing, repeat count and transparency. GIF output is limited to 256 colours per frame. Added tests for every direction, lossy and lossless WebP, transparency, repeats and frames with many colours.
+- Converting an animated image to JPEG, BMP, TIFF, ICO or PDF now warns that only the first frame was kept. The same happens when a later frame is damaged. Animated WebP and PNG files previously lost their frames without any message. The CLI, Windows notifications and the Operation center report it in single conversions, batches and combined PDFs. Added tests for frame detection, truncated and damaged files, each warning, older operation history and actions that keep or refuse animations.
+- Every failure now has a code, such as FQ-103 for a file that another program keeps open. The CLI and log show it with the message, Windows notifications show it when all failures share one cause, and the Operation center opens its explanation on the website. The 63 codes separate missing, locked, protected and empty files, damaged input, unsupported choices, missing tools and full drives. Causes and fixes are listed in English and Turkish in `assets/errors.json`. Added tests for the codes, the list, links, notifications and older operation history.
 
 ### Changed
 

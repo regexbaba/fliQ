@@ -3,7 +3,7 @@ pub(crate) mod manager;
 mod plan;
 
 use crate::{
-    error::{FliqError, Result},
+    error::{Code, FliqError, Result},
     formats::Format,
     notify::MediaProgress,
     output::write_media,
@@ -46,7 +46,7 @@ fn encoders(pack: &manager::Pack) -> Result<&'static str> {
             Ok(String::from_utf8_lossy(&result.stdout).into_owned())
         })
         .as_deref()
-        .map_err(|e| FliqError::Media(e.clone()))
+        .map_err(|e| FliqError::media(Code::ToolStart, e))
 }
 
 // Sample resident memory, not the driver's virtual address reservation.
@@ -95,6 +95,20 @@ fn remember_failure(last: &mut FliqError, error: FliqError) -> Result<()> {
     }
 }
 
+/// FFmpeg reports file and input problems only as text.
+fn failure_code(detail: &str, other: Code) -> Code {
+    let has = |text| detail.contains(text);
+    if has("No space left on device") {
+        Code::DiskFull
+    } else if has("Permission denied") {
+        Code::AccessDenied
+    } else if has("Invalid data found when processing input") || has("moov atom not found") {
+        Code::MediaUnreadable
+    } else {
+        other
+    }
+}
+
 fn execute(cmd: &mut Command, duration: f64, cancelled: impl FnMut(usize) -> bool) -> Result<()> {
     execute_monitored(cmd, duration, cancelled, memory_pressure)
 }
@@ -109,7 +123,8 @@ fn execute_monitored(
     let mut child = cmd
         .stdout(Stdio::piped())
         .stderr(errors.try_clone()?)
-        .spawn()?;
+        .spawn()
+        .map_err(|e| FliqError::Start("FFmpeg", e))?;
     let percent = AtomicUsize::new(0);
     let status = thread::scope(|scope| -> Result<_> {
         if let Some(stdout) = child.stdout.take() {
@@ -146,10 +161,11 @@ fn execute_monitored(
         errors.rewind()?;
         let mut detail = Vec::new();
         errors.take(2048).read_to_end(&mut detail)?;
-        return Err(FliqError::Media(format!(
-            "FFmpeg exited with {status}: {}",
-            String::from_utf8_lossy(&detail).trim()
-        )));
+        let detail = String::from_utf8_lossy(&detail);
+        return Err(FliqError::media(
+            failure_code(&detail, Code::MediaFailed),
+            format!("FFmpeg exited with {status}: {}", detail.trim()),
+        ));
     }
     Ok(())
 }
@@ -169,12 +185,14 @@ fn probe_input(pack: &manager::Pack, absolute: &Path) -> Result<plan::Probe> {
             "-i",
         ])
         .arg(absolute)
-        .output()?;
+        .output()
+        .map_err(|e| FliqError::Start("ffprobe", e))?;
     if !probe.status.success() {
-        return Err(FliqError::Media(format!(
-            "ffprobe: {}",
-            String::from_utf8_lossy(&probe.stderr).trim()
-        )));
+        let detail = String::from_utf8_lossy(&probe.stderr);
+        return Err(FliqError::media(
+            failure_code(&detail, Code::MediaUnreadable),
+            format!("ffprobe: {}", detail.trim()),
+        ));
     }
     plan::probe(&probe.stdout)
 }
@@ -280,8 +298,9 @@ fn has_no_offset(probe: &[u8]) -> bool {
 // hardware encoders first, and never silently resize the user's video.
 fn check_frame_size(encoder: &str, pixels: u64) -> Result<()> {
     if encoder == "libopenh264" && pixels > 9_437_184 {
-        return Err(FliqError::Media(
-            "No usable H.264 encoder for this resolution. OpenH264 supports at most 9,437,184 pixels per frame. Try a smaller source or a compatible hardware encoder.".into(),
+        return Err(FliqError::media(
+            Code::FrameTooLarge,
+            "No usable H.264 encoder for this resolution. OpenH264 supports at most 9,437,184 pixels per frame. Try a smaller source or a compatible hardware encoder.",
         ));
     }
     Ok(())
@@ -400,6 +419,17 @@ mod tests {
         assert!(check_frame_size("libopenh264", 4096 * 2304 + 1).is_err());
         assert!(check_frame_size("h264_nvenc", 7680 * 4320).is_ok());
         assert!(check_frame_size("copy", 7680 * 4320).is_ok());
+    }
+
+    #[test]
+    fn ffmpeg_text_selects_a_specific_code() {
+        for (text, code) in [
+            ("out.mp4: No space left on device", Code::DiskFull),
+            ("moov atom not found", Code::MediaUnreadable),
+            ("Conversion failed!", Code::MediaFailed),
+        ] {
+            assert_eq!(failure_code(text, Code::MediaFailed), code);
+        }
     }
 
     #[test]

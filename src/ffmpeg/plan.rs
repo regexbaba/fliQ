@@ -1,4 +1,4 @@
-use crate::error::{FliqError, Result};
+use crate::error::{Code, FliqError, Result};
 use crate::formats::Format;
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -112,8 +112,12 @@ struct FfprobeFormat {
 
 /// Parse the JSON output of `ffprobe -show_streams -show_format -of json`.
 pub(super) fn probe(json: &[u8]) -> Result<Probe> {
-    let parsed: FfprobeOutput = serde_json::from_slice(json)
-        .map_err(|err| FliqError::Media(format!("invalid ffprobe JSON: {err}")))?;
+    let parsed: FfprobeOutput = serde_json::from_slice(json).map_err(|err| {
+        FliqError::media(
+            Code::MediaUnreadable,
+            format!("invalid ffprobe JSON: {err}"),
+        )
+    })?;
 
     let format_duration = parsed
         .format
@@ -188,9 +192,10 @@ pub(super) fn plans(info: &Probe, to: Format, encoders: &str) -> Result<Vec<Plan
             "ipod",
         ),
         Format::Ogg => plan_audio(info, &available, "libvorbis", &["-q:a", "5"], "ogg"),
-        _ => Err(FliqError::Media(format!(
-            "format {to:?} is not supported for media encoding"
-        ))),
+        _ => Err(FliqError::media(
+            Code::NotAvailable,
+            format!("format {to:?} is not supported for media encoding"),
+        )),
     }
 }
 
@@ -235,9 +240,9 @@ fn plan_h264_container(
         .filter(|&enc| available.contains(enc))
         .collect();
     if video_encoders.is_empty() {
-        return Err(FliqError::Media(
-            "no supported H.264 encoder available (tried h264_nvenc, h264_qsv, h264_amf, libopenh264)"
-                .into(),
+        return Err(FliqError::media(
+            Code::NoEncoder,
+            "no supported H.264 encoder available (tried h264_nvenc, h264_qsv, h264_amf, libopenh264)",
         ));
     }
 
@@ -248,8 +253,9 @@ fn plan_h264_container(
             } else if available.contains("aac") {
                 Some("aac")
             } else {
-                return Err(FliqError::Media(
-                    "no supported AVI audio encoder available (tried libmp3lame, aac)".into(),
+                return Err(FliqError::media(
+                    Code::NoEncoder,
+                    "no supported AVI audio encoder available (tried libmp3lame, aac)",
                 ));
             }
         } else {
@@ -476,7 +482,7 @@ fn plan_audio(
     muxer: &str,
 ) -> Result<Vec<Plan>> {
     if info.audio_codec.is_none() {
-        return Err(FliqError::Media("input has no audio stream".into()));
+        return Err(FliqError::media(Code::NoAudio, "input has no audio stream"));
     }
     require_encoder(available, encoder)?;
 
@@ -500,7 +506,7 @@ fn can_remux_mp4_mov(info: &Probe) -> bool {
 
 fn require_video(info: &Probe) -> Result<()> {
     if info.video_codec.is_none() {
-        return Err(FliqError::Media("input has no video stream".into()));
+        return Err(FliqError::media(Code::NoVideo, "input has no video stream"));
     }
     Ok(())
 }
@@ -509,9 +515,10 @@ fn require_encoder(available: &HashSet<&str>, name: &str) -> Result<()> {
     if available.contains(name) {
         Ok(())
     } else {
-        Err(FliqError::Media(format!(
-            "required FFmpeg encoder '{name}' is not available"
-        )))
+        Err(FliqError::media(
+            Code::NoEncoder,
+            format!("required FFmpeg encoder '{name}' is not available"),
+        ))
     }
 }
 

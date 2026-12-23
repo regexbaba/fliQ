@@ -1,11 +1,13 @@
 use crate::{
     convert::image::{encode, on_white, ImageOptions},
-    error::{FliqError, Result},
+    error::{Code, FliqError, Result},
     formats::Format,
 };
 use flate2::{write::ZlibEncoder, Compression};
 use pdf_writer::{Chunk, Content, Filter, Finish, Name, Rect, Ref};
-use pdfium_render::prelude::{PdfBitmap, PdfBitmapFormat, PdfRenderConfig, Pdfium};
+use pdfium_render::prelude::{
+    PdfBitmap, PdfBitmapFormat, PdfRenderConfig, Pdfium, PdfiumError, PdfiumInternalError,
+};
 use std::{
     fs::{self, File},
     io::{BufWriter, Write},
@@ -50,13 +52,16 @@ impl<W: Write> PdfStream<W> {
             .and_then(|n| usize::try_from(n).ok())
             .ok_or(FliqError::InvalidDimensions)?;
         if self.offsets.len() != expected_index {
-            return Err(FliqError::Document("PDF object sequence mismatch".into()));
+            return Err(FliqError::document(
+                Code::Internal,
+                "PDF object sequence mismatch",
+            ));
         }
         let raw = chunk.as_bytes();
         let leading = raw.iter().take_while(|b| b.is_ascii_whitespace()).count();
         let body = &raw[leading..];
         if body.is_empty() {
-            return Err(FliqError::Document("Empty PDF object".into()));
+            return Err(FliqError::document(Code::Internal, "Empty PDF object"));
         }
         self.offsets.push(self.offset);
         self.write_raw(body)?;
@@ -78,8 +83,9 @@ impl<W: Write> PdfStream<W> {
         self.writer.write_all(b"0000000000 65535 f \n")?;
         for &offset in &self.offsets {
             if offset > MAX_XREF_OFFSET {
-                return Err(FliqError::Document(
-                    "PDF exceeds 10-digit xref offset limit".into(),
+                return Err(FliqError::document(
+                    Code::PdfTooLarge,
+                    "PDF exceeds 10-digit xref offset limit",
                 ));
             }
             writeln!(self.writer, "{offset:010} 00000 n ")?;
@@ -175,7 +181,10 @@ fn write_to<W: Write>(files: &[PathBuf], out: W) -> Result<()> {
         let bitmap = Ref::new(base + 1);
         let contents = Ref::new(base + 2);
 
-        let (w, h, compressed) = encode_page_image(file)?;
+        let (w, h, compressed) = encode_page_image(file).map_err(|error| match files.len() {
+            1 => error,
+            _ => error.in_group(file),
+        })?;
         let image_width = i32::try_from(w).map_err(|_| FliqError::InvalidDimensions)?;
         let image_height = i32::try_from(h).map_err(|_| FliqError::InvalidDimensions)?;
         let (page_width, page_height) = page_dimensions(w, h)?;
@@ -215,8 +224,16 @@ fn write_to<W: Write>(files: &[PathBuf], out: W) -> Result<()> {
     stream.finish()
 }
 
-fn pdf_error(e: impl std::fmt::Display) -> FliqError {
-    FliqError::Document(format!("PDFium: {e}"))
+pub(super) fn pdf_error(error: PdfiumError) -> FliqError {
+    use PdfiumInternalError::{FileError, FormatError, PasswordError, SecurityError};
+    let code = match &error {
+        PdfiumError::PdfiumLibraryInternalError(PasswordError | SecurityError) => Code::PdfLocked,
+        PdfiumError::PdfiumLibraryInternalError(FileError | FormatError) => Code::PdfDamaged,
+        PdfiumError::LoadLibraryError(_) => Code::PdfEngineLoad,
+        PdfiumError::NoPagesInDocument => Code::PdfPages,
+        _ => Code::PdfFailed,
+    };
+    FliqError::document(code, format!("PDFium: {error}"))
 }
 
 // PDFium is not thread-safe, while conversions run in parallel on Rayon.
@@ -242,12 +259,14 @@ pub(super) fn with_pdfium<T>(windowed: bool, work: impl FnOnce(&Pdfium) -> Resul
         *engine = Some(
             Pdfium::bind_to_system_library()
                 .map(Pdfium::new)
-                .map_err(|_| FliqError::Document("PDFium library not found".into()))?,
+                .map_err(|_| {
+                    FliqError::document(Code::PdfEngineLoad, "PDFium library not found")
+                })?,
         );
     }
     let pdfium = engine
         .as_ref()
-        .ok_or_else(|| pdf_error("library not loaded"))?;
+        .ok_or_else(|| FliqError::document(Code::PdfEngineLoad, "PDFium: library not loaded"))?;
     work(pdfium)
 }
 
@@ -262,7 +281,7 @@ fn render(
         let pdf = pdfium.load_pdf_from_file(input, None).map_err(pdf_error)?;
         let pages = pdf.pages();
         if pages.is_empty() {
-            return Err(pdf_error("No pages"));
+            return Err(pdf_error(PdfiumError::NoPagesInDocument));
         }
         let config = PdfRenderConfig::new()
             .scale_page_by_factor(2.0)

@@ -4,10 +4,12 @@
 //! converts to YUV before encoding. libwebp can import RGB and RGBA straight to
 //! YUV through the same conversion, so the output is byte for byte the same.
 use crate::error::{FliqError, Result};
-use image::DynamicImage;
+use image::{DynamicImage, RgbaImage};
 use libwebp_sys::{
-    WebPConfig, WebPEncode, WebPEncodingError, WebPMemoryWrite, WebPMemoryWriter,
-    WebPMemoryWriterClear, WebPMemoryWriterInit, WebPPicture, WebPPictureFree,
+    WebPAnimEncoder, WebPAnimEncoderAdd, WebPAnimEncoderAssemble, WebPAnimEncoderDelete,
+    WebPAnimEncoderNewInternal, WebPAnimEncoderOptionsInitInternal, WebPConfig, WebPData,
+    WebPDataClear, WebPEncode, WebPEncodingError, WebPGetMuxABIVersion, WebPMemoryWrite,
+    WebPMemoryWriter, WebPMemoryWriterClear, WebPMemoryWriterInit, WebPPicture, WebPPictureFree,
     WebPPictureImportRGB, WebPPictureImportRGBA, WEBP_MAX_DIMENSION,
 };
 
@@ -57,6 +59,10 @@ impl Picture {
     /// Copy an RGB8 or RGBA8 image into libwebp's planes.
     pub(super) fn import(image: &DynamicImage) -> Result<Self> {
         let (raw, width, height, channels) = pixels(image)?;
+        Self::load(raw, width, height, channels, false)
+    }
+
+    fn load(raw: &[u8], width: u32, height: u32, channels: usize, argb: bool) -> Result<Self> {
         let max = WEBP_MAX_DIMENSION;
         if width == 0 || height == 0 || width > max || height > max {
             return Err(FliqError::Webp(
@@ -72,7 +78,7 @@ impl Picture {
             WebPPictureImportRGBA
         };
         let mut picture = Self(WebPPicture::new().map_err(|()| FliqError::InvalidDimensions)?);
-        picture.0.use_argb = 0;
+        picture.0.use_argb = argb.into();
         picture.0.width = width as i32;
         picture.0.height = height as i32;
         // SAFETY: the slice holds height rows of stride bytes, checked above,
@@ -103,10 +109,101 @@ impl Picture {
     }
 }
 
+/// An animation that libwebp compresses frame by frame.
+pub(super) struct Animation {
+    encoder: *mut WebPAnimEncoder,
+    config: WebPConfig,
+}
+
+impl Drop for Animation {
+    fn drop(&mut self) {
+        // SAFETY: created in new and released only here.
+        unsafe { WebPAnimEncoderDelete(self.encoder) }
+    }
+}
+
+struct Assembled(WebPData);
+
+impl Drop for Assembled {
+    fn drop(&mut self) {
+        // SAFETY: libwebp allocated the bytes, or they are null.
+        unsafe { WebPDataClear(&mut self.0) }
+    }
+}
+
+impl Animation {
+    /// `plays` counts every run of the animation, 0 repeats forever.
+    pub(super) fn new(
+        (width, height): (u32, u32),
+        plays: u32,
+        lossless: bool,
+        quality: u8,
+    ) -> Result<Self> {
+        let max = WEBP_MAX_DIMENSION;
+        if width == 0 || height == 0 || width > max || height > max {
+            return Err(FliqError::Webp(
+                WebPEncodingError::VP8_ENC_ERROR_BAD_DIMENSION,
+            ));
+        }
+        let mut config = WebPConfig::new().map_err(|()| FliqError::InvalidDimensions)?;
+        config.lossless = lossless.into();
+        config.quality = f32::from(quality);
+        let abi = WebPGetMuxABIVersion();
+        // SAFETY: the options are plain data that libwebp initializes before
+        // use, and it copies them into the encoder.
+        let encoder = unsafe {
+            let mut options = std::mem::zeroed();
+            if WebPAnimEncoderOptionsInitInternal(&mut options, abi) == 0 {
+                return Err(FliqError::Webp(
+                    WebPEncodingError::VP8_ENC_ERROR_INVALID_CONFIGURATION,
+                ));
+            }
+            options.anim_params.loop_count = plays.min(65_535) as i32;
+            WebPAnimEncoderNewInternal(width as i32, height as i32, &options, abi)
+        };
+        if encoder.is_null() {
+            return Err(FliqError::Webp(
+                WebPEncodingError::VP8_ENC_ERROR_OUT_OF_MEMORY,
+            ));
+        }
+        Ok(Self { encoder, config })
+    }
+
+    /// Show `image` from `at` milliseconds until the next frame.
+    pub(super) fn add(&mut self, image: &RgbaImage, at: i32) -> Result<()> {
+        // The animation encoder compares frames as ARGB.
+        let mut picture = Picture::load(image, image.width(), image.height(), 4, true)?;
+        // SAFETY: the encoder is live and keeps no reference to the picture.
+        if unsafe { WebPAnimEncoderAdd(self.encoder, &mut picture.0, at, &self.config) } == 0 {
+            return Err(FliqError::Webp(match picture.0.error_code {
+                WebPEncodingError::VP8_ENC_OK => WebPEncodingError::VP8_ENC_ERROR_OUT_OF_MEMORY,
+                error => error,
+            }));
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(self, end: i32, write: impl FnOnce(&[u8]) -> Result<()>) -> Result<()> {
+        let mut data = Assembled(WebPData::default());
+        // SAFETY: a null frame ends the last one, and data outlives both calls.
+        let done = unsafe {
+            WebPAnimEncoderAdd(self.encoder, std::ptr::null_mut(), end, std::ptr::null()) != 0
+                && WebPAnimEncoderAssemble(self.encoder, &mut data.0) != 0
+        };
+        if !done || data.0.bytes.is_null() {
+            return Err(FliqError::Webp(
+                WebPEncodingError::VP8_ENC_ERROR_OUT_OF_MEMORY,
+            ));
+        }
+        // SAFETY: libwebp wrote size initialized bytes.
+        write(unsafe { std::slice::from_raw_parts(data.0.bytes, data.0.size) })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::{RgbImage, RgbaImage};
+    use image::RgbImage;
 
     // Gradients, noise and hidden colors under full transparency.
     fn sample(width: u32, height: u32, alpha: bool) -> DynamicImage {

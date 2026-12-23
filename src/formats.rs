@@ -1,4 +1,4 @@
-use crate::error::{FliqError, Result};
+use crate::error::{Code, FliqError, Result};
 use std::{
     fs::File,
     io::{Read, Seek},
@@ -149,6 +149,16 @@ impl Format {
     }
 }
 
+fn office_error(named: Option<Format>) -> FliqError {
+    match named {
+        Some(Format::Docx | Format::Pptx | Format::Xlsx | Format::Odt) => FliqError::document(
+            Code::OfficeUnreadable,
+            "the Office file is password protected, damaged or in an older format",
+        ),
+        _ => FliqError::UnsupportedFormat,
+    }
+}
+
 pub fn detect(path: &Path) -> Result<Format> {
     let mut header = Vec::with_capacity(64);
     let mut file = File::open(path)?;
@@ -161,9 +171,13 @@ pub fn detect(path: &Path) -> Result<Format> {
     if header.starts_with(b"%PDF-") {
         return Ok(Format::Pdf);
     }
+    // Office wraps password protected files in the container of older versions.
+    if header.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") {
+        return Err(office_error(named));
+    }
     if header.starts_with(b"PK\x03\x04") {
         file.rewind()?;
-        let mut zip = zip::ZipArchive::new(file).map_err(|_| FliqError::UnsupportedFormat)?;
+        let mut zip = zip::ZipArchive::new(file).map_err(|_| office_error(named))?;
         for (name, kind) in [
             ("word/document.xml", Format::Docx),
             ("ppt/presentation.xml", Format::Pptx),
@@ -243,6 +257,9 @@ pub fn detect(path: &Path) -> Result<Format> {
             return Ok(Format::Md);
         }
         return Format::from_extension_str(kind.extension()).ok_or(FliqError::UnsupportedFormat);
+    }
+    if header.is_empty() && !matches!(named, None | Some(Format::Csv | Format::Md)) {
+        return Err(FliqError::EmptyFile);
     }
     let format = named
         .filter(|format| {

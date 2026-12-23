@@ -1,3 +1,5 @@
+mod animated;
+pub(crate) mod animation;
 mod compress;
 pub mod image;
 pub mod size;
@@ -58,6 +60,8 @@ pub(crate) struct RunOutput {
     pub(crate) output: PathBuf,
     pub(crate) remux: bool,
     pub(crate) source: Option<Format>,
+    /// Animated inputs that kept only their first frame.
+    pub(crate) stills: usize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
@@ -74,11 +78,13 @@ fn convert_detected(
     opts: &ImageOptions,
     windowed: bool,
 ) -> Result<RunOutput> {
-    let output = if !source.is_picture()
+    let (output, still) = if !source.is_picture()
         || matches!(source, Format::Svg | Format::Heic)
         || to == Format::Pdf
     {
-        crate::documents::convert(path, source, to, opts, windowed)?
+        let output = crate::documents::convert(path, source, to, opts, windowed)?;
+        let still = output != path && animation::is_animated(path, source);
+        (output, still)
     } else {
         image::convert_detected(path, source, to, opts)?
     };
@@ -86,6 +92,7 @@ fn convert_detected(
         output,
         remux: false,
         source: Some(source),
+        stills: usize::from(still),
     })
 }
 
@@ -135,6 +142,16 @@ impl Operation {
         opts: &ImageOptions,
         notifications: Option<bool>,
     ) -> Result<RunOutput> {
+        self.perform(path, opts, notifications)
+            .map_err(|error| error.for_file(path))
+    }
+
+    fn perform(
+        self,
+        path: &Path,
+        opts: &ImageOptions,
+        notifications: Option<bool>,
+    ) -> Result<RunOutput> {
         use crate::resources::Reservation;
         let _reservation = match self {
             Self::Convert(
@@ -152,6 +169,7 @@ impl Operation {
                             output: path.to_owned(),
                             remux: false,
                             source: Some(source),
+                            stills: 0,
                         });
                     }
                     Self::Convert(to)
@@ -168,6 +186,7 @@ impl Operation {
                         output,
                         remux,
                         source: Some(source),
+                        stills: 0,
                     },
                 );
             }
@@ -219,6 +238,7 @@ impl Operation {
             output,
             remux: false,
             source: None,
+            stills: 0,
         })
     }
 

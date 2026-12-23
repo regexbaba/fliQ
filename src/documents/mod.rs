@@ -6,7 +6,7 @@ mod sheets;
 
 use crate::{
     convert::image::{self as raster, ImageOptions},
-    error::{FliqError, Result},
+    error::{Code, FliqError, Result},
     formats::{detect, Format},
     output::write_atomic,
 };
@@ -33,7 +33,7 @@ fn svg(input: &Path) -> Result<DynamicImage> {
     // Embedded data is allowed, arbitrary local files referenced by a drawing are not.
     opts.image_href_resolver.resolve_string = Box::new(|_, _| None);
     let tree = usvg::Tree::from_data(&fs::read(input)?, &opts)
-        .map_err(|e| FliqError::Document(e.to_string()))?;
+        .map_err(|e| FliqError::document(Code::SvgInvalid, e.to_string()))?;
     let w = (tree.size().width() * 2.0).ceil() as u32;
     let h = (tree.size().height() * 2.0).ceil() as u32;
     if u64::from(w) * u64::from(h) > 64_000_000 {

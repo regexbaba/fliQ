@@ -2,7 +2,7 @@ use super::{encoders, execute, manager, probe_input};
 use crate::{
     config::{PerformanceMode, VideoQuality},
     convert::image::ImageOptions,
-    error::{FliqError, Result},
+    error::{Code, FliqError, Result},
     formats::Format,
     notify::MediaProgress,
     output::write_media_variant,
@@ -138,7 +138,10 @@ pub(crate) fn compress(
     let absolute = std::path::absolute(input)?;
     let info = probe_input(pack, &absolute)?;
     if !info.duration.is_finite() || info.duration <= 0.0 {
-        return Err(FliqError::Media("Unknown video duration".into()));
+        return Err(FliqError::media(
+            Code::UnknownDuration,
+            "Unknown video duration",
+        ));
     }
     if info.video_codec.is_none() {
         return Err(FliqError::UnsupportedFormat);
@@ -155,7 +158,7 @@ pub(crate) fn compress(
     );
     // The encoder list describes compiled support. A device may still be absent
     // or busy. Retry only encoder failures, never cancellation or I/O errors.
-    let mut last = FliqError::Media("No H.264 encoder available".into());
+    let mut last = FliqError::media(Code::NoEncoder, "No H.264 encoder available");
     for encoder in candidates(listing, opts.performance_mode) {
         if let Err(err) = super::check_frame_size(encoder, info.pixels) {
             super::remember_failure(&mut last, err)?;

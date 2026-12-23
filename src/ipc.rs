@@ -138,16 +138,20 @@ fn execute(task: &Task, notifications: bool) -> Result<RunOutput> {
     }
     let _reservation = crate::resources::Reservation::exclusive();
     let mut files = task.group.clone();
+    let mut stills = 0;
     let output = if task.to == crate::convert::Operation::Action(crate::convert::Action::MergePdf) {
         files.sort();
         crate::documents::edit::merge(&files, true)?
     } else {
-        crate::documents::combine(files)?
+        let output = crate::documents::combine(files)?;
+        stills = crate::convert::animation::count(&task.group);
+        output
     };
     Ok(RunOutput {
         output,
         remux: false,
         source: None,
+        stills,
     })
 }
 
@@ -197,7 +201,7 @@ async fn serve(
                             log::report(&e.to_string());
                         }
                     }
-                    Err(e) => log::report(&e.to_string()),
+                    Err(e) => log::report(&e.report()),
                 }
                 queue.touch(start.elapsed());
             }
@@ -213,10 +217,7 @@ async fn serve(
                     Ok(_) => {}
                 }
                 if let Some(batch) = active.as_mut() {
-                    let result = done
-                        .result
-                        .map(|outcome| (outcome.output, outcome.remux));
-                    batch.record(done.index, &done.task, result);
+                    batch.record(done.index, &done.task, done.result);
                     if batch.complete() {
                         batch.summarize();
                         recorder = None;

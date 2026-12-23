@@ -130,8 +130,10 @@
       failedChip.dataset.tone = "failed";
       const skippedChip = el("span", "activity-count");
       skippedChip.dataset.tone = "skipped";
+      const stillsChip = el("span", "activity-count");
+      stillsChip.dataset.tone = "warning";
       const fraction = el("span", "activity-fraction");
-      counts.append(failedChip, skippedChip, fraction);
+      counts.append(failedChip, skippedChip, stillsChip, fraction);
       top.append(chevron, badge, time, counts);
 
       const progress = el("progress", "activity-progress");
@@ -145,7 +147,7 @@
         if (details.open !== openBatches.has(batchId)) render();
       });
 
-      return { details, badge, time, failedChip, skippedChip, fraction, progress, entriesList, entryNodes: new Map() };
+      return { details, badge, time, failedChip, skippedChip, stillsChip, fraction, progress, entriesList, entryNodes: new Map() };
     }
 
     function createEntryNode(entryId) {
@@ -154,14 +156,17 @@
       const main = el("div", "activity-entry-main");
       const name = el("span", "activity-name");
       const detail = el("p", "activity-detail");
-      main.append(name, detail);
+      const warning = el("p", "activity-detail activity-warning");
+      const help = el("button", "activity-help");
+      help.type = "button";
+      main.append(name, detail, warning, help);
 
       const side = el("div", "activity-entry-side");
       const badge = el("span", "activity-badge");
       const actions = el("div", "activity-entry-actions");
       side.append(badge, actions);
       li.append(main, side);
-      return { li, name, detail, badge, actions, mode: "none", btns: {} };
+      return { li, name, detail, warning, help, badge, actions, mode: "none", btns: {} };
     }
 
     function setBtn(btn, suffix, fileName, busy, forceLabels) {
@@ -292,6 +297,9 @@
           if (failed > 0) rec.failedChip.textContent = `${failed} ${tr("failed")}`;
           rec.skippedChip.hidden = skipped === 0;
           if (skipped > 0) rec.skippedChip.textContent = `${skipped} ${tr("skipped")}`;
+          const stills = Math.max(0, Number(batch.stills) || 0);
+          rec.stillsChip.hidden = stills === 0;
+          if (stills > 0) rec.stillsChip.textContent = `${stills} ${tr("stills")}`;
 
           const pLabel = progressText(done, total);
           rec.fraction.textContent = `${done}/${total}`;
@@ -331,6 +339,14 @@
             const detailText = typeof entry.detail === "string" ? entry.detail.trim() : "";
             eRec.detail.textContent = detailText;
             eRec.detail.hidden = !detailText;
+
+            eRec.warning.hidden = !(Number(entry.stills) > 0);
+            eRec.warning.textContent = eRec.warning.hidden ? "" : tr("still");
+
+            const code = /^FQ-\d{3}$/.test(entry.code) ? entry.code : "";
+            eRec.help.hidden = !code;
+            eRec.help.dataset.code = code;
+            eRec.help.textContent = code ? `${code} · ${tr("help")}` : "";
 
             eRec.badge.dataset.status = eStatus;
             eRec.badge.textContent = tr(eStatus);
@@ -457,6 +473,15 @@
       }
     }
 
+    async function openHelp(code) {
+      try {
+        await callBackend("error_page", { language: document.documentElement.lang || "en", code });
+        if (notice.source === "action") setNotice("", "idle", "");
+      } catch {
+        setNotice("help-failed", "error", "action");
+      }
+    }
+
     async function clearFinished() {
       if (clearing || inFlightUndo.size > 0) return;
       clearing = true;
@@ -483,6 +508,10 @@
     listEl.addEventListener("click", (event) => {
       const btn = event.target.closest("button");
       if (!btn || btn.disabled) return;
+      if (btn.classList.contains("activity-help")) {
+        openHelp(btn.dataset.code);
+        return;
+      }
       const li = btn.closest(".activity-entry");
       const details = btn.closest(".activity-batch");
       if (!li || !details) return;

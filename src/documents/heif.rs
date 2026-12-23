@@ -1,4 +1,4 @@
-use crate::error::{FliqError, Result};
+use crate::error::{Code, FliqError, Result};
 use image::DynamicImage;
 use std::path::Path;
 #[cfg(windows)]
@@ -23,8 +23,9 @@ use windows::{
 
 #[cfg(not(windows))]
 pub(super) fn decode(_path: &Path) -> Result<DynamicImage> {
-    Err(FliqError::Document(
-        "HEIF decoding requires Windows WIC HEIF Image Extensions".into(),
+    Err(FliqError::document(
+        Code::WindowsOnly,
+        "HEIF decoding requires Windows WIC HEIF Image Extensions",
     ))
 }
 
@@ -35,7 +36,7 @@ fn failure(error: Error) -> FliqError {
             "HEIF Image Extensions (Microsoft Store)",
             "https://apps.microsoft.com/detail/9pmmsr1cgpwg",
         ),
-        _ => FliqError::Document(format!("Windows HEIF decoder: {error}")),
+        _ => FliqError::document(Code::HeicFailed, format!("Windows HEIF decoder: {error}")),
     }
 }
 

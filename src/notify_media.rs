@@ -1,6 +1,6 @@
 use super::{progress_data, toast, APP_ID};
 use crate::{
-    error::{FliqError, Result},
+    error::{Code, FliqError, Result},
     log,
 };
 use std::{
@@ -68,9 +68,10 @@ const REQUEST: &str = r#"<toast duration="long"><visual><binding template="Toast
 pub(crate) fn download_consent(label: &str) -> Result<bool> {
     let xml = REQUEST.replace("Video pack needed (~80 MB)", label);
     let prompt = toast(&xml).and_then(Dialog::show).map_err(|e| {
-        FliqError::Media(format!(
-            "Cannot ask for download permission ({e}). Run fliq convert from a terminal."
-        ))
+        FliqError::media(
+            Code::ConsentNeeded,
+            format!("Cannot ask for download permission ({e}). Run fliq convert from a terminal."),
+        )
     })?;
     Ok(prompt
         .events

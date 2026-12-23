@@ -218,6 +218,18 @@ pub fn release_page() -> Result<()> {
     open_page(PAGE)
 }
 
+/// Open the website's explanation of an error code. Only known codes reach it.
+pub fn error_page(language: &str, code: &str) -> Result<()> {
+    start(&error_url(language, code)?)
+}
+
+fn error_url(language: &str, code: &str) -> Result<String> {
+    use crate::error::{help_url, Code};
+    let known = Code::ALL.iter().find(|known| known.to_string() == code);
+    ensure!(known.is_some(), "Unknown error code");
+    Ok(help_url(language, known.copied()))
+}
+
 /// Open a project page in the default browser. The address is quoted for
 /// PowerShell, so it may only contain characters that cannot end the quote.
 pub(crate) fn open_page(url: &str) -> Result<()> {
@@ -453,6 +465,18 @@ mod tests {
         ] {
             assert!(!project_url(url), "{url}");
             assert!(open_page(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn explains_only_known_error_codes() {
+        assert_eq!(
+            error_url("tr", "FQ-103").unwrap(),
+            "https://fliqconvert.vercel.app/tr/errors#FQ-103"
+        );
+        assert!(error_url("'; calc '", "FQ-103").unwrap().contains("/en/"));
+        for code in ["", "FQ-0", "103", "FQ-103'; calc '"] {
+            assert!(error_url("en", code).is_err(), "{code}");
         }
     }
 
