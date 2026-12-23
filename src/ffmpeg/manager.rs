@@ -9,12 +9,57 @@ use std::{
     collections::BTreeMap,
     env,
     fs::{self, File},
-    io::{self, IsTerminal, Write},
+    io::{self, IsTerminal, Read, Write},
     os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::Command,
     sync::{Mutex, OnceLock, PoisonError},
+    thread,
+    time::{Duration, Instant},
 };
+
+const HASH_BUFFER: usize = 1024 * 1024;
+static PROGRESS: Mutex<Option<DependencyProgress>> = Mutex::new(None);
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct DependencyProgress {
+    pub id: String,
+    pub stage: &'static str,
+    pub done: u64,
+    pub total: Option<u64>,
+}
+
+fn set_progress(id: &str, stage: &'static str, done: u64, total: Option<u64>) {
+    *PROGRESS.lock().unwrap_or_else(PoisonError::into_inner) = Some(DependencyProgress {
+        id: id.to_owned(),
+        stage,
+        done,
+        total,
+    });
+}
+
+fn clear_progress(id: &str) {
+    let mut progress = PROGRESS.lock().unwrap_or_else(PoisonError::into_inner);
+    if progress.as_ref().is_some_and(|p| p.id == id) {
+        *progress = None;
+    }
+}
+
+struct ProgressGuard<'a>(&'a str);
+
+impl Drop for ProgressGuard<'_> {
+    fn drop(&mut self) {
+        clear_progress(self.0);
+    }
+}
+
+/// Current stage and bytes processed for a running optional tool installation.
+pub fn dependency_progress() -> Option<DependencyProgress> {
+    PROGRESS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
 
 #[derive(Deserialize)]
 struct Spec {
@@ -44,9 +89,30 @@ impl Pack {
 }
 
 fn checked(path: &Path, expected: &str) -> Result<File> {
+    checked_with_progress(path, expected, |_| {})
+}
+
+fn checked_with_progress(
+    path: &Path,
+    expected: &str,
+    mut on_progress: impl FnMut(u64),
+) -> Result<File> {
     let mut file = File::options().read(true).share_mode(1).open(path)?;
     let mut hash = Sha256::new();
-    io::copy(&mut file, &mut hash)?;
+    let mut buf = vec![0u8; HASH_BUFFER];
+    let mut done = 0u64;
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                hash.update(&buf[..n]);
+                done += n as u64;
+                on_progress(done);
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
     if format!("{:x}", hash.finalize()) != expected {
         return Err(FliqError::media(
             Code::ComponentInvalid,
@@ -80,10 +146,20 @@ fn verify(bin: &Path, spec: &Spec) -> Result<Pack> {
     })
 }
 
-fn consent(windowed: bool, id: &str) -> Result<bool> {
+#[derive(Clone, Copy)]
+enum Consent {
+    Settings,
+    Notify,
+    Console,
+}
+
+fn consent(mode: Consent, id: &str) -> Result<bool> {
+    if matches!(mode, Consent::Settings) {
+        return Ok(true);
+    }
     let text = Translator::current();
     let label = text.text(&format!("tool-{id}"));
-    if windowed {
+    if matches!(mode, Consent::Notify) {
         return crate::notify::download_consent(&label, &text);
     }
     if !io::stdin().is_terminal() {
@@ -102,35 +178,48 @@ fn consent(windowed: bool, id: &str) -> Result<bool> {
     ))
 }
 
-fn install(root: &Path, spec: &Spec, windowed: bool, id: &str) -> Result<Pack> {
-    install_with(root, spec, |system, archive| {
-        if !consent(windowed, id)? {
+fn download_with_progress(system: &Path, archive: &Path, url: &str, id: &str) -> Result<()> {
+    let mut child = hidden(&system.join("curl.exe"))
+        .args([
+            "-q",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--proto",
+            "=https",
+            "--max-time",
+            "600",
+            "--output",
+        ])
+        .arg(archive)
+        .arg(url)
+        .spawn()
+        .map_err(|e| FliqError::Start("curl", e))?;
+    loop {
+        let done = fs::metadata(archive).map_or(0, |m| m.len());
+        set_progress(id, "download", done, None);
+        if let Some(status) = child.try_wait()? {
+            let done = fs::metadata(archive).map_or(done, |m| m.len());
+            set_progress(id, "download", done, None);
+            if !status.success() {
+                return Err(FliqError::media(
+                    Code::DownloadFailed,
+                    format!("Component download failed ({status})"),
+                ));
+            }
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn install(root: &Path, spec: &Spec, mode: Consent, id: &str) -> Result<Pack> {
+    install_with(root, spec, id, |system, archive| {
+        if !consent(mode, id)? {
             return Err(FliqError::Cancelled);
         }
-        let status = hidden(&system.join("curl.exe"))
-            .args([
-                "-q",
-                "--fail",
-                "--silent",
-                "--show-error",
-                "--location",
-                "--proto",
-                "=https",
-                "--max-time",
-                "600",
-                "--output",
-            ])
-            .arg(archive)
-            .arg(&spec.url)
-            .status()
-            .map_err(|e| FliqError::Start("curl", e))?;
-        if !status.success() {
-            return Err(FliqError::media(
-                Code::DownloadFailed,
-                format!("Component download failed ({status})"),
-            ));
-        }
-        Ok(())
+        download_with_progress(system, archive, &spec.url, id)
     })
 }
 
@@ -138,6 +227,7 @@ fn install(root: &Path, spec: &Spec, windowed: bool, id: &str) -> Result<Pack> {
 fn install_with(
     root: &Path,
     spec: &Spec,
+    id: &str,
     download: impl FnOnce(&Path, &Path) -> Result<()>,
 ) -> Result<Pack> {
     fs::create_dir_all(root)?;
@@ -148,8 +238,10 @@ fn install_with(
         .write(true)
         .open(root.join("install.lock"))?;
     lock.lock()?;
+    let _progress = ProgressGuard(id);
     let dest = root.join(&spec.sha256);
     if dest.try_exists()? {
+        set_progress(id, "verify", 0, None);
         return verify(&dest, spec);
     }
     let temp = tempfile::tempdir_in(root)?;
@@ -157,7 +249,12 @@ fn install_with(
     let system =
         PathBuf::from(env::var_os("SystemRoot").ok_or(FliqError::WindowsOnly)?).join("System32");
     download(&system, &archive)?;
-    let _archive_guard = checked(&archive, &spec.sha256)?;
+    let archive_size = fs::metadata(&archive).ok().map(|m| m.len());
+    set_progress(id, "verify", 0, archive_size);
+    let _archive_guard = checked_with_progress(&archive, &spec.sha256, |done| {
+        set_progress(id, "verify", done, archive_size);
+    })?;
+    set_progress(id, "unpack", 0, archive_size);
     let status = hidden(&system.join("tar.exe"))
         .arg("-xf")
         .arg(&archive)
@@ -171,6 +268,7 @@ fn install_with(
             "Component extraction failed",
         ));
     }
+    set_progress(id, "unpack", archive_size.unwrap_or(0), archive_size);
     let bin = if spec.url.ends_with(".tgz") {
         temp.path().join("bin")
     } else {
@@ -188,6 +286,7 @@ fn install_with(
     for name in spec.files.keys() {
         fs::rename(bin.join(name), staging.join(name))?;
     }
+    set_progress(id, "verify", 0, None);
     drop(verify(&staging, spec)?);
     fs::rename(staging, &dest)?;
     verify(&dest, spec)
@@ -247,7 +346,7 @@ pub fn dependency_status() -> Result<[DependencyStatus; 2]> {
     Ok(components()?.map(|component| component.inspect(&base)))
 }
 
-fn load_component(id: &str, windowed: bool) -> Result<Pack> {
+fn load_component(id: &str, mode: Consent) -> Result<Pack> {
     let component = components()?
         .into_iter()
         .find(|c| c.id == id)
@@ -255,34 +354,91 @@ fn load_component(id: &str, windowed: bool) -> Result<Pack> {
     install(
         &local_root()?.join(component.id),
         &component.spec,
-        windowed,
+        mode,
         component.id,
     )
 }
 
-/// Settings must allow a retry after a declined or failed download.
+/// Install an optional tool requested from Settings; the click is consent.
 pub fn install_dependency(id: &str) -> Result<()> {
-    load_component(id, true).map(drop)
+    load_component(id, Consent::Settings).map(drop)
+}
+
+/// The last refusal or failure of a component. Every file of a selection asks
+/// for it, and one answer has to serve them all. A later attempt asks again.
+struct Refusal(Option<(Instant, Code, String)>);
+
+impl Refusal {
+    const MEMORY: Duration = Duration::from_secs(5);
+
+    fn recall(&mut self) -> Option<FliqError> {
+        let (at, code, text) = self.0.as_mut().filter(|(at, ..)| at.elapsed() < Self::MEMORY)?;
+        *at = Instant::now();
+        Some(match code {
+            Code::Cancelled => FliqError::Cancelled,
+            code => FliqError::media(*code, text.clone()),
+        })
+    }
+
+    fn remember(&mut self, error: FliqError) -> FliqError {
+        let text = match &error {
+            FliqError::Media(detail) => detail.to_string(),
+            error => error.to_string(),
+        };
+        self.0 = Some((Instant::now(), error.code(), text));
+        error
+    }
+}
+
+fn get_or_try_init<'a, T>(
+    cache: &'a OnceLock<T>,
+    gate: &Mutex<Refusal>,
+    load: impl FnOnce() -> Result<T>,
+) -> Result<&'a T> {
+    if let Some(value) = cache.get() {
+        return Ok(value);
+    }
+    let mut refusal = gate.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(value) = cache.get() {
+        return Ok(value);
+    }
+    if let Some(error) = refusal.recall() {
+        return Err(error);
+    }
+    let value = load().map_err(|error| refusal.remember(error))?;
+    Ok(cache.get_or_init(|| value))
 }
 
 pub(super) fn get(windowed: bool) -> Result<&'static Pack> {
-    static PACK: OnceLock<Result<Pack>> = OnceLock::new();
-    match PACK.get_or_init(|| load_component("ffmpeg", windowed)) {
-        Ok(pack) => Ok(pack),
-        Err(FliqError::Cancelled) => Err(FliqError::Cancelled),
-        Err(err) => Err(FliqError::media(err.code(), err.to_string())),
-    }
+    static PACK: OnceLock<Pack> = OnceLock::new();
+    static INIT: Mutex<Refusal> = Mutex::new(Refusal(None));
+    let mode = if windowed {
+        Consent::Notify
+    } else {
+        Consent::Console
+    };
+    get_or_try_init(&PACK, &INIT, || load_component("ffmpeg", mode))
 }
 
 // Keep the verified DLL open without write or delete sharing for the lifetime
 // of pdfium-render's process-wide dynamic bindings.
 pub(crate) fn pdfium_path(windowed: bool) -> Result<PathBuf> {
     static PDF: Mutex<Option<Pack>> = Mutex::new(None);
+    static REFUSAL: Mutex<Refusal> = Mutex::new(Refusal(None));
     let mut cached = PDF.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(pack) = cached.as_ref() {
         return Ok(pack.bin.join("pdfium.dll"));
     }
-    match load_component("pdfium", windowed) {
+    let mut refusal = REFUSAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(error) = refusal.recall() {
+        return Err(error);
+    }
+    let mode = if windowed {
+        Consent::Notify
+    } else {
+        Consent::Console
+    };
+    match load_component("pdfium", mode).map_err(|error| refusal.remember(error)) {
         Ok(pack) => {
             let path = pack.bin.join("pdfium.dll");
             *cached = Some(pack);
@@ -313,7 +469,7 @@ mod tests {
         assert_eq!(tool.inspect(temp.path()).status, "ready");
         fs::write(&file, b"tampered").unwrap();
         assert_eq!(tool.inspect(temp.path()).status, "invalid");
-        assert!(install(&temp.path().join(tool.id), &tool.spec, false, "").is_err());
+        assert!(install(&temp.path().join(tool.id), &tool.spec, Consent::Console, "").is_err());
         assert_eq!(fs::read(file).unwrap(), b"tampered");
         assert!(matches!(
             install_dependency("../ffmpeg"),
@@ -355,10 +511,10 @@ mod tests {
             let dest = root.join(&tool.spec.sha256);
 
             assert!(matches!(
-                install_with(&root, &tool.spec, |_, _| Err(FliqError::Cancelled)),
+                install_with(&root, &tool.spec, tool.id, |_, _| Err(FliqError::Cancelled)),
                 Err(FliqError::Cancelled)
             ));
-            assert!(install_with(&root, &tool.spec, |_, path| Ok(fs::write(
+            assert!(install_with(&root, &tool.spec, tool.id, |_, path| Ok(fs::write(
                 path, b"corrupt"
             )?))
             .is_err());
@@ -372,19 +528,103 @@ mod tests {
                 .files
                 .insert(filename.into(), "0".repeat(64))
                 .unwrap();
-            assert!(install_with(&root, &tool.spec, copy).is_err());
+            assert!(install_with(&root, &tool.spec, tool.id, copy).is_err());
             assert!(!dest.exists());
             tool.spec.files.insert(filename.into(), expected);
-            drop(install_with(&root, &tool.spec, copy).unwrap());
+            drop(install_with(&root, &tool.spec, tool.id, copy).unwrap());
             assert_eq!(tool.inspect(temp.path()).status, "ready");
             assert!(!dest.join("extra.txt").exists());
             drop(
-                install_with(&root, &tool.spec, |_, _| {
+                install_with(&root, &tool.spec, tool.id, |_, _| {
                     panic!("cache hit must not download")
                 })
                 .unwrap(),
             );
         }
+    }
+
+    #[test]
+    fn get_retries_failures_and_serializes_threads() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let cache = OnceLock::new();
+        let gate = Mutex::new(Refusal(None));
+        assert!(matches!(
+            get_or_try_init(&cache, &gate, || Err::<u32, _>(FliqError::Cancelled)),
+            Err(FliqError::Cancelled)
+        ));
+        assert!(cache.get().is_none());
+        // The other files of the selection do not ask the same question again.
+        assert!(matches!(
+            get_or_try_init(&cache, &gate, || panic!("asked twice")),
+            Err::<&u32, _>(FliqError::Cancelled)
+        ));
+        let forget = || {
+            let past = Instant::now().checked_sub(Refusal::MEMORY).unwrap();
+            gate.lock().unwrap().0.as_mut().unwrap().0 = past;
+        };
+        forget();
+        assert!(get_or_try_init(&cache, &gate, || Err::<u32, _>(FliqError::media(
+            Code::DownloadFailed,
+            "failed"
+        )))
+        .is_err());
+        assert!(cache.get().is_none());
+        forget();
+
+        let calls = AtomicUsize::new(0);
+        let active = AtomicUsize::new(0);
+        let (a, b) = thread::scope(|scope| {
+            let run = || {
+                get_or_try_init(&cache, &gate, || {
+                    assert_eq!(active.fetch_add(1, Ordering::SeqCst), 0);
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    thread::sleep(Duration::from_millis(20));
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    Ok(42)
+                })
+            };
+            let first = scope.spawn(run);
+            let second = scope.spawn(run);
+            (first.join().unwrap().unwrap(), second.join().unwrap().unwrap())
+        });
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(*a, 42);
+        assert!(std::ptr::eq(a, b));
+        assert_eq!(
+            *get_or_try_init(&cache, &gate, || panic!("cache hit must not reload")).unwrap(),
+            42
+        );
+    }
+
+    #[test]
+    fn checked_hashes_across_large_buffer_and_reports_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("blob.bin");
+        let data = vec![b'a'; HASH_BUFFER + 123];
+        fs::write(&path, &data).unwrap();
+        let expected = format!("{:x}", Sha256::digest(&data));
+        let mut updates = Vec::new();
+        let _guard = checked_with_progress(&path, &expected, |done| updates.push(done)).unwrap();
+        assert!(updates.len() <= 2, "{updates:?}");
+        assert_eq!(updates.last().copied(), Some(data.len() as u64));
+        assert!(updates.windows(2).all(|w| w[0] < w[1]));
+        assert!(checked_with_progress(&path, &"0".repeat(64), |_| {}).is_err());
+    }
+
+    #[test]
+    fn settings_consent_skips_prompt_and_progress_serializes() {
+        assert!(consent(Consent::Settings, "ffmpeg").unwrap());
+        let json = serde_json::to_value(DependencyProgress {
+            id: "ffmpeg".into(),
+            stage: "download",
+            done: 128,
+            total: None,
+        })
+        .unwrap();
+        assert_eq!(json["id"], "ffmpeg");
+        assert_eq!(json["stage"], "download");
+        assert_eq!(json["done"], 128);
+        assert!(json["total"].is_null());
     }
 
     #[test]

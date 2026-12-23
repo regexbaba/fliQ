@@ -163,6 +163,12 @@ fn clear_usage() -> Result<(), String> {
 
 #[cfg(windows)]
 #[tauri::command]
+fn dependency_progress() -> Option<fliq::DependencyProgress> {
+    fliq::dependency_progress()
+}
+
+#[cfg(windows)]
+#[tauri::command]
 async fn dependency_status() -> Result<[fliq::DependencyStatus; 2], String> {
     tauri::async_runtime::spawn_blocking(fliq::dependency_status)
         .await
@@ -271,6 +277,8 @@ fn main() {
             clear_usage,
             #[cfg(windows)]
             dependency_status,
+            #[cfg(windows)]
+            dependency_progress,
             #[cfg(windows)]
             install_dependency,
             #[cfg(windows)]
