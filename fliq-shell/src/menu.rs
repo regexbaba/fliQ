@@ -815,6 +815,30 @@ format="png"
     }
 
     #[test]
+    fn titles_show_the_saved_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let title = |verb: Verb, locale: &str| verb.title_with(locale, Some(dir.path()));
+        assert_eq!(title(Verb::FitSize, "en"), "Fit file size (1 MB)");
+        assert_eq!(title(Verb::Resize, "en"), "Resize (1920 × 1080)");
+        assert_eq!(title(Verb::Strip, "en"), "Remove location & metadata");
+        fs::write(
+            dir.path().join("config.toml"),
+            "resize = \"50%\"\ntarget_kb = 1500\nvideo_target_kb = 500\npdf_pages = \"2-4\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            title(Verb::FitSize, "tr"),
+            "Hedef boyuta sıkıştır (1,5 MB)"
+        );
+        assert_eq!(title(Verb::Resize, "tr"), "Boyutlandır (50%)");
+        assert_eq!(title(Verb::FitVideo, "en"), "Fit video to size (500 KB)");
+        assert_eq!(
+            title(Verb::ExtractPages, "en"),
+            "Extract PDF pages (page 2-4)"
+        );
+    }
+
+    #[test]
     fn custom_formats_adaptive_ordering_and_turkish_locale() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(

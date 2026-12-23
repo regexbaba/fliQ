@@ -25,6 +25,7 @@ pub fn source(locale: &str) -> &'static str {
 }
 
 /// A decimal size as people write it: 500 KB, 25 MB, 1.5 MB or 1,5 MB.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn size(locale: &str, kb: u32) -> String {
     if kb < 1000 {
         return format!("{kb} KB");
@@ -38,6 +39,7 @@ pub fn size(locale: &str, kb: u32) -> String {
 }
 
 /// Menu entries that depend on a saved limit show it, so nobody has to guess.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn with_value(label: &str, value: &str) -> String {
     // A long page list would push the other entries off the screen.
     if value.is_empty() || value.chars().count() > 24 {

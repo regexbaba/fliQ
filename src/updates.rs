@@ -454,7 +454,9 @@ mod tests {
                 available,
                 ..Preferences::default()
             }
-            .state_with(0, || panic!("signature check must not run without an update"));
+            .state_with(0, || {
+                panic!("signature check must not run without an update")
+            });
             assert!(!state.can_install);
             assert!(state.available.is_none());
         }

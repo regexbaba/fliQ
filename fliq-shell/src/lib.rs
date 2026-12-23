@@ -445,7 +445,9 @@ mod tests {
                     let mut item = [None];
                     assert_eq!(commands.Next(&mut item, None), S_OK);
                     let title = item[0].as_ref().unwrap().GetTitle(&items)?;
-                    assert_eq!(title.to_string()?, expected);
+                    // The saved limit follows in parentheses.
+                    let title_text = title.to_string()?;
+                    assert_eq!(title_text.split(" (").next(), Some(expected));
                     CoTaskMemFree(Some(title.0.cast()));
                 }
                 let mut buffer = [None, None];

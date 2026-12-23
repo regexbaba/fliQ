@@ -372,7 +372,10 @@ impl Refusal {
     const MEMORY: Duration = Duration::from_secs(5);
 
     fn recall(&mut self) -> Option<FliqError> {
-        let (at, code, text) = self.0.as_mut().filter(|(at, ..)| at.elapsed() < Self::MEMORY)?;
+        let (at, code, text) = self
+            .0
+            .as_mut()
+            .filter(|(at, ..)| at.elapsed() < Self::MEMORY)?;
         *at = Instant::now();
         Some(match code {
             Code::Cancelled => FliqError::Cancelled,
@@ -514,10 +517,12 @@ mod tests {
                 install_with(&root, &tool.spec, tool.id, |_, _| Err(FliqError::Cancelled)),
                 Err(FliqError::Cancelled)
             ));
-            assert!(install_with(&root, &tool.spec, tool.id, |_, path| Ok(fs::write(
-                path, b"corrupt"
-            )?))
-            .is_err());
+            assert!(
+                install_with(&root, &tool.spec, tool.id, |_, path| Ok(fs::write(
+                    path, b"corrupt"
+                )?))
+                .is_err()
+            );
             assert!(!dest.exists());
             let copy = |_: &Path, path: &Path| -> Result<()> {
                 fs::copy(&archive, path)?;
@@ -563,11 +568,13 @@ mod tests {
             gate.lock().unwrap().0.as_mut().unwrap().0 = past;
         };
         forget();
-        assert!(get_or_try_init(&cache, &gate, || Err::<u32, _>(FliqError::media(
-            Code::DownloadFailed,
-            "failed"
-        )))
-        .is_err());
+        assert!(
+            get_or_try_init(&cache, &gate, || Err::<u32, _>(FliqError::media(
+                Code::DownloadFailed,
+                "failed"
+            )))
+            .is_err()
+        );
         assert!(cache.get().is_none());
         forget();
 
@@ -585,7 +592,10 @@ mod tests {
             };
             let first = scope.spawn(run);
             let second = scope.spawn(run);
-            (first.join().unwrap().unwrap(), second.join().unwrap().unwrap())
+            (
+                first.join().unwrap().unwrap(),
+                second.join().unwrap().unwrap(),
+            )
         });
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(*a, 42);
