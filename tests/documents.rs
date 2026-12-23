@@ -61,7 +61,7 @@ fn combine(dir: &Path) {
     fixture(dir, "drawing.svg", "a.svg");
     fixture(dir, "sample.png", "z.png");
     run(dir, &["combine-pdf", "z.png", "a.svg"]);
-    let data = fs::read(dir.join("a.pdf")).unwrap();
+    let data = fs::read(dir.join("a-combined.pdf")).unwrap();
     assert!(String::from_utf8_lossy(&data).contains("/Count 2"));
 }
 
@@ -71,7 +71,7 @@ fn combined_pdf_never_overwrites() {
     let dir = tmp.path();
     combine(dir);
     run(dir, &["combine-pdf", "z.png", "a.svg"]);
-    assert!(dir.join("a (1).pdf").exists());
+    assert!(dir.join("a-combined (1).pdf").exists());
 }
 
 #[cfg(windows)]
@@ -217,9 +217,9 @@ fn combine_pdf_sorts_by_name_and_supports_windowed_merge() {
     for output in &outputs {
         assert!(output.status.success(), "{output:?} {log}");
     }
-    let data = fs::read(dir.join("a.pdf")).unwrap();
+    let data = fs::read(dir.join("a-combined.pdf")).unwrap();
     assert!(String::from_utf8_lossy(&data).contains("/Count 2"), "{log}");
-    for name in ["z.pdf", "a (1).pdf"] {
+    for name in ["z.pdf", "a-combined (1).pdf"] {
         assert!(!dir.join(name).exists(), "{name} {log}");
     }
     assert_eq!(
@@ -234,17 +234,114 @@ fn combine_pdf_sorts_by_name_and_supports_windowed_merge() {
 
 #[test]
 #[ignore = "requires the pinned PDFium pack"]
+fn jpeg_orientations_render_like_the_image_decoder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let pixels = image::RgbImage::from_fn(96, 64, |x, y| {
+        image::Rgb([
+            if x < 48 { 220 } else { 20 },
+            if y < 32 { 220 } else { 20 },
+            80,
+        ])
+    });
+    let mut args = vec!["combine-pdf".to_owned()];
+    for turn in 1..=8 {
+        let name = format!("{turn}.jpg");
+        fs::write(dir.join(&name), tagged_jpeg(&pixels, turn)).unwrap();
+        args.push(name);
+    }
+    run(dir, &args.iter().map(String::as_str).collect::<Vec<_>>());
+    run(dir, &["convert", "1-combined.pdf", "--to", "png"]);
+    for turn in 1..=8 {
+        let mut expected = image::DynamicImage::ImageRgb8(pixels.clone());
+        expected.apply_orientation(image::metadata::Orientation::from_exif(turn).unwrap());
+        let expected = expected.into_rgb8();
+        let page = image::open(dir.join(format!("1-combined-pages/page-{turn:03}.png")))
+            .unwrap()
+            .into_rgb8();
+        assert_eq!(
+            page.dimensions(),
+            (2 * expected.width(), 2 * expected.height())
+        );
+        for x in [12, expected.width() - 12] {
+            for y in [12, expected.height() - 12] {
+                let actual = page.get_pixel(2 * x, 2 * y);
+                let wanted = expected.get_pixel(x, y);
+                assert!(
+                    actual
+                        .0
+                        .iter()
+                        .zip(wanted.0)
+                        .all(|(a, b)| a.abs_diff(b) < 12),
+                    "orientation {turn}: {actual:?} vs {wanted:?}"
+                );
+            }
+        }
+    }
+}
+
+fn tagged_jpeg(pixels: &image::RgbImage, turn: u8) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 90)
+        .encode_image(pixels)
+        .unwrap();
+    let mut tags = b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
+    tags.extend_from_slice(&[turn, 0, 0, 0, 0, 0, 0, 0]);
+    tags.extend_from_slice(b"GPS-secret");
+    let mut header = vec![0xff, 0xe1];
+    header.extend_from_slice(&((tags.len() + 2) as u16).to_be_bytes());
+    header.extend(tags);
+    header.extend_from_slice(b"\xff\xfe\0\x09private");
+    bytes.splice(2..2, header);
+    bytes
+}
+
+#[test]
+fn combined_jpegs_keep_scans_without_metadata() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let mut total = 0;
+    let mut scans = Vec::new();
+    for i in 1..=3 {
+        let pixels = image::RgbImage::from_fn(640, 480, |x, y| {
+            image::Rgb([(x * y) as u8, (x + i * y) as u8, (x ^ y) as u8])
+        });
+        let bytes = tagged_jpeg(&pixels, i as u8);
+        total += bytes.len();
+        let start = bytes.windows(2).position(|p| p == b"\xff\xda").unwrap();
+        scans.push(bytes[start..].to_vec());
+        fs::write(dir.join(format!("{i}.jpg")), bytes).unwrap();
+    }
+    run(dir, &["combine-pdf", "3.jpg", "1.jpg", "2.jpg"]);
+    let pdf = fs::read(dir.join("1-combined.pdf")).unwrap();
+    assert!(pdf.len().abs_diff(total) < 4096);
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("-640 0 0 480 640 0 cm"));
+    assert!(text.contains("-640 0 0 -480 640 480 cm"));
+    for scan in scans {
+        assert!(pdf.windows(scan.len()).any(|p| p == scan));
+    }
+    for tag in ["Exif", "GPS-secret", "private", "JFIF"] {
+        assert!(!pdf.windows(tag.len()).any(|p| p == tag.as_bytes()));
+    }
+    assert_eq!(pdf.windows(10).filter(|p| *p == b"/DCTDecode").count(), 3);
+    run(dir, &["convert", "1.jpg", "--to", "pdf"]);
+    assert!(dir.join("1.pdf").is_file());
+}
+
+#[test]
+#[ignore = "requires the pinned PDFium pack"]
 fn concurrent_pdf_pages_are_thread_safe() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     combine(dir);
     run(dir, &["convert", "z.png", "--to", "pdf"]);
     // One command converts both files in parallel on the Rayon pool.
-    run(dir, &["convert", "a.pdf", "z.pdf", "--to", "png"]);
+    run(dir, &["convert", "a-combined.pdf", "z.pdf", "--to", "png"]);
     let (w, h) = image::image_dimensions(dir.join("z.png")).unwrap();
     for (page, dimensions) in [
-        ("a-pages/page-001.png", (120, 80)),
-        ("a-pages/page-002.png", (2 * w, 2 * h)),
+        ("a-combined-pages/page-001.png", (120, 80)),
+        ("a-combined-pages/page-002.png", (2 * w, 2 * h)),
         ("z-pages/page-001.png", (2 * w, 2 * h)),
     ] {
         assert_eq!(image::image_dimensions(dir.join(page)).unwrap(), dimensions);
@@ -259,10 +356,10 @@ fn pages_follow_filename_order_and_keep_previous_directory() {
     let dir = tmp.path();
     combine(dir);
     for format in ["png", "jpg"] {
-        run(dir, &["convert", "a.pdf", "--to", format]);
+        run(dir, &["convert", "a-combined.pdf", "--to", format]);
     }
     let (w, h) = image::image_dimensions(dir.join("z.png")).unwrap();
-    for (folder, extension) in [("a-pages", "png"), ("a-pages (1)", "jpg")] {
+    for (folder, extension) in [("a-combined-pages", "png"), ("a-combined-pages (1)", "jpg")] {
         for (page, dimensions) in [(1, (120, 80)), (2, (2 * w, 2 * h))] {
             assert_eq!(
                 image::image_dimensions(dir.join(format!("{folder}/page-{page:03}.{extension}")))
@@ -279,7 +376,7 @@ fn failed_later_page_does_not_publish_partial_pdf() {
     let dir = tmp.path();
     fixture(dir, "sample.png", "a.png");
     fs::write(dir.join("z.svg"), b"<svg>broken").unwrap();
-    fs::write(dir.join("a.pdf"), b"original").unwrap();
+    fs::write(dir.join("a-combined.pdf"), b"original").unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
         .current_dir(dir)
         .env("APPDATA", dir)
@@ -287,7 +384,7 @@ fn failed_later_page_does_not_publish_partial_pdf() {
         .output()
         .unwrap();
     assert!(!result.status.success());
-    assert_eq!(fs::read(dir.join("a.pdf")).unwrap(), b"original");
+    assert_eq!(fs::read(dir.join("a-combined.pdf")).unwrap(), b"original");
     assert_eq!(
         fs::read(dir.join("a.png")).unwrap(),
         include_bytes!("fixtures/sample.png")
@@ -310,8 +407,8 @@ fn combined_pdf_has_valid_offsets_across_many_pages() {
     let mut args = vec!["combine-pdf"];
     args.extend(names.iter().map(String::as_str));
     run(dir, &args);
-    run(dir, &["convert", "photo-01.pdf", "--to", "png"]);
-    let pages = dir.join("photo-01-pages");
+    run(dir, &["convert", "photo-01-combined.pdf", "--to", "png"]);
+    let pages = dir.join("photo-01-combined-pages");
     assert_eq!(fs::read_dir(&pages).unwrap().count(), 40);
     let first = fs::read(pages.join("page-001.png")).unwrap();
     for i in 2..=40 {

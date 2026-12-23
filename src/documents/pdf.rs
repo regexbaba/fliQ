@@ -100,26 +100,304 @@ impl<W: Write> PdfStream<W> {
     }
 }
 
-fn page_dimensions(w: u32, h: u32) -> Result<(f32, f32)> {
+type Dpi = (f64, f64);
+
+fn page_dimensions(w: u32, h: u32, dpi: Option<Dpi>) -> Result<(f32, f32)> {
     if w == 0 || h == 0 {
         return Err(FliqError::InvalidDimensions);
     }
-    let max_dim = w.max(h);
-    if f64::from(max_dim) <= MAX_PAGE_POINTS {
-        return Ok((w as f32, h as f32));
+    let (w, h) = (f64::from(w), f64::from(h));
+    if let Some((x, y)) = dpi {
+        let (width, height) = (w * 72. / x, h * 72. / y);
+        if (72.0..=1200.).contains(&x)
+            && (72.0..=1200.).contains(&y)
+            && width.max(height) <= MAX_PAGE_POINTS
+        {
+            return Ok((width as f32, height as f32));
+        }
     }
-    let scale = MAX_PAGE_POINTS / f64::from(max_dim);
-    let width = ((f64::from(w) * scale) as f32).min(MAX_PAGE_POINTS as f32);
-    let height = ((f64::from(h) * scale) as f32).min(MAX_PAGE_POINTS as f32);
-    if width <= 0.0 || height <= 0.0 || !width.is_finite() || !height.is_finite() {
-        return Err(FliqError::InvalidDimensions);
-    }
-    Ok((width, height))
+    let scale = (595. / w.min(h)).min(842. / w.max(h)).min(1.);
+    Ok(((w * scale) as f32, (h * scale) as f32))
 }
 
-fn encode_page_image(file: &Path) -> Result<(u32, u32, Vec<u8>)> {
-    let pixels = super::picture(file)?.into_rgba8();
-    let (w, h) = pixels.dimensions();
+struct PageImage {
+    w: u32,
+    h: u32,
+    bytes: Vec<u8>,
+    filter: Filter,
+    gray: bool,
+    orientation: u8,
+    dpi: Option<Dpi>,
+}
+
+// PDF coordinates start at the bottom left, EXIF at the top left.
+fn placement(turn: u8, w: f32, h: f32) -> [f32; 6] {
+    match turn {
+        2 => [-w, 0., 0., h, w, 0.],
+        3 => [-w, 0., 0., -h, w, h],
+        4 => [w, 0., 0., -h, 0., h],
+        5 => [0., -h, -w, 0., w, h],
+        6 => [0., -h, w, 0., 0., h],
+        7 => [0., h, w, 0., 0., 0.],
+        8 => [0., h, -w, 0., w, 0.],
+        _ => [w, 0., 0., h, 0., 0.],
+    }
+}
+
+fn photo_dpi(x: f64, y: f64, unit: u16) -> Option<Dpi> {
+    let factor = match unit {
+        2 => 1.,
+        3 => 2.54,
+        _ => return None,
+    };
+    let (x, y) = (x * factor, y * factor);
+    ((72.0..=1200.).contains(&x)
+        && (72.0..=1200.).contains(&y)
+        && !(x == y && matches!(x, 72.0 | 96.0)))
+    .then_some((x, y))
+}
+
+// Only the primary TIFF directory describes the full image.
+fn exif_density(data: &[u8]) -> Option<Dpi> {
+    let little = match data.get(..4)? {
+        b"II*\0" => true,
+        b"MM\0*" => false,
+        _ => return None,
+    };
+    let short = |b: &[u8]| {
+        let n = u16::from_be_bytes([b[0], b[1]]);
+        if little {
+            n.swap_bytes()
+        } else {
+            n
+        }
+    };
+    let long = |b: &[u8]| {
+        let n = u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+        if little {
+            n.swap_bytes()
+        } else {
+            n
+        }
+    };
+    let dir = data.get(long(data.get(4..8)?) as usize..)?;
+    let count = usize::from(short(dir.get(..2)?));
+    let (mut x, mut y, mut unit) = (0., 0., 2);
+    for field in dir.get(2..2 + count * 12)?.as_chunks::<12>().0 {
+        if long(&field[4..]) != 1 {
+            continue;
+        }
+        match (short(field), short(&field[2..])) {
+            (tag @ (282 | 283), 5) => {
+                let value = data.get(long(&field[8..]) as usize..)?.get(..8)?;
+                let dpi = f64::from(long(value)) / f64::from(long(&value[4..]));
+                if tag == 282 {
+                    x = dpi;
+                } else {
+                    y = dpi;
+                }
+            }
+            (296, 3) => unit = short(&field[8..]),
+            _ => {}
+        }
+    }
+    photo_dpi(x, y, unit)
+}
+
+fn jpeg(data: &[u8]) -> Option<PageImage> {
+    use image::{codecs::jpeg::JpegDecoder, ImageDecoder};
+    let mut decoder = JpegDecoder::new(std::io::Cursor::new(data)).ok()?;
+    let (w, h) = decoder.dimensions();
+    let orientation = decoder.orientation().ok()?.to_exif();
+    drop(decoder);
+    let mut rest = data.strip_prefix(b"\xff\xd8")?;
+    let mut bytes = vec![0xff, 0xd8];
+    let mut dpi = None;
+    let mut components: &[[u8; 3]] = &[];
+    let mut progressive = false;
+    let mut covered = [0_u64; 3];
+    let mut adobe = None;
+    let mut rgb = false;
+    let mut tables = (false, false);
+    loop {
+        rest = rest.strip_prefix(&[0xff])?;
+        while rest.first() == Some(&0xff) {
+            rest = &rest[1..];
+        }
+        let (&marker, tail) = rest.split_first()?;
+        if marker == 0xd9 {
+            // Phones append previews, depth or gain maps after the picture.
+            if components.is_empty()
+                || covered[..components.len()]
+                    .iter()
+                    .any(|&bits| bits != u64::MAX)
+            {
+                return None;
+            }
+            bytes.extend_from_slice(b"\xff\xd9");
+            break;
+        }
+        let len = usize::from(u16::from_be_bytes(tail.get(..2)?.try_into().ok()?));
+        let segment = tail.get(..len)?;
+        let body = segment.get(2..)?;
+        rest = tail.get(len..)?;
+        match marker {
+            0xe0 if body.starts_with(b"JFIF\0") && body.len() >= 12 => {
+                dpi = dpi.or_else(|| {
+                    photo_dpi(
+                        u16::from_be_bytes([body[8], body[9]]).into(),
+                        u16::from_be_bytes([body[10], body[11]]).into(),
+                        u16::from(body[7]) + 1,
+                    )
+                });
+                continue;
+            }
+            0xe1 if body.starts_with(b"Exif\0\0") => {
+                dpi = exif_density(&body[6..]).or(dpi);
+                continue;
+            }
+            0xee if body.starts_with(b"Adobe") => {
+                if body.len() != 12 || body[11] > 1 || adobe.is_some() || covered != [0; 3] {
+                    return None;
+                }
+                adobe = Some(body[11]);
+            }
+            0xe0..=0xef | 0xfe => continue,
+            0xc0 | 0xc2 if components.is_empty() => {
+                progressive = marker == 0xc2;
+                let count = *body.get(5)?;
+                if body[0] != 8
+                    || !matches!(count, 1 | 3)
+                    || body.len() != 6 + 3 * usize::from(count)
+                {
+                    return None;
+                }
+                components = body[6..].as_chunks::<3>().0;
+                if count == 3 {
+                    let ids = [body[6], body[9], body[12]];
+                    rgb = ids == *b"RGB";
+                    if !rgb && ids != [1, 2, 3] && ids != [0, 1, 2] {
+                        return None;
+                    }
+                }
+            }
+            0xdb => tables.0 = true,
+            0xc4 => tables.1 = true,
+            0xdd if body.len() == 2 => {}
+            0xda if tables == (true, true) => {
+                let n = usize::from(*body.first()?);
+                if n == 0 || n > components.len() || body.len() != 4 + 2 * n {
+                    return None;
+                }
+                // A progressive file can end cleanly after only a preview scan.
+                let (selectors, spectral) = body[1..].split_at(2 * n);
+                let [first, last, approx] = *spectral.first_chunk::<3>()?;
+                if first > last
+                    || last > 63
+                    || (!progressive && spectral != [0, 63, 0])
+                    || (progressive && if first == 0 { last != 0 } else { n != 1 })
+                {
+                    return None;
+                }
+                let band = (u64::MAX << first) & (u64::MAX >> (63 - last));
+                for [id, _] in selectors.as_chunks::<2>().0 {
+                    let i = components.iter().position(|c| c[0] == *id)?;
+                    if approx < 16 {
+                        if covered[i] & band != 0 {
+                            return None;
+                        }
+                        covered[i] |= band;
+                    } else if covered[i] & band != band {
+                        return None;
+                    }
+                }
+            }
+            _ => return None,
+        }
+        bytes.extend_from_slice(&[0xff, marker]);
+        bytes.extend_from_slice(segment);
+        if marker == 0xda {
+            // Stuffed bytes and restart markers belong to this scan.
+            let mut end = 0;
+            loop {
+                end += rest.get(end..)?.iter().position(|&b| b == 0xff)?;
+                if !matches!(rest.get(end + 1)?, 0 | 0xd0..=0xd7) {
+                    break;
+                }
+                end += 2;
+            }
+            if end == 0 {
+                return None;
+            }
+            bytes.extend_from_slice(&rest[..end]);
+            rest = &rest[end..];
+        }
+    }
+    if rgb && adobe.is_none() {
+        bytes.splice(2..2, *b"\xff\xee\0\x0eAdobe\0\x64\0\0\0\0\0");
+    }
+    Some(PageImage {
+        w,
+        h,
+        bytes,
+        filter: Filter::DctDecode,
+        gray: components.len() == 1,
+        orientation,
+        dpi,
+    })
+}
+
+fn png_density(path: &Path) -> Option<Dpi> {
+    let reader = png::Decoder::new(std::io::BufReader::new(File::open(path).ok()?))
+        .read_info()
+        .ok()?;
+    let p = reader.info().pixel_dims?;
+    if p.unit != png::Unit::Meter {
+        return None;
+    }
+    let dpi = |per_meter: u32| (f64::from(per_meter) * 0.0254).round();
+    photo_dpi(dpi(p.xppu), dpi(p.yppu), 2)
+}
+
+fn lossy_webp(path: &Path) -> Result<bool> {
+    let container = img_parts::webp::WebP::from_bytes(fs::read(path)?.into())?;
+    Ok(container.has_chunk(*b"VP8 "))
+}
+
+fn encode_page_image(file: &Path) -> Result<PageImage> {
+    let format = crate::formats::detect(file)?;
+    if format == Format::Jpeg {
+        if let Some(page) = jpeg(&fs::read(file)?) {
+            return Ok(page);
+        }
+    }
+    let picture = super::picture(file)?;
+    let (w, h) = (picture.width(), picture.height());
+    let mut page = PageImage {
+        w,
+        h,
+        bytes: Vec::new(),
+        filter: Filter::FlateDecode,
+        gray: false,
+        orientation: 1,
+        dpi: if format == Format::Png {
+            png_density(file)
+        } else {
+            None
+        },
+    };
+    if (format == Format::Heic || (format == Format::Webp && lossy_webp(file)?))
+        && (!picture.color().has_alpha()
+            || picture
+                .as_rgba8()
+                .is_some_and(|rgba| rgba.pixels().all(|p| p[3] == 255)))
+    {
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut page.bytes, 90)
+            .encode_image(&picture.into_rgb8())?;
+        page.filter = Filter::DctDecode;
+        return Ok(page);
+    }
+    let pixels = picture.into_rgba8();
     if w == 0 || h == 0 {
         return Err(FliqError::InvalidDimensions);
     }
@@ -136,8 +414,8 @@ fn encode_page_image(file: &Path) -> Result<(u32, u32, Vec<u8>)> {
     }
     drop(row);
     drop(pixels);
-    let bytes = compressed.finish()?;
-    Ok((w, h, bytes))
+    page.bytes = compressed.finish()?;
+    Ok(page)
 }
 
 pub(super) fn write(files: &[PathBuf], out: &mut File) -> Result<()> {
@@ -181,13 +459,24 @@ fn write_to<W: Write>(files: &[PathBuf], out: W) -> Result<()> {
         let bitmap = Ref::new(base + 1);
         let contents = Ref::new(base + 2);
 
-        let (w, h, compressed) = encode_page_image(file).map_err(|error| match files.len() {
+        let PageImage {
+            w,
+            h,
+            bytes: compressed,
+            filter,
+            gray,
+            orientation,
+            dpi,
+        } = encode_page_image(file).map_err(|error| match files.len() {
             1 => error,
             _ => error.in_group(file),
         })?;
         let image_width = i32::try_from(w).map_err(|_| FliqError::InvalidDimensions)?;
         let image_height = i32::try_from(h).map_err(|_| FliqError::InvalidDimensions)?;
-        let (page_width, page_height) = page_dimensions(w, h)?;
+        let (mut page_width, mut page_height) = page_dimensions(w, h, dpi)?;
+        if orientation >= 5 {
+            std::mem::swap(&mut page_width, &mut page_height);
+        }
 
         let mut page_chunk = Chunk::new();
         let mut page = page_chunk.page(Ref::new(base));
@@ -205,8 +494,12 @@ fn write_to<W: Write>(files: &[PathBuf], out: W) -> Result<()> {
             .width(image_width)
             .height(image_height)
             .bits_per_component(8);
-        image.color_space().device_rgb();
-        image.filter(Filter::FlateDecode);
+        if gray {
+            image.color_space().device_gray();
+        } else {
+            image.color_space().device_rgb();
+        }
+        image.filter(filter);
         image.finish();
         drop(compressed);
         stream.write_object(base + 1, &image_chunk)?;
@@ -214,7 +507,7 @@ fn write_to<W: Write>(files: &[PathBuf], out: W) -> Result<()> {
 
         let mut content = Content::new();
         content
-            .transform([page_width, 0., 0., page_height, 0., 0.])
+            .transform(placement(orientation, page_width, page_height))
             .x_object(name);
         let mut content_chunk = Chunk::new();
         content_chunk.stream(contents, &content.finish());
@@ -564,33 +857,141 @@ mod tests {
 
     #[test]
     fn page_dimensions_preserves_small_and_scales_oversized() {
-        assert!(matches!(
-            page_dimensions(0, 100),
-            Err(FliqError::InvalidDimensions)
-        ));
-        assert!(matches!(
-            page_dimensions(100, 0),
-            Err(FliqError::InvalidDimensions)
-        ));
-        assert_eq!(page_dimensions(1, 1).unwrap(), (1.0, 1.0));
-        assert_eq!(page_dimensions(612, 792).unwrap(), (612.0, 792.0));
+        for (w, h) in [(0, 100), (100, 0)] {
+            assert!(matches!(
+                page_dimensions(w, h, None),
+                Err(FliqError::InvalidDimensions)
+            ));
+        }
+        for (w, h, expected) in [
+            (1, 1, (1., 1.)),
+            (595, 842, (595., 842.)),
+            (14400, 14400, (595., 595.)),
+            (28800, 14400, (842., 421.)),
+            (7200, 28800, (210.5, 842.)),
+            (20000, 15000, (793.3333, 595.)),
+            (20001, 20001, (595., 595.)),
+            (14400, 320, (842., 18.7111)),
+            (612, 792, (595., 770.)),
+        ] {
+            let (x, y) = page_dimensions(w, h, None).unwrap();
+            assert!((x - expected.0).abs() < 0.001 && (y - expected.1).abs() < 0.001);
+        }
         assert_eq!(
-            page_dimensions(14_400, 14_400).unwrap(),
-            (14_400.0, 14_400.0)
+            page_dimensions(3000, 2400, Some((300., 300.))).unwrap(),
+            (720., 576.)
         );
-        assert_eq!(page_dimensions(14_400, 320).unwrap(), (14_400.0, 320.0));
         assert_eq!(
-            page_dimensions(28_800, 14_400).unwrap(),
-            (14_400.0, 7_200.0)
+            page_dimensions(28800, 320, Some((144., 144.))).unwrap(),
+            (14400., 160.)
         );
-        assert_eq!(page_dimensions(7_200, 28_800).unwrap(), (3_600.0, 14_400.0));
-        let (w, h) = page_dimensions(20_000, 15_000).unwrap();
-        assert_eq!(w, 14_400.0);
-        assert!((h - 10_800.0).abs() < 0.01);
-        let (sq_w, sq_h) = page_dimensions(20_001, 20_001).unwrap();
-        assert!(sq_w > 0.0 && sq_w <= 14_400.0);
-        assert!(sq_h > 0.0 && sq_h <= 14_400.0);
-        assert!((sq_w - sq_h).abs() < 0.01);
+        for dpi in [71., 72., 1201.] {
+            assert_eq!(
+                page_dimensions(28800, 14400, Some((dpi, dpi))).unwrap(),
+                (842., 421.)
+            );
+        }
+    }
+
+    #[test]
+    fn jpeg_fallback_and_progressive_scans() {
+        let dir = tempfile::tempdir().unwrap();
+        for (space, channels) in [
+            (mozjpeg::ColorSpace::JCS_CMYK, 4),
+            (mozjpeg::ColorSpace::JCS_GRAYSCALE, 1),
+            (mozjpeg::ColorSpace::JCS_RGB, 3),
+        ] {
+            let mut encoder = mozjpeg::Compress::new(space);
+            encoder.set_size(32, 24);
+            let mut writer = encoder.start_compress(Vec::new()).unwrap();
+            writer
+                .write_scanlines(&vec![80; 32 * 24 * channels])
+                .unwrap();
+            let mut data = writer.finish().unwrap();
+            let file = dir.path().join("photo.jpg");
+            fs::write(&file, &data).unwrap();
+            let mut pdf = Vec::new();
+            write_to(std::slice::from_ref(&file), &mut pdf).unwrap();
+            if channels == 4 {
+                assert!(jpeg(&data).is_none());
+                assert!(find_subslice(&pdf, b"/FlateDecode").is_some());
+            } else {
+                let start = find_subslice(&data, b"\xff\xda").unwrap();
+                assert!(find_subslice(&pdf, &data[start..]).is_some());
+                let next = start + 2 + find_subslice(&data[start + 2..], b"\xff\xda").unwrap();
+                let mut preview = data[..next].to_vec();
+                preview.extend_from_slice(b"\xff\xd9");
+                assert!(jpeg(&preview).is_none());
+                let mut tagged = data.clone();
+                tagged.splice(next..next, *b"\xff\xfe\0\x05GPS");
+                assert_eq!(jpeg(&tagged).unwrap().bytes, jpeg(&data).unwrap().bytes);
+                assert_eq!(find_subslice(&pdf, b"/DeviceGray").is_some(), channels == 1);
+            }
+            if channels != 4 {
+                let extra = [&data[..], b"\xff\xd8a second picture"].concat();
+                assert_eq!(jpeg(&extra).unwrap().bytes, jpeg(&data).unwrap().bytes);
+            }
+            data.truncate(data.len() - 2);
+            assert!(jpeg(&data).is_none());
+            fs::write(&file, &data).unwrap();
+            pdf.clear();
+            let result = write_to(&[file], &mut pdf);
+            assert!(result.is_err() || find_subslice(&pdf, b"/FlateDecode").is_some());
+        }
+    }
+
+    #[test]
+    fn only_opaque_lossy_webp_uses_jpeg() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.webp");
+        for (lossless, alpha, dct) in [(true, 255, false), (false, 255, true), (false, 128, false)]
+        {
+            let pixels = RgbaImage::from_pixel(16, 16, Rgba([20, 60, 90, alpha]));
+            let bytes = webp::Encoder::from_rgba(&pixels, 16, 16)
+                .encode_simple(lossless, 80.)
+                .unwrap();
+            fs::write(&path, &*bytes).unwrap();
+            let mut pdf = Vec::new();
+            write_to(std::slice::from_ref(&path), &mut pdf).unwrap();
+            assert_eq!(find_subslice(&pdf, b"/DCTDecode").is_some(), dct);
+            assert_eq!(find_subslice(&pdf, b"/FlateDecode").is_some(), !dct);
+        }
+    }
+
+    #[test]
+    fn stored_density_sets_physical_size() {
+        let mut data = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut data)
+            .encode_image(&image::RgbImage::new(300, 150))
+            .unwrap();
+        let jfif = find_subslice(&data, b"JFIF\0").unwrap();
+        data[jfif + 7..jfif + 12].copy_from_slice(&[1, 1, 44, 1, 44]);
+        assert_eq!(jpeg(&data).unwrap().dpi, Some((300., 300.)));
+        for dpi in [72, 96] {
+            data[jfif + 8..jfif + 12].copy_from_slice(&[0, dpi, 0, dpi]);
+            assert_eq!(jpeg(&data).unwrap().dpi, None);
+        }
+        let tiff = b"MM\0*\0\0\0\x08\0\x02\x01\x1a\0\x05\0\0\0\x01\0\0\0\x26\x01\x1b\0\x05\0\0\0\x01\0\0\0\x2e\0\0\0\0\0\0\x01\x2c\0\0\0\x01\0\0\0\x96\0\0\0\x01";
+        assert_eq!(exif_density(tiff), Some((300., 150.)));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scan.png");
+        let mut encoder = png::Encoder::new(File::create(&path).unwrap(), 300, 150);
+        encoder.set_pixel_dims(Some(png::PixelDimensions {
+            xppu: 11811,
+            yppu: 11811,
+            unit: png::Unit::Meter,
+        }));
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&vec![40; 300 * 150])
+            .unwrap();
+        let mut pdf = Vec::new();
+        write_to(&[path], &mut pdf).unwrap();
+        assert_eq!(
+            parse_media_box(&parse_pdf_objects(&pdf)[3]),
+            [0., 0., 72., 36.]
+        );
     }
 
     #[test]
@@ -673,7 +1074,7 @@ mod tests {
     }
 
     #[test]
-    fn oversized_image_scales_mediabox_to_14400_points() {
+    fn oversized_image_fits_landscape_a4() {
         let dir = tempfile::tempdir().unwrap();
         let image = RgbaImage::from_pixel(28_800, 2, Rgba([40, 80, 120, 255]));
         let path = write_png(dir.path(), "wide.png", image);
@@ -683,14 +1084,12 @@ mod tests {
 
         let objects = parse_pdf_objects(&pdf);
         assert_eq!(objects.len(), 6);
-        assert_eq!(parse_media_box(&objects[3]), [0.0, 0.0, 14_400.0, 1.0]);
+        let height = 842_f32 / 14400.;
+        assert_eq!(parse_media_box(&objects[3]), [0.0, 0.0, 842., height]);
         assert_eq!(parse_int_entry(&objects[4], "/Width"), 28_800);
         assert_eq!(parse_int_entry(&objects[4], "/Height"), 2);
         let content = extract_stream(&objects[5]);
-        assert_eq!(
-            parse_cm_matrix(content),
-            [14_400.0, 0.0, 0.0, 1.0, 0.0, 0.0]
-        );
+        assert_eq!(parse_cm_matrix(content), [842., 0.0, 0.0, height, 0.0, 0.0]);
     }
 
     #[test]
@@ -749,7 +1148,7 @@ mod tests {
             RgbaImage::from_pixel(3, 2, Rgba([255, 0, 0, 255])),
         );
         let output = crate::documents::combine(vec![b, a]).unwrap();
-        assert_eq!(output, dir.path().join("a.pdf"));
+        assert_eq!(output, dir.path().join("a-combined.pdf"));
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
         let objects = parse_pdf_objects(&fs::read(&output).unwrap());
         assert_eq!(parse_media_box(&objects[3]), [0.0, 0.0, 3.0, 2.0]);

@@ -281,7 +281,7 @@ fn results_and_warnings_follow_the_language() {
         ),
         (
             &["combine-pdf", "a.gif", "b.gif"],
-            "✓ Birleştirildi: a.pdf",
+            "✓ Birleştirildi: a-combined.pdf",
             "uyarı: 2 hareketli dosyanın yalnızca ilk karesi alındı",
         ),
         (
