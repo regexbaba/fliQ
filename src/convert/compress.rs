@@ -6,7 +6,7 @@ use crate::{
 };
 use image::ImageReader;
 use img_parts::webp::{WebP, CHUNK_ANIM, CHUNK_ANMF, CHUNK_VP8L};
-use img_parts::Bytes;
+use img_parts::{jpeg::Jpeg, Bytes, ImageICC};
 use std::{
     fs,
     io::Cursor,
@@ -30,7 +30,8 @@ pub(super) fn compress(input: &Path, opts: &ImageOptions) -> Result<PathBuf> {
     };
     match format {
         Format::Jpeg => {
-            let rgb = decode(input)?.into_rgb8();
+            let (image, profile) = decode(input)?;
+            let rgb = image.into_rgb8();
             if rgb.width() > 65500 || rgb.height() > 65500 || rgb.is_empty() {
                 return Err(FliqError::InvalidDimensions);
             }
@@ -39,7 +40,15 @@ pub(super) fn compress(input: &Path, opts: &ImageOptions) -> Result<PathBuf> {
             encoder.set_quality(f32::from(opts.jpeg_quality));
             let mut writer = encoder.start_compress(Vec::new())?;
             writer.write_scanlines(&rgb)?;
-            publish(&writer.finish()?)
+            let bytes = writer.finish()?;
+            if let Some(data) = profile {
+                // mozjpeg 0.10 numbers ICC segments from zero instead of one.
+                let mut jpeg = Jpeg::from_bytes(bytes.into())?;
+                jpeg.set_icc_profile(Some(data.into()));
+                publish(&jpeg.encoder().bytes())
+            } else {
+                publish(&bytes)
+            }
         }
         Format::Png => {
             let mut options = oxipng::Options::from_preset(2);
@@ -54,8 +63,11 @@ pub(super) fn compress(input: &Path, opts: &ImageOptions) -> Result<PathBuf> {
             }
             let lossless = container.has_chunk(CHUNK_VP8L);
             drop(container);
-            let image = decode_reader(ImageReader::new(Cursor::new(bytes)))?;
-            publish(&encode_webp(image, lossless, 80)?)
+            let (image, profile) = decode_reader(ImageReader::new(Cursor::new(bytes)))?;
+            publish(&super::icc::webp(
+                encode_webp(image, lossless, 80)?,
+                profile.as_deref(),
+            )?)
         }
         _ => Err(FliqError::UnsupportedFormat),
     }

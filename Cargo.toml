@@ -20,6 +20,7 @@ libwebp-sys = { version = "0.9.6", default-features = false }
 color_quant = "1.1"
 gif = "0.14"
 png = "0.18"
+moxcms = "0.8.2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
 infer = { version = "0.22", default-features = false }
 mozjpeg = "0.10.13"

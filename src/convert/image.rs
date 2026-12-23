@@ -1,11 +1,11 @@
-use super::{animated, animation};
+use super::{animated, animation, icc};
 use crate::{
     error::{FliqError, Result},
     formats::{detect, Format},
     output::write_atomic,
 };
 use image::{
-    codecs::jpeg::JpegEncoder,
+    codecs::{jpeg::JpegEncoder, png::PngEncoder, tiff::TiffEncoder},
     imageops::{self, FilterType},
     metadata::Orientation,
     DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbImage, Rgba, RgbaImage,
@@ -80,16 +80,35 @@ pub(super) fn convert_detected(
             result => return result.map(|output| (output, false)),
         }
     }
-    let image = decode(input)?;
-    write_atomic(input, to, |file| encode(image, to, opts, file)).map(|output| (output, moving))
+    let (image, profile) = decode(input)?;
+    write_atomic(input, to, |file| {
+        encode(image, profile.as_deref(), to, opts, file)
+    })
+    .map(|output| (output, moving))
 }
 
-pub(crate) fn decode(input: &Path) -> Result<DynamicImage> {
+pub(crate) type Decoded = (DynamicImage, Option<Vec<u8>>);
+
+pub(crate) fn decode(input: &Path) -> Result<Decoded> {
     decode_reader(ImageReader::open(input)?)
 }
 
-pub(super) fn decode_reader(reader: ImageReader<impl BufRead + Seek>) -> Result<DynamicImage> {
-    let mut decoder = reader.with_guessed_format()?.into_decoder()?;
+pub(super) fn decode_reader(reader: ImageReader<impl BufRead + Seek>) -> Result<Decoded> {
+    let reader = reader.with_guessed_format()?;
+    if reader.format() == Some(ImageFormat::Tiff) {
+        // ImageReader caps TIFF tag allocations at the decoded pixel size,
+        // which can be smaller than the ICC tag even for a valid thumbnail.
+        let mut decoder = image::codecs::tiff::TiffDecoder::new(reader.into_inner())?;
+        let profile = decoder.icc_profile().ok().flatten().and_then(icc::keep);
+        decoder.set_limits(image::Limits::default())?;
+        return decode_pixels(decoder, profile);
+    }
+    let mut decoder = reader.into_decoder()?;
+    let profile = decoder.icc_profile().ok().flatten().and_then(icc::keep);
+    decode_pixels(decoder, profile)
+}
+
+fn decode_pixels(mut decoder: impl ImageDecoder, profile: Option<Vec<u8>>) -> Result<Decoded> {
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     if image.as_bytes().len() >= 64 * 1024 * 1024
@@ -101,7 +120,7 @@ pub(super) fn decode_reader(reader: ImageReader<impl BufRead + Seek>) -> Result<
                 | Orientation::Rotate270FlipH
         )
     {
-        return Ok(match image {
+        image = match image {
             DynamicImage::ImageRgb8(buf) => DynamicImage::ImageRgb8(quarter_turn(buf, orientation)),
             DynamicImage::ImageRgba8(buf) => {
                 DynamicImage::ImageRgba8(quarter_turn(buf, orientation))
@@ -116,10 +135,11 @@ pub(super) fn decode_reader(reader: ImageReader<impl BufRead + Seek>) -> Result<
                 other.apply_orientation(orientation);
                 other
             }
-        });
+        };
+    } else {
+        image.apply_orientation(orientation);
     }
-    image.apply_orientation(orientation);
-    Ok(image)
+    Ok((image, profile))
 }
 
 // Rotate rectangular buffers by following permutation cycles. One bit per
@@ -245,12 +265,18 @@ fn write_bmp24(rgb: RgbImage, writer: &mut impl Write) -> Result<()> {
 }
 
 pub(crate) fn encode(
-    image: DynamicImage,
+    mut image: DynamicImage,
+    profile: Option<&[u8]>,
     to: Format,
     opts: &ImageOptions,
     file: &mut File,
 ) -> Result<()> {
     let mut writer = BufWriter::new(file);
+    if matches!(to, Format::Bmp | Format::Gif | Format::Ico) {
+        if let Some(data) = profile {
+            icc::to_srgb(&mut image, data);
+        }
+    }
     match to {
         Format::Jpeg => {
             let rgb = if image.color().has_alpha() {
@@ -258,25 +284,32 @@ pub(crate) fn encode(
             } else {
                 image.into_rgb8()
             };
-            JpegEncoder::new_with_quality(&mut writer, opts.jpeg_quality).encode_image(&rgb)?;
+            icc::tagged(
+                JpegEncoder::new_with_quality(&mut writer, opts.jpeg_quality),
+                profile,
+            )?
+            .encode_image(&rgb)?;
         }
         Format::Webp => {
-            writer.write_all(&encode_webp(image, opts.webp_lossless, opts.webp_quality)?)?;
+            writer.write_all(&icc::webp(
+                encode_webp(image, opts.webp_lossless, opts.webp_quality)?,
+                profile,
+            )?)?;
         }
         Format::Ico => write_icon(image, &mut writer)?,
-        Format::Png => image.write_to(&mut writer, ImageFormat::Png)?,
+        Format::Png => {
+            image.write_with_encoder(icc::tagged(PngEncoder::new(&mut writer), profile)?)?
+        }
         Format::Gif => image.into_rgba8().write_to(&mut writer, ImageFormat::Gif)?,
-        Format::Bmp | Format::Tiff => {
-            let format = if to == Format::Bmp {
-                ImageFormat::Bmp
-            } else {
-                ImageFormat::Tiff
-            };
-            // Both encoders accept RGB8 directly. Avoid a second full-size RGBA buffer.
+        Format::Bmp => match image {
+            DynamicImage::ImageRgb8(rgb) => write_bmp24(rgb, &mut writer)?,
+            other => other.into_rgba8().write_to(&mut writer, ImageFormat::Bmp)?,
+        },
+        Format::Tiff => {
+            let encoder = icc::tagged(TiffEncoder::new(&mut writer), profile)?;
             match image {
-                DynamicImage::ImageRgb8(rgb) if to == Format::Bmp => write_bmp24(rgb, &mut writer)?,
-                DynamicImage::ImageRgb8(rgb) => rgb.write_to(&mut writer, format)?,
-                other => other.into_rgba8().write_to(&mut writer, format)?,
+                DynamicImage::ImageRgb8(rgb) => rgb.write_with_encoder(encoder)?,
+                other => other.into_rgba8().write_with_encoder(encoder)?,
             }
         }
         _ => return Err(FliqError::UnsupportedFormat),
@@ -350,7 +383,13 @@ mod tests {
                 DynamicImage::ImageRgba8(rgba.clone()),
             ] {
                 let output = write_atomic(&input, target, |file| {
-                    encode(original.clone(), target, &ImageOptions::default(), file)
+                    encode(
+                        original.clone(),
+                        None,
+                        target,
+                        &ImageOptions::default(),
+                        file,
+                    )
                 })
                 .unwrap();
                 let result = image::open(output).unwrap();

@@ -1,6 +1,7 @@
 mod animated;
 pub(crate) mod animation;
 mod compress;
+pub(crate) mod icc;
 pub mod image;
 pub(crate) mod jpeg_end;
 pub mod size;

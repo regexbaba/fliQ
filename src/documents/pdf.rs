@@ -1,5 +1,8 @@
 use crate::{
-    convert::image::{encode, on_white, ImageOptions},
+    convert::{
+        icc,
+        image::{encode, on_white, ImageOptions},
+    },
     error::{Code, FliqError, Result},
     formats::Format,
 };
@@ -57,13 +60,17 @@ impl<W: Write> PdfStream<W> {
                 "PDF object sequence mismatch",
             ));
         }
+        self.offsets.push(self.offset);
+        self.write_chunk(chunk)
+    }
+
+    fn write_chunk(&mut self, chunk: &Chunk) -> Result<()> {
         let raw = chunk.as_bytes();
         let leading = raw.iter().take_while(|b| b.is_ascii_whitespace()).count();
         let body = &raw[leading..];
         if body.is_empty() {
             return Err(FliqError::document(Code::Internal, "Empty PDF object"));
         }
-        self.offsets.push(self.offset);
         self.write_raw(body)?;
         if !body.ends_with(b"\n") {
             self.write_raw(b"\n")?;
@@ -126,6 +133,7 @@ struct PageImage {
     bytes: Vec<u8>,
     filter: Filter,
     gray: bool,
+    profile: Option<Vec<u8>>,
     orientation: u8,
     dpi: Option<Dpi>,
 }
@@ -209,6 +217,7 @@ fn jpeg(data: &[u8]) -> Option<PageImage> {
     let mut decoder = JpegDecoder::new(std::io::Cursor::new(data)).ok()?;
     let (w, h) = decoder.dimensions();
     let orientation = decoder.orientation().ok()?.to_exif();
+    let profile = decoder.icc_profile().ok().flatten().and_then(icc::keep);
     drop(decoder);
     let mut rest = data.strip_prefix(b"\xff\xd8")?;
     let mut bytes = vec![0xff, 0xd8];
@@ -342,6 +351,7 @@ fn jpeg(data: &[u8]) -> Option<PageImage> {
         bytes,
         filter: Filter::DctDecode,
         gray: components.len() == 1,
+        profile,
         orientation,
         dpi,
     })
@@ -371,7 +381,7 @@ fn encode_page_image(file: &Path) -> Result<PageImage> {
             return Ok(page);
         }
     }
-    let picture = super::picture(file)?;
+    let (mut picture, profile) = super::picture(file)?;
     let (w, h) = (picture.width(), picture.height());
     let mut page = PageImage {
         w,
@@ -379,6 +389,7 @@ fn encode_page_image(file: &Path) -> Result<PageImage> {
         bytes: Vec::new(),
         filter: Filter::FlateDecode,
         gray: false,
+        profile: None,
         orientation: 1,
         dpi: if format == Format::Png {
             png_density(file)
@@ -395,7 +406,11 @@ fn encode_page_image(file: &Path) -> Result<PageImage> {
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut page.bytes, 90)
             .encode_image(&picture.into_rgb8())?;
         page.filter = Filter::DctDecode;
+        page.profile = profile;
         return Ok(page);
+    }
+    if let Some(data) = profile {
+        icc::to_srgb(&mut picture, &data);
     }
     let pixels = picture.into_rgba8();
     if w == 0 || h == 0 {
@@ -425,7 +440,7 @@ pub(super) fn write(files: &[PathBuf], out: &mut File) -> Result<()> {
 fn write_to<W: Write>(files: &[PathBuf], out: W) -> Result<()> {
     let count = i32::try_from(files.len())
         .ok()
-        .filter(|&n| n > 0 && n < (i32::MAX - 3) / 3)
+        .filter(|&n| n > 0 && n < (i32::MAX - 3) / 4)
         .ok_or(FliqError::InvalidDimensions)?;
     let object_count = files
         .len()
@@ -452,6 +467,9 @@ fn write_to<W: Write>(files: &[PathBuf], out: W) -> Result<()> {
     stream.write_object(2, &pages)?;
     drop(pages);
 
+    // Number optional ICC streams after all fixed page objects, but write
+    // each with its page so only offsets survive to the cross-reference table.
+    let mut profile_offsets = Vec::new();
     let name = Name(b"Picture");
     for (index, file) in files.iter().enumerate() {
         let page_index = i32::try_from(index).map_err(|_| FliqError::InvalidDimensions)?;
@@ -465,6 +483,7 @@ fn write_to<W: Write>(files: &[PathBuf], out: W) -> Result<()> {
             bytes: compressed,
             filter,
             gray,
+            profile,
             orientation,
             dpi,
         } = encode_page_image(file).map_err(|error| match files.len() {
@@ -496,6 +515,13 @@ fn write_to<W: Write>(files: &[PathBuf], out: W) -> Result<()> {
             .bits_per_component(8);
         if gray {
             image.color_space().device_gray();
+        } else if let Some(data) = profile {
+            let id = Ref::new(3 + 3 * count + profile_offsets.len() as i32);
+            let mut chunk = Chunk::new();
+            chunk.icc_profile(id, &data).n(3);
+            profile_offsets.push(stream.offset);
+            stream.write_chunk(&chunk)?;
+            image.color_space().icc_based(id);
         } else {
             image.color_space().device_rgb();
         }
@@ -514,6 +540,7 @@ fn write_to<W: Write>(files: &[PathBuf], out: W) -> Result<()> {
         stream.write_object(base + 2, &content_chunk)?;
     }
 
+    stream.offsets.extend(profile_offsets);
     stream.finish()
 }
 
@@ -610,6 +637,7 @@ fn render(
             let path = stage.join(format!("page-{:03}.{}", index + 1, to.extension()));
             encode(
                 image::DynamicImage::ImageRgba8(pixels),
+                None,
                 to,
                 opts,
                 &mut File::create_new(path)?,
@@ -701,7 +729,7 @@ mod tests {
             .rposition(|window| window == needle)
     }
 
-    fn parse_pdf_objects(pdf: &[u8]) -> Vec<Vec<u8>> {
+    fn parse_xref(pdf: &[u8]) -> (Vec<usize>, usize) {
         assert!(pdf.starts_with(b"%PDF-1.7\n"));
         assert_eq!(pdf[9], b'%');
         assert!(pdf[10..14].iter().all(|&b| b >= 0x80));
@@ -749,7 +777,12 @@ mod tests {
         assert!(trailer.starts_with("trailer\n"));
         assert!(trailer.contains(&format!("/Size {size}")));
         assert!(trailer.contains("/Root 1 0 R"));
+        (offsets, xref_offset)
+    }
 
+    fn parse_pdf_objects(pdf: &[u8]) -> Vec<Vec<u8>> {
+        let (offsets, xref_offset) = parse_xref(pdf);
+        let size = offsets.len();
         let mut objects = vec![Vec::new(); size];
         for id in 1..size {
             let start = offsets[id];
@@ -938,6 +971,47 @@ mod tests {
             let result = write_to(&[file], &mut pdf);
             assert!(result.is_err() || find_subslice(&pdf, b"/FlateDecode").is_some());
         }
+    }
+
+    #[test]
+    fn mixed_pages_reference_profiles_only_for_dct() {
+        use image::{codecs::png::PngEncoder, ImageEncoder};
+        use moxcms::{ColorProfile, Layout};
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("sample.png");
+        let p3 = ColorProfile::new_display_p3();
+        let data = p3.encode().unwrap();
+        let mut encoder = PngEncoder::new(File::create(&png).unwrap());
+        encoder.set_icc_profile(data.clone()).unwrap();
+        let image = RgbaImage::from_pixel(16, 16, Rgba([200, 100, 80, 255]));
+        image.write_with_encoder(encoder).unwrap();
+        let jpg =
+            crate::convert::image::convert(&png, Format::Jpeg, &ImageOptions::default()).unwrap();
+        let mut pdf = Vec::new();
+        write_to(&[jpg.clone(), png, jpg], &mut pdf).unwrap();
+        let (offsets, _) = parse_xref(&pdf);
+        assert_eq!(offsets.len(), 14);
+        for (bitmap, id) in [(4, 12), (10, 13)] {
+            let obj = &pdf[offsets[bitmap]..offsets[bitmap + 1]];
+            assert!(find_subslice(obj, format!("/ICCBased {id} 0 R").as_bytes()).is_some());
+            assert!(find_subslice(obj, b"/DCTDecode").is_some());
+            let profile = &pdf[offsets[id]..];
+            assert_eq!(parse_int_entry(profile, "/N"), 3);
+            assert_eq!(extract_stream(profile), data);
+        }
+        let mut expected = [0; 3];
+        p3.create_transform_8bit(
+            Layout::Rgb,
+            &ColorProfile::new_srgb(),
+            Layout::Rgb,
+            Default::default(),
+        )
+        .unwrap()
+        .transform(&[200, 100, 80], &mut expected)
+        .unwrap();
+        let obj = &pdf[offsets[7]..offsets[8]];
+        assert!(find_subslice(obj, b"/DeviceRGB").is_some());
+        assert_eq!(decompress_stream(obj), expected.repeat(256));
     }
 
     #[test]
