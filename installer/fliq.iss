@@ -55,7 +55,9 @@ en.DeleteSettings=Delete fliQ settings and usage counts from %1?
 tr.DeleteSettings=%1 klasöründeki fliQ ayarları ve kullanım sayıları silinsin mi?
 en.DeleteHistory=Delete operation history and undo records from %1? Converted files and backups will be kept.
 tr.DeleteHistory=%1 klasöründeki işlem geçmişi ve geri alma kayıtları silinsin mi? Dönüştürülen dosyalar ve yedekler korunur.
+en.DeleteTools=Delete the optional tools (FFmpeg and PDFium) downloaded to %1?
 en.DeleteLogs=Delete fliQ diagnostic logs from %1?
+tr.DeleteTools=%1 klasörüne indirilen isteğe bağlı araçlar (FFmpeg ve PDFium) silinsin mi?
 tr.DeleteLogs=%1 klasöründeki fliQ tanılama günlükleri silinsin mi?
 
 [Files]
@@ -106,13 +108,14 @@ end;
 
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var
-  ConfigDir, LocalDir, Logs, Activity: String;
+  ConfigDir, LocalDir, Logs, Activity, WindowData: String;
 begin
   if (Step <> usPostUninstall) or UninstallSilent then Exit;
   ConfigDir := ExpandConstant('{userappdata}\fliQ');
   LocalDir := ExpandConstant('{localappdata}\fliQ');
   Logs := LocalDir + '\logs';
   Activity := LocalDir + '\activity';
+  WindowData := ExpandConstant('{localappdata}\io.github.regexbaba.fliq.settings');
   if PlainDirectory(ConfigDir) then
     if MsgBox(FmtMessage(CustomMessage('DeleteSettings'), [ConfigDir]), mbConfirmation,
         MB_YESNO or MB_DEFBUTTON2) = IDYES then
@@ -122,6 +125,8 @@ begin
       DeleteFile(ConfigDir + '\usage.json');
       DeleteFile(ConfigDir + '\usage.lock');
       RemoveDir(ConfigDir);
+      { Browser cache of the Settings window. }
+      if PlainDirectory(WindowData) then DelTree(WindowData, True, True, True);
     end;
   if PlainDirectory(LocalDir) and PlainDirectory(Activity) then
     if MsgBox(FmtMessage(CustomMessage('DeleteHistory'), [Activity]), mbConfirmation,
@@ -141,4 +146,15 @@ begin
       DeleteFile(Logs + '\fliq.lock');
       RemoveDir(Logs);
     end;
+  if not PlainDirectory(LocalDir) then Exit;
+  if PlainDirectory(LocalDir + '\ffmpeg') or PlainDirectory(LocalDir + '\pdfium') then
+    if MsgBox(FmtMessage(CustomMessage('DeleteTools'), [LocalDir]), mbConfirmation,
+        MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    begin
+      if PlainDirectory(LocalDir + '\ffmpeg') then DelTree(LocalDir + '\ffmpeg', True, True, True);
+      if PlainDirectory(LocalDir + '\pdfium') then DelTree(LocalDir + '\pdfium', True, True, True);
+    end;
+  { Links in old notifications. They stop working without fliQ. }
+  if PlainDirectory(LocalDir + '\actions') then DelTree(LocalDir + '\actions', True, True, True);
+  RemoveDir(LocalDir);
 end;

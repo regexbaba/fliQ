@@ -217,7 +217,7 @@ Messages follow the language setting. The log and `--help` stay in English. Text
 
 ## Image profiles
 
-Select one or more static JPEG, PNG or WebP files in Windows Explorer and choose a profile under fliQ. Each profile applies orientation, fits the image without cropping or enlarging, and writes a new copy without the original metadata. JPEG uses a white background for transparency. Existing files are preserved.
+Select one or more static JPEG, PNG or WebP files in Windows Explorer and choose a profile under fliQ. Each profile applies orientation, fits the image without cropping or enlarging, and writes a new copy without the original metadata. Only the colour profile stays, so that colours look the same. JPEG uses a white background for transparency. Existing files are preserved.
 
 | Profile | Output | Maximum dimensions | Quality |
 | --- | --- | --- | --- |

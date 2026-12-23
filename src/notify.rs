@@ -411,7 +411,8 @@ impl Batch {
         }
         let mut parts = Vec::new();
         if succeeded > 0 {
-            parts.push(format!("{count} {}", text.fill("notify-part", &args)));
+            let files = number("notify-files", count);
+            parts.push(format!("{files} {}", text.fill("notify-part", &args)));
         }
         if self.failed > 0 {
             parts.push(number("notify-failed", self.failed));
@@ -477,7 +478,7 @@ impl Batch {
         if let Err(e) = summary(
             &message,
             self.first.as_ref().map(|(_, path, _)| path.as_path()),
-            self.failed > 0,
+            self.failed + self.stills + self.partial > 0 || self.reasons.len() > 1,
             &self.text,
         ) {
             let message = self.message_in(&Translator::default());
@@ -583,7 +584,7 @@ mod tests {
         assert_eq!(batch.first.as_ref().unwrap().1, PathBuf::from("first.png"));
         assert_eq!(batch.message(), "2 files converted to PNG");
         batch.failed = 1;
-        assert_eq!(batch.message(), "1 converted, 1 failed");
+        assert_eq!(batch.message(), "1 file converted, 1 failed");
     }
 
     #[test]
@@ -730,12 +731,12 @@ mod tests {
         batch.record(1, &png, Err(FliqError::EmptyFile));
         assert_eq!(
             batch.message(),
-            "1 dönüştürüldü, 1 başarısız. Dosya boş (FQ-203)"
+            "1 dosya dönüştürüldü, 1 başarısız. Dosya boş (FQ-203)"
         );
         batch.record(2, &png, Ok(done("input.webp")));
         assert_eq!(
             batch.message(),
-            "1 dönüştürüldü, 1 başarısız, 1 atlandı (zaten PNG). Dosya boş (FQ-203)"
+            "1 dosya dönüştürüldü, 1 başarısız, 1 atlandı (zaten PNG). Dosya boş (FQ-203)"
         );
 
         let mut batch = Batch::new(1, false, "tr");

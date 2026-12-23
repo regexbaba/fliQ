@@ -248,6 +248,7 @@ notify-part = { $kind ->
     [resized] boyutlandırıldı
     [cleaned] temizlendi
     [split] bölündü
+    [pages] işlendi (sayfalar çıkarıldı)
     [combined] PDF olarak birleştirildi
     [audio] MP3 olarak ayıklandı
    *[processed] işlendi

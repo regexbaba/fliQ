@@ -8,9 +8,10 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 - Converting, compressing, resizing or combining a JPEG that ends early, as after an interrupted download, now warns that part of the picture may be missing. The CLI and Windows notifications show it, and the history keeps it. Added tests for thumbnails, trailing data and files cut at different places.
 - The Operation center can undo every listed result of a finished selection after one confirmation. A result that changed or is in use stays and is reported.
-- The summary notification offers a Details button when files failed. It opens Settings, where the Operation center lists each reason.
+- The summary notification offers a Details button when files failed, produced a warning or were skipped for different reasons. It opens Settings, where the Operation center lists each reason.
 - Selections of up to 20 files that take longer than two seconds now show a progress notification too, unless they are video or audio, which have their own. Every progress notification for a selection has a Cancel button. Files that have not started are then reported as cancelled and can be retried from the Operation center.
 - Setup and uninstall follow the Windows display language in English or Turkish. The last page explains where the menu is and offers to open fliQ instead of the README.
+- Uninstalling offers to delete the downloaded FFmpeg and PDFium tools. It also removes old notification links and, together with the settings, the browser cache of the Settings window.
 - Settings shows the download, verification and unpacking of an optional tool while it installs.
 
 ### Changed
@@ -21,6 +22,7 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 - Pictures in a PDF now fit an A4 page unless the file states a print resolution. A phone photo previously became a page of more than one square metre.
 - Combining pictures now names the result after the first file with "-combined", such as `scan 1-combined.pdf`.
 - "Releases" in Settings opens the new version directly when one is known, and turning on automatic checks runs the first one at once.
+- Converting an animation to animated PNG decodes it once instead of twice. Added tests.
 - Large photos in one selection now convert, compress and resize side by side while their estimated memory fits the RAM budget of the resource profile. Before, every image above 128 MiB of estimated memory ran alone and at most four ran together. Eight 12-megapixel photos took 1.4 instead of 5.0 seconds to convert to WebP on a 6-core computer, with identical output bytes and a higher memory peak (429 instead of 79 MiB). Single files take the same time. Added tests for the budget and the estimates.
 - Selections from the Windows 11 menu start at once instead of waiting 0.3 seconds for more files. The classic menu still waits, because Explorer starts it once per file.
 - Explorer menu entries that use a saved limit show it, such as "Fit file size (1 MB)" and "Resize (1920 × 1080)".
@@ -39,6 +41,7 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ### Fixed
 
+- Photos keep their colours. Every conversion dropped the colour profile, so pictures from an iPhone (Display P3) or a camera set to Adobe RGB looked duller afterwards. JPEG, PNG, WebP, TIFF and photos in a PDF now keep the profile. BMP, ICO, GIF and other pictures in a PDF are converted to sRGB. This also covers compress, resize, fit size and image profiles. Animations are unchanged. Added tests.
 - A media file that never answers, for example on a disconnected network drive, no longer blocks the queue. Reading its properties stops after 60 seconds.
 - The Operation center now lists failed files after the first 100 of a selection, up to 500 failures, so that they can be retried.
 - A retry that could not reach the conversion queue no longer uses up the failed files. They can be retried again.

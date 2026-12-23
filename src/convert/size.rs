@@ -223,7 +223,11 @@ pub(super) fn transform(path: &Path, opts: &ImageOptions, limit: bool) -> Result
     if limit && fs::metadata(path)?.len() <= cap as u64 {
         return Ok(path.to_owned());
     }
-    let (image, profile) = decode(path)?;
+    let (mut image, mut profile) = decode(path)?;
+    // A large profile would leave too little room for the picture.
+    if let Some(data) = profile.take_if(|data| limit && data.len() > cap / 4) {
+        icc::to_srgb(&mut image, &data);
+    }
     let (w, h) = (image.width(), image.height());
     if w == 0 || h == 0 {
         return Err(FliqError::InvalidDimensions);
