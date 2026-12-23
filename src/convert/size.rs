@@ -77,11 +77,11 @@ fn encode(image: &DynamicImage, format: Format, quality: u8, lossless: bool) -> 
         Format::Jpeg => JpegEncoder::new_with_quality(&mut bytes, quality).encode_image(image)?,
         Format::Png => image.write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)?,
         Format::Webp => {
-            let rgba = image.as_rgba8().ok_or(FliqError::InvalidDimensions)?;
-            let data = webp::Encoder::from_rgba(rgba, rgba.width(), rgba.height())
-                .encode_simple(lossless, f32::from(quality))
-                .map_err(FliqError::Webp)?;
-            bytes.extend_from_slice(&data);
+            bytes = if lossless {
+                super::webp::encode_lossless(image, quality)?
+            } else {
+                super::webp::Picture::import(image)?.encode(quality)?
+            };
         }
         _ => return Err(FliqError::UnsupportedFormat),
     }

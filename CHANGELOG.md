@@ -8,9 +8,12 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 - Settings on Windows can open a prefilled GitHub bug report. It shows the fliQ and Windows versions before opening the form and adds no file names, paths or logs. Added tests for URL encoding, form field names, the live values, translations and browser launch failures.
 - Documented the code signing policy, release roles and network use in the README.
+- Added a benchmark script that compares two builds on images. It alternates runs, reads CPU time and peak memory from the operating system and checks that output bytes match.
 
 ### Changed
 
+- Large H.264, HEVC, VP9 and AV1 videos now stay on the NVIDIA GPU from decoding to H.264 encoding. On a GeForce RTX 4060, 12-second 4K clips converted in about half the time with over 80% less CPU time and identical video and audio packets. Rotated, cropped, interlaced, 10-bit, odd-sized and oversized videos keep the software decoder, and every earlier fallback remains. Added tests for input selection, hidden frame edges, encoder settings and fallback order.
+- Lossy WebP export no longer makes a full-size ARGB copy of the image. Peak memory for a 24-megapixel photo fell from 222 to 112 MiB with byte-identical files. Added parity tests for sizes, transparency and quality levels, and for unsupported dimensions.
 - Moved the macOS menu tests to their own workflow so hosted Mac shortages no longer mark the Windows and Linux CI as failed. Pushes use an Intel runner. A weekly or manual run also covers Apple silicon.
 - Updated the checkout action to its Node.js 24 release.
 - Browser links opened from Settings now accept only fliQ project pages with safe characters and report a failed launch. Added tests for both.

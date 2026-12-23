@@ -164,20 +164,18 @@ pub(crate) fn on_white(pixel: &Rgba<u8>) -> [u8; 3] {
     [r, g, b].map(|c| ((u16::from(c) * a + 255 * (255 - a) + 127) / 255) as u8)
 }
 
-pub(super) fn encode_webp(
-    image: DynamicImage,
-    lossless: bool,
-    quality: u8,
-) -> Result<webp::WebPMemory> {
-    if let DynamicImage::ImageRgb8(rgb) = &image {
-        return webp::Encoder::from_rgb(rgb, rgb.width(), rgb.height())
-            .encode_simple(lossless, f32::from(quality))
-            .map_err(FliqError::Webp);
+pub(super) fn encode_webp(image: DynamicImage, lossless: bool, quality: u8) -> Result<Vec<u8>> {
+    let image = match image {
+        rgb @ DynamicImage::ImageRgb8(_) => rgb,
+        other => DynamicImage::ImageRgba8(other.into_rgba8()),
+    };
+    if lossless {
+        return super::webp::encode_lossless(&image, quality);
     }
-    let rgba = image.into_rgba8();
-    webp::Encoder::from_rgba(&rgba, rgba.width(), rgba.height())
-        .encode_simple(lossless, f32::from(quality))
-        .map_err(FliqError::Webp)
+    let picture = super::webp::Picture::import(&image)?;
+    // libwebp has its own copy now. Free ours before it allocates more.
+    drop(image);
+    picture.encode(quality)
 }
 
 // Each output pixel ends before the next unread RGBA pixel. Retain the

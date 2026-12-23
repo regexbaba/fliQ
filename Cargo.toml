@@ -16,6 +16,7 @@ clap = { version = "4", features = ["derive"] }
 directories = "4"
 ico = "0.6"
 img-parts = "0.4.2"
+libwebp-sys = { version = "0.9.6", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
 infer = { version = "0.22", default-features = false }
 mozjpeg = "0.10.13"

@@ -1112,6 +1112,7 @@ dependencies = [
  "image",
  "img-parts",
  "infer",
+ "libwebp-sys",
  "mozjpeg",
  "oxipng",
  "pdf-writer",

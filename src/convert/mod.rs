@@ -2,6 +2,7 @@ mod compress;
 pub mod image;
 pub mod size;
 mod strip;
+mod webp;
 
 use self::image::ImageOptions;
 use crate::{config::Config, error::Result, formats::Format};

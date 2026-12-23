@@ -4,6 +4,10 @@ use serde::Deserialize;
 use std::collections::HashSet;
 
 const H264_ENCODERS: [&str; 4] = ["h264_nvenc", "h264_qsv", "h264_amf", "libopenh264"];
+// Below this size starting the GPU decoder costs more than it saves.
+const MIN_GPU_DECODE_PIXELS: u64 = 1280 * 720;
+// NVENC accepts no larger H.264 frames, so decoding them first is wasted work.
+const MAX_NVENC_H264_SIDE: u32 = 4096;
 pub(super) const GIF_FILTER: &str = "fps=15,scale='min(720,iw)':-1:flags=lanczos";
 
 /// Media stream summary extracted from `ffprobe -show_streams -show_format -of json`.
@@ -13,6 +17,17 @@ pub(super) struct Probe {
     pub pixels: u64,
     pub video_codec: Option<String>,
     pub audio_codec: Option<String>,
+    /// NVDEC can decode the video without changing what the encoder receives.
+    pub gpu_decodable: bool,
+}
+
+/// How FFmpeg decodes the input for one attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Decode {
+    Single,
+    Parallel,
+    /// Decode with NVDEC and keep frames in GPU memory for NVENC.
+    Cuda,
 }
 
 /// A single FFmpeg encoding or remuxing attempt (args placed after input and before output).
@@ -20,7 +35,7 @@ pub(super) struct Probe {
 pub(super) struct Plan {
     pub args: Vec<String>,
     pub remux: bool,
-    pub parallel_decode: bool,
+    pub decode: Decode,
 }
 
 #[derive(Deserialize)]
@@ -43,6 +58,44 @@ struct FfprobeStream {
     duration: Option<serde_json::Value>,
     #[serde(default)]
     disposition: Option<FfprobeDisposition>,
+    #[serde(default)]
+    pix_fmt: Option<String>,
+    #[serde(default)]
+    field_order: Option<String>,
+    #[serde(default)]
+    side_data_list: Vec<FfprobeSideData>,
+}
+
+#[derive(Deserialize)]
+struct FfprobeSideData {
+    #[serde(default)]
+    side_data_type: String,
+}
+
+impl FfprobeStream {
+    // FFmpeg rotates and crops frames in system memory only, and NVDEC rounds
+    // odd sizes up. Leave those inputs, and anything not verified to give the
+    // encoder identical 8-bit 4:2:0 frames, on the software decoder.
+    fn gpu_decodable(&self) -> bool {
+        let codec = self.codec_name.as_deref().unwrap_or_default();
+        let side_fits = |side: Option<u32>| {
+            side.is_some_and(|n| n > 0 && n % 2 == 0 && n <= MAX_NVENC_H264_SIDE)
+        };
+        side_fits(self.width)
+            && side_fits(self.height)
+            && matches!(codec, "h264" | "hevc" | "vp9" | "av1")
+            && matches!(self.pix_fmt.as_deref(), Some("yuv420p" | "yuvj420p"))
+            && matches!(
+                self.field_order.as_deref(),
+                None | Some("progressive" | "unknown")
+            )
+            && !self.side_data_list.iter().any(|data| {
+                matches!(
+                    data.side_data_type.as_str(),
+                    "Display Matrix" | "Frame Cropping"
+                )
+            })
+    }
 }
 
 #[derive(Deserialize)]
@@ -71,6 +124,7 @@ pub(super) fn probe(json: &[u8]) -> Result<Probe> {
     let mut pixels = 0;
     let mut video_codec = None;
     let mut audio_codec = None;
+    let mut gpu_decodable = false;
 
     for stream in parsed.streams {
         if let Some(secs) = parse_duration(stream.duration.as_ref()) {
@@ -86,6 +140,7 @@ pub(super) fn probe(json: &[u8]) -> Result<Probe> {
             Some("video") if video_codec.is_none() && !is_attached_pic => {
                 pixels = u64::from(stream.width.unwrap_or_default())
                     * u64::from(stream.height.unwrap_or_default());
+                gpu_decodable = stream.gpu_decodable();
                 video_codec = normalize_codec(stream.codec_name);
             }
             Some("audio") if audio_codec.is_none() => {
@@ -102,6 +157,7 @@ pub(super) fn probe(json: &[u8]) -> Result<Probe> {
         duration,
         video_codec,
         audio_codec,
+        gpu_decodable,
     })
 }
 
@@ -157,7 +213,7 @@ fn plan_mp4_mov(info: &Probe, muxer: &str, available: &HashSet<&str>) -> Result<
         return Ok(vec![Plan {
             args,
             remux: true,
-            parallel_decode: false,
+            decode: Decode::Single,
         }]);
     }
 
@@ -228,14 +284,41 @@ fn plan_h264_container(
         }
         push_args(&mut args, &["-f", muxer]);
 
+        if encoder == "h264_nvenc" && info.gpu_decodable && info.pixels >= MIN_GPU_DECODE_PIXELS {
+            out.push(Plan {
+                args: keep_frames_on_gpu(&args),
+                remux: false,
+                decode: Decode::Cuda,
+            });
+        }
         out.push(Plan {
             args,
             remux: false,
-            parallel_decode,
+            decode: if parallel_decode {
+                Decode::Parallel
+            } else {
+                Decode::Single
+            },
         });
     }
 
     Ok(out)
+}
+
+// Same encoder settings without the copy through system memory. The filter
+// rejects system frames, so an input NVDEC cannot handle fails at once and the
+// next plan runs, instead of FFmpeg silently decoding on one CPU thread.
+// Unlike scale_cuda it needs no GPU program, which takes seconds to compile.
+fn keep_frames_on_gpu(args: &[String]) -> Vec<String> {
+    let mut out = args.to_vec();
+    for flag in ["-pix_fmt", "-vf"] {
+        if let Some(pos) = out.iter().position(|arg| arg == flag) {
+            out.drain(pos..pos + 2);
+        }
+    }
+    let end = out.iter().position(|arg| arg == "-f").unwrap_or(out.len());
+    out.splice(end..end, ["-vf", "format=cuda"].map(String::from));
+    out
 }
 
 fn push_h264_encoder_args(args: &mut Vec<String>, encoder: &str, fast: bool) {
@@ -354,7 +437,7 @@ fn plan_webm(info: &Probe, available: &HashSet<&str>) -> Result<Vec<Plan>> {
     Ok(vec![Plan {
         args,
         remux: false,
-        parallel_decode: false,
+        decode: Decode::Single,
     }])
 }
 
@@ -381,7 +464,7 @@ fn plan_gif(info: &Probe, available: &HashSet<&str>) -> Result<Vec<Plan>> {
     Ok(vec![Plan {
         args,
         remux: false,
-        parallel_decode: false,
+        decode: Decode::Single,
     }])
 }
 
@@ -405,7 +488,7 @@ fn plan_audio(
     Ok(vec![Plan {
         args,
         remux: false,
-        parallel_decode: false,
+        decode: Decode::Single,
     }])
 }
 
@@ -632,10 +715,11 @@ Encoders:
                 pixels,
                 video_codec: Some("mpeg4".into()),
                 audio_codec: None,
+                gpu_decodable: false,
             };
             let attempts = plans(&info, Format::Mov, FULL_ENCODERS).unwrap();
             let first = &attempts[0];
-            assert_eq!(first.parallel_decode, fast);
+            assert_eq!(first.decode == Decode::Parallel, fast);
             assert!(has_pair(
                 &first.args,
                 "-preset",
@@ -644,13 +728,107 @@ Encoders:
             assert!(has_pair(&first.args, "-cq", if fast { "24" } else { "23" }));
             assert!(has_pair(&first.args, "-rc", "vbr"));
             assert!(has_pair(&first.args, "-b:v", "0"));
-            assert!(attempts[1..].iter().all(|p| !p.parallel_decode));
+            assert!(attempts[1..].iter().all(|p| p.decode == Decode::Single));
             if fast {
                 for (flag, value) in [("-surfaces", "4"), ("-delay", "3"), ("-bf", "0")] {
                     assert!(has_pair(&first.args, flag, value));
                 }
             }
         }
+    }
+
+    fn video_probe(extra: &str) -> Probe {
+        let json = format!(
+            r#"{{"streams":[{{"codec_type":"video","width":3840,"height":2160,{extra}}}],"format":{{"duration":"9"}}}}"#
+        );
+        probe(json.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn gpu_decoding_is_limited_to_frames_the_encoder_would_receive_unchanged() {
+        for codec in ["h264", "hevc", "vp9", "av1"] {
+            for pix_fmt in ["yuv420p", "yuvj420p"] {
+                let stream = format!(r#""codec_name":"{codec}","pix_fmt":"{pix_fmt}""#);
+                assert!(video_probe(&stream).gpu_decodable, "{stream}");
+            }
+        }
+        assert!(
+            video_probe(
+                r#""codec_name":"hevc","pix_fmt":"yuv420p","field_order":"progressive","side_data_list":[{"side_data_type":"CPB properties"}]"#
+            )
+            .gpu_decodable
+        );
+        for stream in [
+            r#""codec_name":"mpeg4","pix_fmt":"yuv420p""#,
+            r#""codec_name":"hevc""#,
+            r#""codec_name":"hevc","pix_fmt":"yuv420p10le""#,
+            r#""codec_name":"h264","pix_fmt":"yuv422p""#,
+            r#""codec_name":"h264","pix_fmt":"yuv420p","field_order":"tt""#,
+            // A phone video held upright. FFmpeg rotates it in system memory.
+            r#""codec_name":"hevc","pix_fmt":"yuv420p","side_data_list":[{"side_data_type":"Display Matrix","rotation":90}]"#,
+            r#""codec_name":"hevc","pix_fmt":"yuv420p","side_data_list":[{"side_data_type":"Frame Cropping"}]"#,
+        ] {
+            assert!(!video_probe(stream).gpu_decodable, "{stream}");
+        }
+        for (width, height, expected) in [
+            (4096, 2160, true),
+            (2160, 4096, true),
+            (1366, 768, true),
+            (1281, 720, false),
+            (1280, 721, false),
+            (7680, 4320, false),
+            (4098, 2160, false),
+            (0, 2160, false),
+        ] {
+            let json = format!(
+                r#"{{"streams":[{{"codec_type":"video","codec_name":"vp9","pix_fmt":"yuv420p","width":{width},"height":{height}}}]}}"#
+            );
+            let info = probe(json.as_bytes()).unwrap();
+            assert_eq!(info.gpu_decodable, expected, "{width}x{height}");
+        }
+    }
+
+    #[test]
+    fn gpu_decoding_runs_first_and_keeps_every_existing_fallback() {
+        for (pixels, tried) in [
+            (0, false),
+            (640 * 360, false),
+            (1280 * 720, true),
+            (1920 * 1080, true),
+            (3840 * 2160, true),
+        ] {
+            let mut info = video_probe(r#""codec_name":"vp9","pix_fmt":"yuv420p""#);
+            info.pixels = pixels;
+            let with_gpu = plans(&info, Format::Mkv, FULL_ENCODERS).unwrap();
+            info.gpu_decodable = false;
+            let software = plans(&info, Format::Mkv, FULL_ENCODERS).unwrap();
+            assert!(software.iter().all(|p| p.decode != Decode::Cuda));
+            if !tried {
+                assert_eq!(with_gpu, software);
+                continue;
+            }
+            assert_eq!(with_gpu[1..], software[..]);
+            let gpu = &with_gpu[0];
+            assert_eq!(gpu.decode, Decode::Cuda);
+            assert!(has_pair(&gpu.args, "-vf", "format=cuda"));
+            assert!(!gpu
+                .args
+                .iter()
+                .any(|a| a == "-pix_fmt" || a.contains("hwupload")));
+            // Quality settings must match the software-decoded attempt.
+            for flag in ["-c:v", "-preset", "-rc", "-cq", "-b:v", "-bf", "-surfaces"] {
+                assert_eq!(
+                    value_after(&gpu.args, flag),
+                    value_after(&software[0].args, flag),
+                    "{flag}"
+                );
+            }
+        }
+        // Without NVENC there is nothing to keep on the GPU.
+        let info = video_probe(r#""codec_name":"vp9","pix_fmt":"yuv420p""#);
+        let other = " V....D h264_amf             AMD AMF H.264 Encoder\n";
+        let attempts = plans(&info, Format::Mkv, other).unwrap();
+        assert!(attempts.iter().all(|p| p.decode == Decode::Single));
     }
 
     #[test]
@@ -668,6 +846,7 @@ Encoders:
             pixels: 0,
             video_codec: Some("hevc".into()),
             audio_codec: Some("aac".into()),
+            gpu_decodable: false,
         };
         let hevc_plans = plans(&hevc, Format::Mp4, "").unwrap();
         assert_eq!(hevc_plans.len(), 1);
@@ -681,6 +860,7 @@ Encoders:
             pixels: 0,
             video_codec: Some("h264".into()),
             audio_codec: None,
+            gpu_decodable: false,
         };
         let silent_plans = plans(&silent, Format::Mov, "").unwrap();
         assert_eq!(silent_plans.len(), 1);
@@ -696,6 +876,7 @@ Encoders:
             pixels: 0,
             video_codec: Some("vp9".into()),
             audio_codec: Some("opus".into()),
+            gpu_decodable: false,
         };
 
         let all = plans(&vp9_opus, Format::Mp4, FULL_ENCODERS).unwrap();
@@ -720,6 +901,7 @@ Encoders:
             pixels: 0,
             video_codec: Some("h264".into()),
             audio_codec: Some("opus".into()),
+            gpu_decodable: false,
         };
         let subset = "\
  V....D h264_amf             AMD AMF H.264 Encoder
@@ -785,6 +967,7 @@ Encoders:
             pixels: 0,
             video_codec: Some("h264".into()),
             audio_codec: None,
+            gpu_decodable: false,
         };
         let vp9_only = " V.S... libvpx-vp9           libvpx VP9\n";
         let silent_webm = plans(&silent, Format::Webm, vp9_only).unwrap();
@@ -821,6 +1004,7 @@ Encoders:
             pixels: 0,
             video_codec: None,
             audio_codec: Some("mp3".into()),
+            gpu_decodable: false,
         };
         assert!(matches!(
             plans(&audio_only, Format::Gif, FULL_ENCODERS),
@@ -854,6 +1038,7 @@ Encoders:
             pixels: 0,
             video_codec: Some("h264".into()),
             audio_codec: None,
+            gpu_decodable: false,
         };
         assert!(matches!(
             plans(&silent, Format::Mp3, FULL_ENCODERS),

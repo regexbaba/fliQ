@@ -182,7 +182,7 @@ pub(crate) fn compress(
             },
             |temp| {
                 for attempt in 0..=RETRIES {
-                    let mut cmd = super::media_command(pack, &absolute, &threads, "1");
+                    let mut cmd = super::media_command(pack, &absolute, &threads, "1", &[]);
                     let mut args = video_args(encoder, &preset, kbps);
                     super::plan::tune_video(&mut args, encoder, info.pixels, false);
                     cmd.args(["-threads", &threads]).args(args).arg(temp);

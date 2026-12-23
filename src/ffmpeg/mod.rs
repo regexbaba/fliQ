@@ -8,6 +8,7 @@ use crate::{
     notify::MediaProgress,
     output::write_media,
 };
+use plan::Decode;
 use std::{
     io::{BufRead, BufReader, Read, Seek},
     os::windows::process::CommandExt,
@@ -160,7 +161,7 @@ fn probe_input(pack: &manager::Pack, absolute: &Path) -> Result<plan::Probe> {
             "-v",
             "error",
             "-show_entries",
-            "stream=codec_type,codec_name,width,height,duration:stream_disposition=attached_pic:format=duration",
+            "stream=codec_type,codec_name,width,height,duration,pix_fmt,field_order:stream_disposition=attached_pic:stream_side_data=side_data_type:format=duration",
             "-of",
             "json",
             "-protocol_whitelist",
@@ -185,6 +186,7 @@ fn media_command(
     input: &Path,
     threads: &str,
     decoder_threads: &str,
+    hwaccel: &[&str],
 ) -> Command {
     let mut cmd = pack.command("ffmpeg.exe");
     cmd.args([
@@ -204,10 +206,74 @@ fn media_command(
         decoder_threads,
         "-protocol_whitelist",
         "file",
-        "-i",
     ])
+    .args(hwaccel)
+    .arg("-i")
     .arg(input);
     cmd
+}
+
+// The extra frames cover those NVENC holds. A reported decoding error ends the
+// attempt and the software decoder takes over. Both decoders conceal damage that
+// goes unreported, but not with the same pixels.
+const CUDA_DECODE: [&str; 7] = [
+    "-xerror",
+    "-hwaccel",
+    "cuda",
+    "-hwaccel_output_format",
+    "cuda",
+    "-extra_hw_frames",
+    "4",
+];
+
+// Installed with the NVIDIA driver. Skip an attempt that cannot succeed.
+fn has_nvidia_decoder() -> bool {
+    std::env::var_os("SystemRoot")
+        .is_some_and(|root| Path::new(&root).join("System32/nvcuvid.dll").is_file())
+}
+
+// H.264 and HEVC streams can hide pixels at the left or top edge. NVDEC output
+// keeps them visible, and only a decoded frame reveals such an offset. VP9 and
+// AV1 have no equivalent.
+fn starts_at_first_pixel(pack: &manager::Pack, input: &Path, codec: Option<&str>) -> bool {
+    if matches!(codec, Some("vp9" | "av1")) {
+        return true;
+    }
+    pack.command("ffprobe.exe")
+        .args([
+            "-v",
+            "error",
+            "-threads",
+            "1",
+            "-apply_cropping",
+            "0",
+            "-select_streams",
+            "V:0",
+            "-read_intervals",
+            "%+#1",
+            "-show_entries",
+            "frame=crop_left,crop_top",
+            "-of",
+            "default=noprint_wrappers=1",
+            "-protocol_whitelist",
+            "file",
+            "-i",
+        ])
+        .arg(input)
+        .output()
+        .is_ok_and(|probe| probe.status.success() && has_no_offset(&probe.stdout))
+}
+
+// Missing values count as an offset, so an unreadable frame is decoded in software.
+fn has_no_offset(probe: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(probe);
+    ["crop_left=", "crop_top="].iter().all(|key| {
+        let mut values = text
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix(key))
+            .peekable();
+        values.peek().is_some() && values.all(|value| value == "0")
+    })
 }
 
 // The pinned Windows pack rejects larger frames in OpenH264. Keep trying
@@ -231,25 +297,36 @@ pub(crate) fn convert(
     let pack = manager::get(notifications.is_some())?;
     let absolute = std::path::absolute(input)?;
     let info = probe_input(pack, &absolute)?;
-    let plans = plan::plans(&info, to, encoders(pack)?)?;
+    let mut plans = plan::plans(&info, to, encoders(pack)?)?;
+    if plans.iter().any(|p| p.decode == Decode::Cuda)
+        && !(has_nvidia_decoder()
+            && starts_at_first_pixel(pack, &absolute, info.video_codec.as_deref()))
+    {
+        plans.retain(|p| p.decode != Decode::Cuda);
+    }
     let mut progress = MediaProgress::new(
         &input.file_name().unwrap_or_default().to_string_lossy(),
         notifications == Some(true),
     );
-    let command = |parallel| {
-        let decoder = if parallel {
+    let command = |decode| {
+        let decoder = if decode == Decode::Parallel {
             crate::resources::decoder_threads(opts, info.video_codec.as_deref())
         } else {
             "1".to_owned()
         };
-        media_command(pack, &absolute, &threads, &decoder)
+        let hwaccel: &[&str] = if decode == Decode::Cuda {
+            &CUDA_DECODE
+        } else {
+            &[]
+        };
+        media_command(pack, &absolute, &threads, &decoder, hwaccel)
     };
     // Build the palette separately so a long clip never has to buffer all
     // frames while waiting for palettegen to flush at the end of the video.
     let palette = if to == Format::Gif {
         let palette = tempfile::Builder::new().suffix(".png").tempfile()?;
         execute(
-            command(false)
+            command(Decode::Single)
                 .args(["-threads", &threads])
                 .args([
                     "-map",
@@ -280,7 +357,7 @@ pub(crate) fn convert(
                 continue;
             }
         }
-        let mut cmd = command(plan.parallel_decode);
+        let mut cmd = command(plan.decode);
         if let Some(palette) = &palette {
             cmd.arg("-i").arg(palette.path());
         }
@@ -331,6 +408,50 @@ mod tests {
         assert_eq!(read_percent("out_time_us=N/A", 1.0), None);
         assert_eq!(read_percent("out_time_us=5", 0.0), None);
     }
+    #[test]
+    fn only_a_readable_frame_without_offset_stays_on_the_gpu() {
+        assert!(has_no_offset(b"crop_left=0\r\ncrop_top=0\r\n"));
+        for probe in [
+            "",
+            "crop_left=0\n",
+            "crop_left=16\ncrop_top=0\n",
+            "crop_left=0\ncrop_top=8\n",
+            "crop_left=N/A\ncrop_top=N/A\n",
+        ] {
+            assert!(!has_no_offset(probe.as_bytes()), "{probe}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the pinned video pack installed under LOCALAPPDATA"]
+    fn hidden_edges_are_detected_in_the_video_stream() {
+        let pack = manager::get(false).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for (crop, expected) in [
+            ("crop_left=0:crop_top=0", true),
+            ("crop_left=0:crop_top=0:crop_right=16", true),
+            ("crop_left=16", false),
+            ("crop_top=16", false),
+        ] {
+            let output = dir.path().join("cropped.mkv");
+            let status = pack
+                .command("ffmpeg.exe")
+                .args(["-v", "error", "-y", "-i"])
+                .arg(std::path::absolute("tests/fixtures/clip.mkv").unwrap())
+                .args(["-map", "0:V:0", "-c", "copy", "-bsf:v"])
+                .arg(format!("h264_metadata={crop}"))
+                .arg(&output)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            assert_eq!(
+                starts_at_first_pixel(pack, &output, Some("h264")),
+                expected,
+                "{crop}"
+            );
+        }
+    }
+
     #[test]
     #[ignore = "requires the pinned video pack installed under LOCALAPPDATA"]
     fn cancel_running_ffmpeg_after_progress() {
