@@ -14,9 +14,12 @@ use image::{
 };
 use std::{
     fs::File,
-    io::{BufReader, BufWriter, ErrorKind, Write},
+    io::{BufReader, BufWriter, ErrorKind, Seek, SeekFrom, Write},
     path::Path,
 };
+
+// PNG signature (8) + IHDR chunk (4 length + 4 type + 13 data + 4 CRC).
+const ACTL_OFFSET: u64 = 8 + 25;
 
 /// Larger canvases keep only their first frame.
 const MAX_PIXELS: u64 = 64_000_000;
@@ -144,12 +147,7 @@ pub(super) fn convert(
     match to {
         Format::Webp => write_webp(clip, opts, &mut writer)?,
         Format::Gif => write_gif(clip, &mut writer)?,
-        Format::Png => {
-            // PNG states the number of frames before the first one.
-            let mut counter = Clip::open(input, source)?;
-            while counter.next()?.is_some() {}
-            write_png(clip, counter.count, &mut writer)?;
-        }
+        Format::Png => write_png(clip, &mut writer)?,
         _ => return Err(FliqError::UnsupportedFormat),
     }
     writer.flush()?;
@@ -225,10 +223,11 @@ fn encoding(
     ImageError::Encoding(image::error::EncodingError::new(format.into(), error)).into()
 }
 
-fn write_png(mut clip: Clip, count: u32, writer: &mut impl Write) -> Result<()> {
+fn write_png(mut clip: Clip, writer: &mut (impl Write + Seek)) -> Result<()> {
     let Some((mut canvas, ms)) = clip.next()? else {
         return Err(FliqError::InvalidDimensions);
     };
+    let start = writer.stream_position()?;
     let (width, height) = canvas.dimensions();
     let delay = |ms: u32| match u16::try_from(ms) {
         Ok(ms) => (ms, 1000),
@@ -237,10 +236,13 @@ fn write_png(mut clip: Clip, count: u32, writer: &mut impl Write) -> Result<()> 
             Err(_) => ((ms / 1000).min(65_535) as u16, 1),
         },
     };
-    let mut encoder = png::Encoder::new(writer, width, height);
+    let plays = clip.plays;
+    let mut encoder = png::Encoder::new(&mut *writer, width, height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
-    encoder.set_animated(count, clip.plays).map_err(png_error)?;
+    // PNG states the frame count before the frames. A placeholder keeps the
+    // png crate emitting fcTL chunks (sequence validation is off by default).
+    encoder.set_animated(u32::MAX, plays).map_err(png_error)?;
     let (num, den) = delay(ms);
     encoder.set_frame_delay(num, den).map_err(png_error)?;
     // Every rectangle replaces what was there, transparent pixels included.
@@ -250,23 +252,36 @@ fn write_png(mut clip: Clip, count: u32, writer: &mut impl Write) -> Result<()> 
     encoder
         .set_dispose_op(png::DisposeOp::None)
         .map_err(png_error)?;
-    let mut writer = encoder.write_header().map_err(png_error)?;
-    writer.write_image_data(&canvas).map_err(png_error)?;
+    let mut png_writer = encoder.write_header().map_err(png_error)?;
+    png_writer.write_image_data(&canvas).map_err(png_error)?;
     while let Some((image, ms)) = clip.next()? {
         let (x, y, w, h) = changes(&canvas, &image).unwrap_or((0, 0, 1, 1));
-        let part = image::imageops::crop_imm(&image, x, y, w, h).to_image();
+        let cropped = ((x, y, w, h) != (0, 0, width, height))
+            .then(|| image::imageops::crop_imm(&image, x, y, w, h).to_image());
+        let part: &[u8] = cropped.as_ref().unwrap_or(&image).as_raw();
         let (num, den) = delay(ms);
         // Each setter checks the rectangle against the one before it.
-        writer
+        png_writer
             .set_frame_position(0, 0)
-            .and_then(|()| writer.set_frame_dimension(w, h))
-            .and_then(|()| writer.set_frame_position(x, y))
-            .and_then(|()| writer.set_frame_delay(num, den))
-            .and_then(|()| writer.write_image_data(&part))
+            .and_then(|()| png_writer.set_frame_dimension(w, h))
+            .and_then(|()| png_writer.set_frame_position(x, y))
+            .and_then(|()| png_writer.set_frame_delay(num, den))
+            .and_then(|()| png_writer.write_image_data(part))
             .map_err(png_error)?;
         canvas = image;
     }
-    writer.finish().map_err(png_error)
+    png_writer.finish().map_err(png_error)?;
+    let mut patch = [0u8; 12];
+    patch[..4].copy_from_slice(&clip.count.to_be_bytes());
+    patch[4..8].copy_from_slice(&plays.to_be_bytes());
+    let mut crc = flate2::Crc::new();
+    crc.update(b"acTL");
+    crc.update(&patch[..8]);
+    patch[8..].copy_from_slice(&crc.sum().to_be_bytes());
+    writer.seek(SeekFrom::Start(start + ACTL_OFFSET + 8))?;
+    writer.write_all(&patch)?;
+    writer.seek(SeekFrom::End(0))?;
+    Ok(())
 }
 
 /// GIF pixels are either opaque or fully transparent.
@@ -360,29 +375,42 @@ fn gif_frame(
         let (old, new) = (canvas.get_pixel(px, py), image.get_pixel(px, py));
         (old != new).then_some(new.0)
     };
-    let area = || (y..y + height).flat_map(move |py| (x..x + width).map(move |px| (px, py)));
+    let area = (y..y + height).flat_map(move |py| (x..x + width).map(move |px| (px, py)));
     let mut exact = std::collections::HashMap::new();
+    let mut seen = [[0u8; 4]; 255];
     let mut palette = vec![0; 3];
+    let mut buffer = Vec::with_capacity(width as usize * height as usize);
+    let mut pixels = Vec::new();
     let mut fits = true;
-    for color in area().filter_map(|(px, py)| changed(px, py)) {
-        if exact.contains_key(&color) {
+    for (px, py) in area {
+        let Some(color) = changed(px, py) else {
+            buffer.push(0);
             continue;
-        }
-        if exact.len() == 255 {
+        };
+        if fits {
+            if let Some(&index) = exact.get(&color) {
+                buffer.push(index);
+                continue;
+            }
+            if exact.len() < 255 {
+                let index = exact.len() as u8 + 1;
+                seen[exact.len()] = color;
+                exact.insert(color, index);
+                palette.extend_from_slice(&color[..3]);
+                buffer.push(index);
+                continue;
+            }
             fits = false;
-            break;
+            for &index in &buffer {
+                if index != 0 {
+                    pixels.extend_from_slice(&seen[usize::from(index) - 1]);
+                }
+            }
         }
-        exact.insert(color, exact.len() as u8 + 1);
-        palette.extend_from_slice(&color[..3]);
+        buffer.push(1);
+        pixels.extend_from_slice(&color);
     }
-    let buffer = if fits {
-        let index = |(px, py)| changed(px, py).map_or(0, |color| exact[&color]);
-        area().map(index).collect::<Vec<_>>()
-    } else {
-        let pixels: Vec<u8> = area()
-            .filter_map(|(px, py)| changed(px, py))
-            .flatten()
-            .collect();
+    if !fits {
         // Small frames have too few pixels to learn from a sample.
         let sample = (pixels.len() / 80_000).clamp(1, 10) as i32;
         let colors = color_quant::NeuQuant::new(sample, 255, &pixels);
@@ -390,16 +418,18 @@ fn gif_frame(
         palette.extend(colors.color_map_rgb());
         // Neighbors often repeat, and a lookup is far slower than a compare.
         let mut last = ([0; 4], 0);
-        let index = |(px, py)| {
-            changed(px, py).map_or(0, |color| {
-                if last.0 != color {
-                    last = (color, colors.index_of(&color) as u8 + 1);
-                }
-                last.1
-            })
-        };
-        area().map(index).collect()
-    };
+        let mut next_color = pixels.as_chunks::<4>().0.iter();
+        for slot in &mut buffer {
+            if *slot == 0 {
+                continue;
+            }
+            let color = *next_color.next().expect("one color per changed pixel");
+            if last.0 != color {
+                last = (color, colors.index_of(&color) as u8 + 1);
+            }
+            *slot = last.1;
+        }
+    }
     gif::Frame {
         left: x as u16,
         top: y as u16,
@@ -470,5 +500,103 @@ mod tests {
             })
             .sum();
         assert!(error / (64 * 64 * 3) < 8, "{error}");
+    }
+
+    fn write_test_gif(path: &Path, frames: &[Vec<u8>], repeats: u16) {
+        let palette = [0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255];
+        let file = File::create(path).unwrap();
+        let mut encoder = gif::Encoder::new(file, 4, 4, &palette).unwrap();
+        encoder.set_repeat(gif::Repeat::Finite(repeats)).unwrap();
+        for pixels in frames {
+            let frame = gif::Frame {
+                width: 4,
+                height: 4,
+                delay: 5,
+                buffer: pixels.clone().into(),
+                ..Default::default()
+            };
+            encoder.write_frame(&frame).unwrap();
+        }
+    }
+
+    #[test]
+    fn gif_to_png_patches_actl_count_and_crc() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("clip.gif");
+        let output = dir.path().join("clip.png");
+        let mut partial = vec![1; 16];
+        partial[2 * 4 + 1] = 2;
+        write_test_gif(&input, &[vec![1; 16], partial, vec![3; 16]], 2);
+
+        let mut file = File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&output)
+            .unwrap();
+        convert(
+            &input,
+            Format::Gif,
+            Format::Png,
+            &ImageOptions::default(),
+            &mut file,
+        )
+        .unwrap();
+        let pos = file.stream_position().unwrap();
+        let bytes = std::fs::read(&output).unwrap();
+        assert_eq!(pos, bytes.len() as u64);
+
+        let actl = &bytes[ACTL_OFFSET as usize..ACTL_OFFSET as usize + 20];
+        assert_eq!(&actl[..4], &8u32.to_be_bytes());
+        assert_eq!(&actl[4..8], b"acTL");
+        assert_eq!(&actl[8..12], &3u32.to_be_bytes());
+        assert_eq!(&actl[12..16], &3u32.to_be_bytes());
+        let mut crc = flate2::Crc::new();
+        crc.update(&actl[4..16]);
+        assert_eq!(&actl[16..20], &crc.sum().to_be_bytes());
+
+        let mut reader = png::Decoder::new(std::io::Cursor::new(&bytes))
+            .read_info()
+            .unwrap();
+        let info = reader.info().animation_control().unwrap();
+        assert_eq!((info.num_frames, info.num_plays), (3, 3));
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        for (size, offset, color) in [
+            ((4, 4), (0, 0), [255, 0, 0, 255]),
+            ((1, 1), (1, 2), [0, 255, 0, 255]),
+            ((4, 4), (0, 0), [0, 0, 255, 255]),
+        ] {
+            let out = reader.next_frame(&mut buf).unwrap();
+            let fc = reader.info().frame_control().unwrap();
+            assert_eq!(
+                ((out.width, out.height), (fc.x_offset, fc.y_offset)),
+                (size, offset)
+            );
+            let len = out.buffer_size();
+            assert!(buf[..len].as_chunks::<4>().0.iter().all(|&p| p == color));
+        }
+        reader.finish().unwrap();
+    }
+
+    #[test]
+    fn one_frame_short_gif_fails_without_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("short.gif");
+        write_test_gif(&input, &[vec![1; 16]], 0);
+
+        let result = crate::output::write_atomic(&input, Format::Png, |file| {
+            convert(
+                &input,
+                Format::Gif,
+                Format::Png,
+                &ImageOptions::default(),
+                file,
+            )
+        });
+        assert!(matches!(
+            result,
+            Err(FliqError::Image(ImageError::IoError(e))) if e.kind() == ErrorKind::UnexpectedEof
+        ));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }
