@@ -19,7 +19,7 @@
           },
           "tr": {
             "title": "Dosya bulunamadı",
-            "cause": "fliQ sıraya gelene kadar dosya taşınmış, yeniden adlandırılmış veya silinmiş.",
+            "cause": "Sıra bu dosyaya gelmeden önce dosya taşınmış, adı değiştirilmiş veya silinmiş.",
             "fix": [
               "Dosyanın hâlâ aynı klasörde olduğunu denetleyin.",
               "Dosya Gezgini'nde yeniden seçip tekrar deneyin."
@@ -223,7 +223,7 @@
             "cause": "Windows reported a less common problem while reading or writing.",
             "fix": [
               "Copy the file to Documents and convert the copy.",
-              "If it fails again, restart the computer and send us the message shown next to the code."
+              "If it fails again, restart the computer and send us the message shown next to the code via fliQ Settings → Tools and updates → Report a problem."
             ]
           },
           "tr": {
@@ -231,7 +231,7 @@
             "cause": "Windows okuma veya yazma sırasında daha seyrek görülen bir sorun bildirdi.",
             "fix": [
               "Dosyayı Belgeler klasörüne kopyalayıp kopyayı dönüştürün.",
-              "Yine olmazsa bilgisayarı yeniden başlatın ve kodun yanındaki iletiyi bize gönderin."
+              "Yine olmazsa bilgisayarı yeniden başlatın ve fliQ Ayarları → Araçlar ve güncellemeler → Sorun bildir üzerinden kodun yanındaki iletiyi bize gönderin."
             ]
           }
         }
@@ -259,9 +259,9 @@
             "title": "Dosya türü desteklenmiyor",
             "cause": "fliQ yalnızca uzantıya değil içeriğe de bakar ve bu dosyayı tanımadı.",
             "fix": [
-              "Ana sayfadaki desteklenen formatlara bakın.",
+              "Ana sayfadaki desteklenen biçimlere bakın.",
               "Uzantı elle değiştirildiyse eski hâline getirin. Dosyanın adını değiştirmek onu dönüştürmez.",
-              "Dosyayı oluşturan programda açıp yaygın bir formatta dışa aktarın."
+              "Dosyayı oluşturan programda açıp yaygın bir biçimde dışa aktarın."
             ]
           }
         },
@@ -282,7 +282,7 @@
             "fix": [
               "Dosyaya sağ tıklayıp onun için listelenen seçeneklerden birini seçin.",
               "Karışık seçimlerde yalnızca aynı türdeki dosyaları seçin.",
-              "Gerekirse iki adımda dönüştürün. Örneğin önce PNG'ye, sonra istediğiniz formata."
+              "Gerekirse iki adımda dönüştürün. Örneğin önce PNG'ye, sonra istediğiniz biçime."
             ]
           }
         },
@@ -311,7 +311,7 @@
             "title": "The target size cannot be reached",
             "cause": "Reaching the requested file size would ruin the quality.",
             "fix": [
-              "Raise the target size in fliQ Settings.",
+              "Raise Image size limit or Video size limit in fliQ Settings → Conversion.",
               "Shorten the video or resize the image first."
             ]
           },
@@ -319,7 +319,7 @@
             "title": "Hedef boyuta inilemiyor",
             "cause": "İstenen dosya boyutuna inmek kaliteyi aşırı bozacaktı.",
             "fix": [
-              "fliQ Ayarları'nda hedef boyutu yükseltin.",
+              "fliQ Ayarları → Dönüştürme bölümünde Görsel boyut sınırı veya Video boyut sınırı değerini yükseltin.",
               "Videoyu kısaltın veya önce görseli yeniden boyutlandırın."
             ]
           }
@@ -336,7 +336,7 @@
           },
           "tr": {
             "title": "Görsel çok büyük",
-            "cause": "Genişlik, yükseklik veya gereken bellek fliQ'in ya da hedef formatın sınırını aşıyor. Örneğin WebP'de bir kenar en fazla 16.383 piksel olabilir.",
+            "cause": "Genişlik, yükseklik veya gereken bellek fliQ'in ya da hedef biçimin sınırını aşıyor. Örneğin WebP'de bir kenar en fazla 16.383 piksel olabilir.",
             "fix": [
               "Önce görseli küçültün.",
               "Ya da daha büyük görsellere izin veren PNG veya TIFF'i seçin."
@@ -383,7 +383,7 @@
           },
           "tr": {
             "title": "Desteklenmeyen görsel çeşidi",
-            "cause": "Format destekleniyor ama bu dosya seyrek kullanılan bir renk türü veya sıkıştırma içeriyor.",
+            "cause": "Biçim destekleniyor ama bu dosya seyrek kullanılan bir renk türü veya sıkıştırma içeriyor.",
             "fix": [
               "Görseli bir düzenleyicide açıp standart 8 bit RGB PNG veya JPEG olarak kaydedin.",
               "Yeni dosyayı dönüştürün."
@@ -416,15 +416,15 @@
             "cause": "The image was read, but the target format could not store it.",
             "fix": [
               "Try another target, such as PNG.",
-              "If it fails again, send us the message shown next to the code."
+              "If it fails again, send us the message shown next to the code via fliQ Settings → Tools and updates → Report a problem."
             ]
           },
           "tr": {
             "title": "Görsel kaydedilemedi",
-            "cause": "Görsel okundu ama hedef formata yazılamadı.",
+            "cause": "Görsel okundu ama hedef biçime yazılamadı.",
             "fix": [
               "PNG gibi başka bir hedef deneyin.",
-              "Yine olmazsa kodun yanındaki iletiyi bize gönderin."
+              "Yine olmazsa fliQ Ayarları → Araçlar ve güncellemeler → Sorun bildir üzerinden kodun yanındaki iletiyi bize gönderin."
             ]
           }
         },
@@ -525,7 +525,7 @@
           },
           "tr": {
             "title": "PDF parola korumalı",
-            "cause": "fliQ parola korumalı PDF'leri açmaz ve şifre sormaz.",
+            "cause": "fliQ parola korumalı PDF'leri açmaz ve parola sormaz.",
             "fix": [
               "Dosyayı kullanma hakkınız varsa parolasıyla açıp parolasız bir kopya kaydedin.",
               "Kopyayı dönüştürün."
@@ -670,7 +670,7 @@
             "cause": "The data was read, but the output could not be written.",
             "fix": [
               "Check the free disk space and retry.",
-              "If it fails again, send us the message shown next to the code."
+              "If it fails again, send us the message shown next to the code via fliQ Settings → Tools and updates → Report a problem."
             ]
           },
           "tr": {
@@ -678,7 +678,7 @@
             "cause": "Veri okundu ama çıktı yazılamadı.",
             "fix": [
               "Diskteki boş yeri denetleyip yeniden deneyin.",
-              "Yine olmazsa kodun yanındaki iletiyi bize gönderin."
+              "Yine olmazsa fliQ Ayarları → Araçlar ve güncellemeler → Sorun bildir üzerinden kodun yanındaki iletiyi bize gönderin."
             ]
           }
         },
@@ -695,7 +695,7 @@
           },
           "tr": {
             "title": "Office dosyası korumalı, bozuk veya eski",
-            "cause": "Dosyada parola (şifre) var, dosya eksik veya yeni uzantı verilmiş eski bir Office dosyası.",
+            "cause": "Dosya parola korumalı, eksik veya yeni uzantı verilmiş eski bir Office dosyası.",
             "fix": [
               "Word, Excel veya PowerPoint'te açın.",
               "Parola varsa Dosya, Bilgi, Koru bölümünden kaldırın.",
@@ -822,7 +822,7 @@
             "cause": "Seçilen dönüştürme ses gerektiriyor ama dosyada ses kanalı yok.",
             "fix": [
               "Dosyayı oynatıp ses geldiğini denetleyin.",
-              "Ses formatı yerine video formatı seçin."
+              "Ses biçimi yerine video biçimi seçin."
             ]
           }
         },
@@ -839,7 +839,7 @@
             "title": "Dosyada görüntü yok",
             "cause": "Seçilen dönüştürme görüntü gerektiriyor ama dosyada yalnızca ses var.",
             "fix": [
-              "MP3 veya WAV gibi bir ses formatı seçin."
+              "MP3 veya WAV gibi bir ses biçimi seçin."
             ]
           }
         },
@@ -856,7 +856,7 @@
           },
           "tr": {
             "title": "Uygun kodlayıcı yok",
-            "cause": "Bu bilgisayardaki FFmpeg'de bu format için gereken kodlayıcı bulunmuyor.",
+            "cause": "Bu bilgisayardaki FFmpeg'de bu biçim için gereken kodlayıcı bulunmuyor.",
             "fix": [
               "fliQ Ayarları'nda İsteğe bağlı araçlar bölümünü açıp FFmpeg'in doğrulandığını denetleyin.",
               "Ekran kartı sürücünüzü güncelleyin.",
@@ -870,6 +870,7 @@
             "title": "The video resolution is too high",
             "cause": "Without a supported graphics card, fliQ can encode at most 9,437,184 pixels per frame, about 4096 × 2304.",
             "fix": [
+              "For video compression, set Resource usage to Performance in fliQ Settings → General.",
               "Update your graphics driver so the hardware encoder can be used.",
               "Or lower the resolution of the video first."
             ]
@@ -878,6 +879,7 @@
             "title": "Video çözünürlüğü çok yüksek",
             "cause": "Uygun bir ekran kartı yoksa fliQ kare başına en fazla 9.437.184 piksel kodlayabilir. Bu yaklaşık 4096 × 2304'tür.",
             "fix": [
+              "Video sıkıştırıyorsanız fliQ Ayarları → Genel bölümünde Kaynak kullanımı ayarını Performans yapın.",
               "Donanım kodlayıcısının kullanılabilmesi için ekran kartı sürücünüzü güncelleyin.",
               "Ya da önce videonun çözünürlüğünü düşürün."
             ]
@@ -908,7 +910,7 @@
             "fix": [
               "Try another target, such as MP4 or MP3.",
               "Play the file to the end to check that it is not damaged.",
-              "If it fails again, send us the message shown next to the code."
+              "If it fails again, send us the message shown next to the code via fliQ Settings → Tools and updates → Report a problem."
             ]
           },
           "tr": {
@@ -917,7 +919,7 @@
             "fix": [
               "MP4 veya MP3 gibi başka bir hedef deneyin.",
               "Bozuk olmadığından emin olmak için dosyayı sonuna kadar oynatın.",
-              "Yine olmazsa kodun yanındaki iletiyi bize gönderin."
+              "Yine olmazsa fliQ Ayarları → Araçlar ve güncellemeler → Sorun bildir üzerinden kodun yanındaki iletiyi bize gönderin."
             ]
           }
         },
@@ -927,7 +929,7 @@
             "title": "The output was empty",
             "cause": "FFmpeg finished but wrote nothing. fliQ removed the empty file.",
             "fix": [
-              "Check that the source plays and is longer than a moment.",
+              "Check that the source plays and is not empty.",
               "Try another target format."
             ]
           },
@@ -935,8 +937,8 @@
             "title": "Çıktı boş kaldı",
             "cause": "FFmpeg bitti ama hiçbir şey yazmadı. fliQ boş dosyayı kaldırdı.",
             "fix": [
-              "Kaynağın oynadığını ve bir andan uzun olduğunu denetleyin.",
-              "Başka bir hedef format deneyin."
+              "Kaynak dosyanın oynatıldığını ve boş olmadığını denetleyin.",
+              "Başka bir hedef biçim deneyin."
             ]
           }
         },
@@ -952,7 +954,7 @@
           },
           "tr": {
             "title": "Bellek sınırına ulaşıldı",
-            "cause": "fliQ, bilgisayar kullanılabilir kalsın diye 520 MB'tan fazla bellek isteyen dönüştürmeyi durdurur.",
+            "cause": "fliQ, bilgisayarın yavaşlamaması için 520 MB'tan fazla bellek gerektiren dönüştürmeyi durdurur.",
             "fix": [
               "Önce videonun çözünürlüğünü düşürün.",
               "Videoları tek tek dönüştürün."
@@ -1197,7 +1199,7 @@
             "cause": "Something unexpected happened inside fliQ. This is a mistake on our side.",
             "fix": [
               "Install the latest version of fliQ.",
-              "Send us the message shown next to the code and what you were converting."
+              "Send us the message shown next to the code and what you were converting via fliQ Settings → Tools and updates → Report a problem."
             ]
           },
           "tr": {
@@ -1205,7 +1207,7 @@
             "cause": "fliQ içinde beklenmeyen bir şey oldu. Bu bizim hatamız.",
             "fix": [
               "fliQ'in son sürümünü kurun.",
-              "Kodun yanındaki iletiyi ve ne dönüştürdüğünüzü bize gönderin."
+              "fliQ Ayarları → Araçlar ve güncellemeler → Sorun bildir üzerinden kodun yanındaki iletiyi ve ne dönüştürdüğünüzü bize gönderin."
             ]
           }
         },
@@ -1236,7 +1238,7 @@
             "title": "The right-click menu could not be set up",
             "cause": "A file fliQ needs is missing, or another program's file is in its place.",
             "fix": [
-              "Choose Re-register menu in fliQ Settings, or install fliQ again.",
+              "Open fliQ Settings → Right-click menu and choose Install or repair the menu, or install fliQ again.",
               "If the message names a file you do not recognize, move it elsewhere first."
             ]
           },
@@ -1244,7 +1246,7 @@
             "title": "Sağ tık menüsü kurulamadı",
             "cause": "fliQ'in ihtiyaç duyduğu bir dosya eksik veya yerinde başka bir programın dosyası var.",
             "fix": [
-              "fliQ Ayarları'nda Menüyü güncelle düğmesine basın veya fliQ'i yeniden kurun.",
+              "fliQ Ayarları → Sağ tık menüsü bölümünde Menüyü kur veya onar düğmesine basın ya da fliQ'i yeniden kurun.",
               "İletide tanımadığınız bir dosya yazıyorsa önce onu başka bir yere taşıyın."
             ]
           }
