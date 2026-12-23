@@ -96,7 +96,8 @@ fn natural_key(name: &str) -> Vec<(bool, usize, String)> {
 pub(crate) fn combine(mut files: Vec<PathBuf>) -> Result<PathBuf> {
     sort_by_name(&mut files);
     let first = files.first().ok_or(FliqError::UnsupportedFormat)?;
-    write_atomic(first, Format::Pdf, |file| pdf::write(&files, file))
+    let suffix = if files.len() > 1 { "-combined" } else { "" };
+    crate::output::write_variant_with(first, Format::Pdf, suffix, |file| pdf::write(&files, file))
 }
 
 pub(crate) fn convert(

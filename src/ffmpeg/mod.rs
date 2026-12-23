@@ -13,13 +13,13 @@ use std::{
     io::{BufRead, BufReader, Read, Seek},
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
     sync::{
         atomic::{AtomicUsize, Ordering},
         OnceLock,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 fn hidden(path: &Path) -> Command {
@@ -172,8 +172,58 @@ fn execute_monitored(
     Ok(())
 }
 
+fn capture(mut pipe: impl Read, limit: u64) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    pipe.by_ref().take(limit).read_to_end(&mut bytes)?;
+    // Keep draining after the limit so the child can finish writing.
+    std::io::copy(&mut pipe, &mut std::io::sink())?;
+    Ok(bytes)
+}
+
+fn run_probe(cmd: &mut Command, timeout: Duration) -> Result<Output> {
+    const LIMIT: u64 = 1024 * 1024;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| FliqError::Start("ffprobe", e))?;
+    let deadline = Instant::now() + timeout;
+    let out = child.stdout.take().unwrap();
+    let err = child.stderr.take().unwrap();
+    thread::scope(|scope| {
+        let stdout = scope.spawn(move || capture(out, LIMIT + 1));
+        let stderr = scope.spawn(move || capture(err, 2048));
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+                result => {
+                    let _ = child.kill();
+                    child.wait()?;
+                    result?;
+                    return Err(FliqError::media(Code::MediaUnreadable, "ffprobe timed out"));
+                }
+            }
+        };
+        let stdout = stdout.join().unwrap()?;
+        let stderr = stderr.join().unwrap()?;
+        if stdout.len() > LIMIT as usize {
+            return Err(FliqError::media(
+                Code::MediaUnreadable,
+                "ffprobe output too large",
+            ));
+        }
+        Ok(Output {
+            status,
+            stdout,
+            stderr,
+        })
+    })
+}
+
 fn probe_input(pack: &manager::Pack, absolute: &Path) -> Result<plan::Probe> {
-    let probe = pack
+    let probe = run_probe(pack
         .command("ffprobe.exe")
         .args([
             "-v",
@@ -186,9 +236,7 @@ fn probe_input(pack: &manager::Pack, absolute: &Path) -> Result<plan::Probe> {
             "file",
             "-i",
         ])
-        .arg(absolute)
-        .output()
-        .map_err(|e| FliqError::Start("ffprobe", e))?;
+        .arg(absolute), Duration::from_secs(60))?;
     if !probe.status.success() {
         let detail = String::from_utf8_lossy(&probe.stderr);
         return Err(FliqError::media(
@@ -259,29 +307,31 @@ fn starts_at_first_pixel(pack: &manager::Pack, input: &Path, codec: Option<&str>
     if matches!(codec, Some("vp9" | "av1")) {
         return true;
     }
-    pack.command("ffprobe.exe")
-        .args([
-            "-v",
-            "error",
-            "-threads",
-            "1",
-            "-apply_cropping",
-            "0",
-            "-select_streams",
-            "V:0",
-            "-read_intervals",
-            "%+#1",
-            "-show_entries",
-            "frame=crop_left,crop_top",
-            "-of",
-            "default=noprint_wrappers=1",
-            "-protocol_whitelist",
-            "file",
-            "-i",
-        ])
-        .arg(input)
-        .output()
-        .is_ok_and(|probe| probe.status.success() && has_no_offset(&probe.stdout))
+    run_probe(
+        pack.command("ffprobe.exe")
+            .args([
+                "-v",
+                "error",
+                "-threads",
+                "1",
+                "-apply_cropping",
+                "0",
+                "-select_streams",
+                "V:0",
+                "-read_intervals",
+                "%+#1",
+                "-show_entries",
+                "frame=crop_left,crop_top",
+                "-of",
+                "default=noprint_wrappers=1",
+                "-protocol_whitelist",
+                "file",
+                "-i",
+            ])
+            .arg(input),
+        Duration::from_secs(20),
+    )
+    .is_ok_and(|probe| probe.status.success() && has_no_offset(&probe.stdout))
 }
 
 // Missing values count as an offset, so an unreadable frame is decoded in software.
@@ -414,6 +464,39 @@ pub(crate) fn convert(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn probe_drains_both_pipes_and_bounds_diagnostics() {
+        if std::env::var_os("FLIQ_PROBE_OUTPUT").is_some() {
+            use std::io::Write;
+            let block = [b'x'; 256 * 1024];
+            std::io::stderr().write_all(&block).unwrap();
+            std::io::stdout().write_all(&block).unwrap();
+            return;
+        }
+        let mut cmd = hidden(&std::env::current_exe().unwrap());
+        cmd.arg("probe_drains_both_pipes_and_bounds_diagnostics")
+            .env("FLIQ_PROBE_OUTPUT", "1");
+        let result = run_probe(&mut cmd, Duration::from_secs(5)).unwrap();
+        assert!(result.status.success());
+        assert!(result.stdout.len() >= 256 * 1024);
+        assert_eq!(result.stderr.len(), 2048);
+    }
+
+    #[test]
+    fn probe_deadline_stops_a_sleeping_child() {
+        if std::env::var_os("FLIQ_PROBE_SLEEP").is_some() {
+            thread::sleep(Duration::from_secs(30));
+            return;
+        }
+        let mut cmd = hidden(&std::env::current_exe().unwrap());
+        cmd.arg("probe_deadline_stops_a_sleeping_child")
+            .env("FLIQ_PROBE_SLEEP", "1");
+        let start = Instant::now();
+        let error = run_probe(&mut cmd, Duration::from_millis(250)).unwrap_err();
+        assert_eq!(error.code(), Code::MediaUnreadable);
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
 
     #[test]
     fn oversized_frames_only_rule_out_the_pinned_software_encoder() {
