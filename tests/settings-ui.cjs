@@ -268,8 +268,8 @@ test("keyboard focus survives rebuilt lists, and high contrast and large text st
   await press("ArrowLeft");
   assert.equal(await page.locator("#jpeg-quality").evaluate(el => getComputedStyle(el).outlineStyle), "solid");
   await page.emulateMedia({ forcedColors: "none" });
-  // The smallest window at 200% leaves 360x280, and 640x400 at 200% leaves 320x200.
-  for (const [width, height] of [[360, 280], [320, 200]]) {
+  // The smallest window at 200% leaves 360x200, and 640x400 at 200% leaves 320x200.
+  for (const [width, height] of [[360, 280], [360, 200], [320, 200]]) {
     await page.setViewportSize({ width, height });
     assert.ok(await page.evaluate(() => {
       const root = document.scrollingElement;

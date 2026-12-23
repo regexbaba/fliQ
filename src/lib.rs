@@ -33,6 +33,8 @@ pub mod shell;
 #[cfg(windows)]
 pub mod updates;
 pub mod usage;
+#[cfg(windows)]
+pub mod waiting;
 
 use clap::Parser;
 use cli::{Cli, Command};

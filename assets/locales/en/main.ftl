@@ -20,6 +20,7 @@ menu-extract = Extract audio
 
 # Settings window
 ui-title = fliQ Settings
+ui-waiting = Getting ready…
 ui-subtitle = Your files stay on this computer.
 ui-performance-mode = Resource usage
 ui-mode-eco = Eco

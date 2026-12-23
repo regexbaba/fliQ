@@ -20,6 +20,7 @@ menu-extract = Sesi ayıkla
 
 # Settings window
 ui-title = fliQ Ayarları
+ui-waiting = Hazırlanıyor…
 ui-subtitle = Dosyalarınız bu bilgisayarda kalır.
 ui-performance-mode = Kaynak kullanımı
 ui-mode-eco = Tasarruf

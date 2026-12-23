@@ -4,6 +4,11 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Fixed
+
+- Settings opens in the middle of the free screen area and becomes lower where the screen is small, so that the Save button no longer hides behind the taskbar. The window can also be made lower than before.
+- Settings shows "Getting ready…" while WebView2 starts slowly, as on the first start after installation, instead of an empty window. The colours of the logo pass over the text and turn it blue. The text stays still when animations are off in Windows. Starts under 0.7 seconds stay without the text. With the Windows theme setting, the window has the matching colour from the start.
+
 ## [0.3.0-beta.4] - 2026-12-23
 
 This Windows x64 beta has a new Settings window with five plain views, one Save button, a theme choice and a faster start. It opens converted files in File Explorer, uses an FFmpeg that is already on the computer, keeps the colours of photos and converts several large photos side by side.

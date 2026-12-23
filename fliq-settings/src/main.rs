@@ -340,11 +340,23 @@ fn main() {
         .setup(move |app| {
             let config = Config::load();
             let theme = window_theme(config.theme);
+            #[cfg(windows)]
+            let dark = fliq::waiting::dark(config.theme);
+            #[cfg(not(windows))]
+            let dark = config.theme == Theme::Dark;
+            let words = Translator::new(&config.language);
+            // Longer than a usual start, which would only flash the text.
+            #[cfg(windows)]
+            fliq::waiting::start(
+                words.text("ui-waiting"),
+                dark,
+                std::time::Duration::from_millis(700),
+            );
             let mut window = tauri::WebviewWindowBuilder::from_config(
                 app,
                 &app.config().app.windows[0],
             )?
-            .title(Translator::new(&config.language).text("ui-title"))
+            .title(words.text("ui-title"))
             .theme(theme)
             .initialization_script(first_state(config))
             // Starting the graphics process delays the first picture by about
@@ -358,11 +370,19 @@ fn main() {
                 let _ = window.set_title(&title);
             });
             // Without this the window is white until the page is drawn.
-            window = match theme {
-                Some(tauri::Theme::Dark) => window.background_color((0x1e, 0x1e, 0x1e).into()),
-                Some(_) => window.background_color((0xff, 0xff, 0xff).into()),
-                None => window,
-            };
+            window = window.background_color(if dark {
+                (0x1e, 0x1e, 0x1e).into()
+            } else {
+                (0xff, 0xff, 0xff).into()
+            });
+            #[cfg(windows)]
+            {
+                window = window.on_page_load(|_, load| {
+                    if load.event() == tauri::webview::PageLoadEvent::Finished {
+                        fliq::waiting::finish();
+                    }
+                });
+            }
             let _window = window.build()?;
             #[cfg(windows)]
             {

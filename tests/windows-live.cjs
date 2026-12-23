@@ -257,6 +257,8 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
     await windowTitle(app, "fliQ Settings");
     const dark = () => page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches);
     assert.equal(await dark(), true);
+    // The Save button is at the bottom, where a taskbar would cover it.
+    assert.ok(await page.evaluate(() => screenY >= screen.availTop && screenY + outerHeight <= screen.availTop + screen.availHeight));
     await view(page, "general");
     await page.locator('[data-theme-choice="light"]').click();
     await page.waitForFunction(() => !matchMedia("(prefers-color-scheme: dark)").matches);
