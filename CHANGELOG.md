@@ -9,6 +9,7 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 - Converting, compressing, resizing or combining a JPEG that ends early, as after an interrupted download, now warns that part of the picture may be missing. The CLI and Windows notifications show it, and the history keeps it. Added tests for thumbnails, trailing data and files cut at different places.
 - The summary notification offers a Details button when files failed. It opens Settings, where the Operation center lists each reason.
 - Selections of up to 20 files that take longer than two seconds now show a progress notification too, unless they are video or audio, which have their own. Every progress notification for a selection has a Cancel button. Files that have not started are then reported as cancelled and can be retried from the Operation center.
+- Setup and uninstall follow the Windows display language in English or Turkish. The last page explains where the menu is and offers to open fliQ instead of the README.
 - Settings shows the download, verification and unpacking of an optional tool while it installs.
 
 ### Changed

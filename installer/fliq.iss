@@ -1,4 +1,4 @@
-#ifndef AppVersion
+﻿#ifndef AppVersion
   #error AppVersion must be supplied by scripts/package.ps1
 #endif
 
@@ -32,6 +32,31 @@ CloseApplications=yes
 CloseApplicationsFilter=fliqw.exe,fliq-settings.exe,fliq_shell.dll
 RestartApplications=no
 ChangesAssociations=yes
+; Follows the Windows display language, English when there is no translation.
+ShowLanguageDialog=no
+
+[Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "tr"; MessagesFile: "compiler:Languages\Turkish.isl"
+
+[Messages]
+#ifdef ShellPackage
+en.FinishedLabel=[name] is ready. Right-click a file in File Explorer and choose fliQ.
+tr.FinishedLabel=[name] hazır. Dosya Gezgini'nde bir dosyaya sağ tıklayıp fliQ'i seçin.
+#else
+en.FinishedLabel=[name] is ready. Right-click a file in File Explorer and choose fliQ. On Windows 11, press Shift+F10 or choose Show more options first.
+tr.FinishedLabel=[name] hazır. Dosya Gezgini'nde bir dosyaya sağ tıklayıp fliQ'i seçin. Windows 11'de önce Shift+F10'a basın veya Daha fazla seçenek göster'i seçin.
+#endif
+
+[CustomMessages]
+en.OpenApp=Open fliQ
+tr.OpenApp=fliQ'i aç
+en.DeleteSettings=Delete fliQ settings and usage counts from %1?
+tr.DeleteSettings=%1 klasöründeki fliQ ayarları ve kullanım sayıları silinsin mi?
+en.DeleteHistory=Delete operation history and undo records from %1? Converted files and backups will be kept.
+tr.DeleteHistory=%1 klasöründeki işlem geçmişi ve geri alma kayıtları silinsin mi? Dönüştürülen dosyalar ve yedekler korunur.
+en.DeleteLogs=Delete fliQ diagnostic logs from %1?
+tr.DeleteLogs=%1 klasöründeki fliQ tanılama günlükleri silinsin mi?
 
 [Files]
 #ifdef ShellPackage
@@ -58,7 +83,7 @@ Filename: "{app}\fliq.exe"; Parameters: "register"; Flags: runhidden waituntilte
 #ifdef ShellPackage
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\register-shell.ps1"" -InstallDir ""{app}"""; MinVersion: 10.0.22000; Flags: runhidden waituntilterminated
 #endif
-Filename: "{sys}\notepad.exe"; Parameters: """{app}\README.md"""; Description: "Open README after setup"; Flags: postinstall unchecked nowait skipifsilent
+Filename: "{app}\fliq-settings.exe"; WorkingDir: "{app}"; Description: "{cm:OpenApp}"; Flags: postinstall nowait skipifsilent
 
 [UninstallRun]
 #ifdef ShellPackage
@@ -89,7 +114,7 @@ begin
   Logs := LocalDir + '\logs';
   Activity := LocalDir + '\activity';
   if PlainDirectory(ConfigDir) then
-    if MsgBox('Delete fliQ settings and usage counts from ' + ConfigDir + '?', mbConfirmation,
+    if MsgBox(FmtMessage(CustomMessage('DeleteSettings'), [ConfigDir]), mbConfirmation,
         MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
       DeleteFile(ConfigDir + '\config.toml');
@@ -99,8 +124,7 @@ begin
       RemoveDir(ConfigDir);
     end;
   if PlainDirectory(LocalDir) and PlainDirectory(Activity) then
-    if MsgBox('Delete operation history and undo records from ' + Activity +
-        '? Converted files and backups will be kept.', mbConfirmation,
+    if MsgBox(FmtMessage(CustomMessage('DeleteHistory'), [Activity]), mbConfirmation,
         MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
       DeleteFile(Activity + '\history.json');
@@ -108,7 +132,7 @@ begin
       RemoveDir(Activity);
     end;
   if PlainDirectory(LocalDir) and PlainDirectory(Logs) then
-    if MsgBox('Delete fliQ diagnostic logs from ' + Logs + '?', mbConfirmation,
+    if MsgBox(FmtMessage(CustomMessage('DeleteLogs'), [Logs]), mbConfirmation,
         MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
       DeleteFile(Logs + '\fliq.log');
