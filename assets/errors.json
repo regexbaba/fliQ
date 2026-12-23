@@ -1244,7 +1244,7 @@
             "title": "Sağ tık menüsü kurulamadı",
             "cause": "fliQ'in ihtiyaç duyduğu bir dosya eksik veya yerinde başka bir programın dosyası var.",
             "fix": [
-              "fliQ Ayarları'nda Menüyü yeniden kaydet düğmesine basın veya fliQ'i yeniden kurun.",
+              "fliQ Ayarları'nda Menüyü güncelle düğmesine basın veya fliQ'i yeniden kurun.",
               "İletide tanımadığınız bir dosya yazıyorsa önce onu başka bir yere taşıyın."
             ]
           }

@@ -105,6 +105,14 @@ fn worker_accepts_twenty_clients_after_a_fifty_file_batch() {
         );
         thread::sleep(Duration::from_millis(20));
     }
+    // The running worker follows settings saved between two batches.
+    let usage = || fs::read_to_string(dir.path().join("fliQ/usage.json")).unwrap_or_default();
+    while !usage().contains("50") {
+        assert!(Instant::now() < deadline, "usage was not recorded");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let config = dir.path().join("fliQ/config.toml");
+    fs::write(config, "adaptive_ordering = false\n").unwrap();
     let clients: Vec<_> = (50..70)
         .map(|i| {
             command()
@@ -121,6 +129,7 @@ fn worker_accepts_twenty_clients_after_a_fifty_file_batch() {
     }
     let pid = child.id();
     assert!(child.wait().unwrap().success());
+    assert!(usage().contains("50"), "{}", usage());
     let summaries = fs::read_to_string(log).unwrap();
     assert!(
         summaries

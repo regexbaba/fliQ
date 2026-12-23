@@ -170,7 +170,7 @@ async fn serve(
     name: &str,
     mut pipe: NamedPipeServer,
     own: Vec<Job>,
-    config: Config,
+    mut config: Config,
 ) -> Result<ExitCode> {
     let start = Instant::now();
     let mut queue = Queue::default();
@@ -178,7 +178,6 @@ async fn serve(
         queue.push(job, start.elapsed());
     }
     let pool = crate::pool(&config)?;
-    let notifications = config.notifications;
     let mut used = Vec::new();
     let mut clients = JoinSet::new();
     let (tx, mut rx) = mpsc::unbounded_channel::<Completion>();
@@ -246,6 +245,9 @@ async fn serve(
                     return Ok(status);
                 }
                 if let Some(tasks) = queue.start(start.elapsed()) {
+                    // Settings may have changed since this worker started.
+                    config = Config::load();
+                    let notifications = config.notifications;
                     recorder = crate::activity::Recorder::start(tasks.len())
                         .inspect_err(|e| log::report(&format!("Activity: {e}"))).ok();
                     active = Some(Batch::new(tasks.len(), notifications, &config.language));

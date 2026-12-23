@@ -133,10 +133,10 @@
               <div class="setting-row toggle-row">
                 <div class="toggle-copy">
                   <label for="adaptive-ordering" data-i18n="ui-adaptive-ordering">Adaptive menu ordering</label>
-                  <p class="field-hint" data-i18n="ui-adaptive-hint">Moves your most used target to the top after 5 local conversions (no telemetry).</p>
+                  <p id="adaptive-hint" class="field-hint" data-i18n="ui-adaptive-hint">Moves your most used target to the top after 5 local conversions (no telemetry).</p>
                 </div>
                 <label class="switch">
-                  <input id="adaptive-ordering" type="checkbox" />
+                  <input id="adaptive-ordering" type="checkbox" aria-describedby="adaptive-hint" />
                   <span class="switch-track" aria-hidden="true"></span>
                 </label>
               </div>
@@ -243,9 +243,9 @@
               <div class="setting-row number-row">
                 <div class="field-copy">
                   <label for="max-threads" data-i18n="ui-max-threads">Max threads (0 = auto)</label>
-                  <p class="field-hint" data-i18n="ui-max-threads-hint">0 lets the resource profile choose the limit</p>
+                  <p id="max-threads-hint" class="field-hint" data-i18n="ui-max-threads-hint">0 lets the resource profile choose the limit</p>
                 </div>
-                <input id="max-threads" class="number-input" type="number" min="0" max="64" step="1" value="0" />
+                <input id="max-threads" class="number-input" aria-describedby="max-threads-hint" type="number" min="0" max="64" step="1" value="0" />
               </div>
             </div>
           </section>
@@ -266,7 +266,7 @@
               </div>
               <div id="profile-list"></div>
               <template id="profile-template">
-                <div class="profile-row">
+                <div class="profile-row" role="group">
                   <label><span data-i18n="ui-profile-name">Profile name</span><input class="number-input" name="name" maxlength="40" /></label>
                   <label><span data-i18n="ui-profile-format">Format</span><select class="number-input" name="format">
                     <option value="webp">WebP</option>
@@ -360,7 +360,7 @@
                 <div class="targets-toolbar">
                   <div class="selected-ext-meta">
                     <span id="selected-ext-badge" class="ext-title-chip">.webp</span>
-                    <div id="selected-ext-actions" class="action-chips" data-i18n-aria="ui-actions" aria-label="Built-in actions"></div>
+                    <div id="selected-ext-actions" class="action-chips" role="group" data-i18n-aria="ui-actions" aria-label="Built-in actions"></div>
                   </div>
                   <button type="button" id="reset-ext-btn" class="btn btn-ghost btn-sm" data-i18n="ui-reset-extension">Reset order</button>
                 </div>

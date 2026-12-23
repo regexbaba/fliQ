@@ -18,6 +18,7 @@
     "ui-enable": "Enable",
     "ui-up": "Move up",
     "ui-down": "Move down",
+    "ui-working": "Working…",
     "ui-title": "fliQ Settings",
     "ui-subtitle": "Configure conversion quality, behavior, and context menu formats",
     "ui-section-quality": "Quality & Performance",
@@ -283,7 +284,37 @@
     el.statusText.textContent = message || "";
   }
 
+  // Rebuilt lists replace their nodes, so focus is remembered as a selector.
+  function focusedSelector() {
+    const node = document.activeElement;
+    if (!node || node === document.body) return "";
+    if (node.id) return "#" + node.id;
+    if (node.dataset.lang) return `[data-lang="${node.dataset.lang}"]`;
+    if (node.dataset.ext) return `.ext-item[data-ext="${node.dataset.ext}"]`;
+    const row = node.closest(".target-row");
+    if (row) {
+      const control = ["target-check", "move-up", "move-down"].find(name => node.classList.contains(name));
+      return `.target-row[data-target="${row.dataset.target}"]${control ? " ." + control : ""}`;
+    }
+    const profile = node.closest(".profile-row");
+    if (profile) {
+      const place = [...profile.parentNode.children].indexOf(profile) + 1;
+      return `.profile-row:nth-child(${place}) ${node.name ? `[name="${node.name}"]` : "button"}`;
+    }
+    return "";
+  }
+
+  function restoreFocus(selector) {
+    if (!selector || document.activeElement !== document.body) return;
+    let node = document.querySelector(selector);
+    // At the end of the list one arrow is disabled. Continue on the other one.
+    if (node?.disabled) node = node.parentElement.querySelector("button:not(:disabled)");
+    node?.focus();
+  }
+
+  let focusBeforeWork = "";
   function setBusy(isBusy) {
+    if (isBusy) focusBeforeWork = focusedSelector();
     state.busy = isBusy;
     document.getElementById("app-main").inert = isBusy;
     el.saveBtn.disabled = isBusy;
@@ -293,6 +324,7 @@
     langBtns.forEach((btn) => {
       btn.disabled = isBusy;
     });
+    if (!isBusy) restoreFocus(focusBeforeWork);
   }
 
   function getDefaultTargets(ext) {
@@ -546,6 +578,7 @@
 
   function renderExtensionList() {
     const groups = getGroupedExtensions();
+    const focused = focusedSelector();
     el.extList.innerHTML = "";
 
     if (groups.length === 0) {
@@ -556,11 +589,20 @@
       return;
     }
 
+    // One Tab stop for the whole list. The arrow keys move inside it.
+    const listed = groups.some(group => group.exts.includes(state.selectedExt));
+    const tabStop = listed ? state.selectedExt : groups[0].exts[0];
     for (const group of groups) {
+      const section = document.createElement("div");
+      section.className = "ext-group";
+      section.setAttribute("role", "group");
+      section.setAttribute("aria-label", group.label);
       const heading = document.createElement("div");
       heading.className = "ext-group-label";
+      heading.setAttribute("aria-hidden", "true");
       heading.textContent = group.label;
-      el.extList.appendChild(heading);
+      section.appendChild(heading);
+      el.extList.appendChild(section);
 
       for (const ext of group.exts) {
         const defaults = getDefaultTargets(ext);
@@ -572,6 +614,7 @@
         btn.setAttribute("role", "option");
         btn.setAttribute("aria-selected", String(ext === state.selectedExt));
         btn.dataset.ext = ext;
+        btn.tabIndex = ext === tabStop ? 0 : -1;
 
         const left = document.createElement("span");
         left.className = "ext-item-left";
@@ -601,9 +644,10 @@
           renderTargetList();
         });
 
-        el.extList.appendChild(btn);
+        section.appendChild(btn);
       }
     }
+    restoreFocus(focused);
   }
 
   function clearDropIndicators() {
@@ -631,6 +675,7 @@
   function renderTargetList() {
     endDrag();
     const ext = state.selectedExt;
+    const focused = focusedSelector();
     el.targetList.innerHTML = "";
     el.selectedExtActions.innerHTML = "";
 
@@ -673,6 +718,9 @@
       li.className = `target-row${isEnabled ? "" : " is-disabled"}`;
       li.dataset.target = target;
       li.tabIndex = 0;
+      const place = `${target.toUpperCase()} (${index + 1}/${order.length})`;
+      li.setAttribute("aria-label", place);
+      li.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
 
       // Drag grip icon
       const grip = document.createElement("span");
@@ -686,7 +734,7 @@
       checkbox.type = "checkbox";
       checkbox.className = "target-check";
       checkbox.checked = isEnabled;
-      checkbox.setAttribute("aria-label", t("ui-enable") + " " + target.toUpperCase() + " (." + ext + ")");
+      checkbox.setAttribute("aria-label", `${t("ui-enable")}: ${target.toUpperCase()} (.${ext})`);
       checkbox.addEventListener("change", () => {
         const nextEnabled = new Set(getEnabledTargets(ext));
         if (checkbox.checked) {
@@ -715,10 +763,10 @@
 
       const upBtn = document.createElement("button");
       upBtn.type = "button";
-      upBtn.className = "move-btn";
+      upBtn.className = "move-btn move-up";
       upBtn.textContent = "↑";
       upBtn.disabled = index === 0;
-      upBtn.setAttribute("aria-label", t("ui-up") + " " + target.toUpperCase());
+      upBtn.setAttribute("aria-label", `${t("ui-up")}: ${place}`);
       upBtn.addEventListener("click", (event) => {
         event.stopPropagation();
         moveTargetInOrder(ext, index, index - 1);
@@ -726,10 +774,10 @@
 
       const downBtn = document.createElement("button");
       downBtn.type = "button";
-      downBtn.className = "move-btn";
+      downBtn.className = "move-btn move-down";
       downBtn.textContent = "↓";
       downBtn.disabled = index === order.length - 1;
-      downBtn.setAttribute("aria-label", t("ui-down") + " " + target.toUpperCase());
+      downBtn.setAttribute("aria-label", `${t("ui-down")}: ${place}`);
       downBtn.addEventListener("click", (event) => {
         event.stopPropagation();
         moveTargetInOrder(ext, index, index + 1);
@@ -749,13 +797,9 @@
         if (event.altKey && event.key === "ArrowUp" && index > 0) {
           event.preventDefault();
           moveTargetInOrder(ext, index, index - 1);
-          const nextRow = el.targetList.querySelector(`[data-target="${target}"]`);
-          if (nextRow) nextRow.focus();
         } else if (event.altKey && event.key === "ArrowDown" && index < order.length - 1) {
           event.preventDefault();
           moveTargetInOrder(ext, index, index + 1);
-          const nextRow = el.targetList.querySelector(`[data-target="${target}"]`);
-          if (nextRow) nextRow.focus();
         }
       });
 
@@ -802,6 +846,7 @@
       grip.addEventListener("dragend", endDrag);
       el.targetList.appendChild(li);
     });
+    restoreFocus(focused);
   }
 
   function renderProfiles() {
@@ -819,8 +864,15 @@
         field.addEventListener("input", () => {
           profile[field.name] = field.value;
           quality.disabled = profile.format === "png";
+          nameRow();
         });
       });
+      const nameRow = () => {
+        const name = profile.name.trim() || `${t("ui-profiles")} ${index + 1}`;
+        row.setAttribute("aria-label", name);
+        row.querySelector("button").setAttribute("aria-label", `${t("ui-profile-remove")}: ${name}`);
+      };
+      nameRow();
       row.querySelector("button").addEventListener("click", () => {
         profiles.splice(index, 1);
         renderProfiles();
@@ -843,7 +895,7 @@
   async function saveSettings(successKey = "ui-saved") {
     if (state.busy) return;
     setBusy(true);
-    setStatus("working", "...");
+    setStatus("working", t("ui-working"));
     try {
       const updated = await callBackend("save_config", { config: buildConfigPayload() });
       applyBackendState(updated, false);
@@ -858,7 +910,7 @@
   async function reregisterMenu() {
     if (state.busy) return;
     setBusy(true);
-    setStatus("working", "...");
+    setStatus("working", t("ui-working"));
     try {
       const result = await callBackend("reregister_menu", { config: buildConfigPayload() });
       let msg;
@@ -882,7 +934,7 @@
   async function clearUsageHistory() {
     if (state.busy) return;
     setBusy(true);
-    setStatus("working", "...");
+    setStatus("working", t("ui-working"));
     try {
       await callBackend("clear_usage");
       state.usage = {};
@@ -986,6 +1038,16 @@
       clearUsageHistory();
     });
 
+    el.extList.addEventListener("keydown", (event) => {
+      const items = [...el.extList.querySelectorAll(".ext-item")];
+      const index = items.indexOf(document.activeElement);
+      const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: items.length - 1 }[event.key];
+      if (index < 0 || next === undefined) return;
+      event.preventDefault();
+      items[next]?.focus();
+      items[next]?.click();
+    });
+
     el.extSearch.addEventListener("input", () => {
       state.searchQuery = el.extSearch.value;
       renderExtensionList();
@@ -999,6 +1061,8 @@
       syncFormatsEntry(ext, enabled);
       renderExtensionList();
       renderTargetList();
+      // The button is disabled now.
+      el.targetList.querySelector(".target-row")?.focus();
     });
 
     el.saveBtn.addEventListener("click", () => {
@@ -1042,7 +1106,7 @@
               </details>
               <p class="dep-repair" hidden data-i18n="ui-dep-repair"></p>
             </div>
-            <span class="dep-status" aria-live="polite"></span>
+            <span aria-live="polite" aria-atomic="true"><span class="sr-only">${name}: </span><span class="dep-status"></span></span>
             <button hidden type="button" class="btn btn-secondary btn-sm" id="install-${id}"
               aria-labelledby="install-${id} dep-name-${id}" data-i18n="ui-dep-install"></button>
           </div>`).join("")}
@@ -1057,6 +1121,7 @@
 
     async function check(installId) {
       if (refresh.disabled) return;
+      const focused = panel.contains(document.activeElement);
       panel.querySelectorAll("button").forEach(btn => { btn.disabled = true; });
       let result = "";
       if (installId) {
@@ -1087,6 +1152,8 @@
       }
       label(notice, result);
       panel.querySelectorAll("button").forEach(btn => { btn.disabled = false; });
+      const install = installId && panel.querySelector("#install-" + installId);
+      if (focused && document.activeElement === document.body) (install && !install.hidden ? install : refresh).focus();
     }
 
     refresh.addEventListener("click", () => check());

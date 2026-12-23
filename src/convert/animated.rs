@@ -20,7 +20,7 @@ use std::{
 
 /// Larger canvases keep only their first frame.
 const MAX_PIXELS: u64 = 64_000_000;
-// Browsers show frames without a usable delay for this long.
+// Browsers show any frame below 11 ms for this long instead.
 const DEFAULT_MS: u32 = 100;
 
 pub(super) fn supports(format: Format) -> bool {
@@ -34,6 +34,8 @@ struct Clip {
     turn: Orientation,
     lenient: bool,
     count: u32,
+    /// Microseconds that did not fit into whole milliseconds yet.
+    owed: u64,
 }
 
 impl Clip {
@@ -76,6 +78,7 @@ impl Clip {
             turn,
             lenient: source == Format::Gif,
             count: 0,
+            owed: 0,
         })
     }
 
@@ -96,9 +99,14 @@ impl Clip {
         };
         self.count += 1;
         let (ms, parts) = frame.delay().numer_denom_ms();
-        let ms = match ms / parts.max(1) {
-            0..=10 => DEFAULT_MS,
-            ms => ms.min(65_535_000),
+        let exact = u64::from(ms) * 1000 / u64::from(parts.max(1));
+        let ms = if exact < 11_000 {
+            DEFAULT_MS
+        } else {
+            // Carry the rest of delays such as 1/60 s into the next frame.
+            let total = exact + self.owed;
+            self.owed = total % 1000;
+            (total / 1000).min(65_535_000) as u32
         };
         let mut image = frame.into_buffer();
         if self.turn != Orientation::NoTransforms {
@@ -224,7 +232,10 @@ fn write_png(mut clip: Clip, count: u32, writer: &mut impl Write) -> Result<()> 
     let (width, height) = canvas.dimensions();
     let delay = |ms: u32| match u16::try_from(ms) {
         Ok(ms) => (ms, 1000),
-        Err(_) => ((ms / 1000).min(65_535) as u16, 1),
+        Err(_) => match u16::try_from(ms / 10) {
+            Ok(hundredths) => (hundredths, 100),
+            Err(_) => ((ms / 1000).min(65_535) as u16, 1),
+        },
     };
     let mut encoder = png::Encoder::new(writer, width, height);
     encoder.set_color(png::ColorType::Rgba);
@@ -314,6 +325,10 @@ fn write_gif(mut clip: Clip, writer: &mut impl Write) -> Result<()> {
             .saturating_sub(written)
             .clamp(2, 65_535);
         written += delay;
+        if delay == 65_535 {
+            // The part above the GIF maximum must not slow down the next frame.
+            elapsed = written * 10;
+        }
         let mut frame = gif_frame(&canvas, &image, area);
         frame.delay = delay as u16;
         frame.dispose = if clear {

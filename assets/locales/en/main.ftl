@@ -44,6 +44,7 @@ ui-reset-extension = Reset order
 ui-uses-label = uses
 ui-save = Save settings
 ui-reregister = Re-register menu
+ui-working = Working…
 ui-saved = Settings saved to config.toml
 ui-reregistered = Context menu updated
 ui-usage-cleared = Local usage history cleared
@@ -138,12 +139,12 @@ ui-video-hint = 25,000 KB = 25 MB
 ui-pdf-pages = PDF pages to extract
 ui-pdf-hint = Example 1,3-5. Numbering starts at 1.
 ui-invalid-pages = Enter page numbers or ascending ranges, e.g. 1,3-5.
-ui-invalid-video = Enter a video limit between 1 and 10000000 KB.
+ui-invalid-video = Enter a video limit between 1 and 10,000,000 KB.
 ui-resize = { menu-resize }
 ui-resize-hint = Maximum width × height in pixels, or 1–100%. Never enlarges.
 ui-target-kb = File size limit (KB)
 ui-target-hint = 1,000 KB = 1 MB. May reduce resolution.
-ui-invalid-size = Enter 1–100% or a box up to 65535x65535, and 1–1000000 KB.
+ui-invalid-size = Enter 1–100% or a box up to 65535x65535, and 1–1,000,000 KB.
 ui-action-strip = { menu-strip }
 ui-action-combine = { menu-combine }
 ui-action-extract = { menu-extract }

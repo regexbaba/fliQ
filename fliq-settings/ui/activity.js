@@ -215,6 +215,9 @@
         forceLabels = true;
       }
 
+      if (mode === "confirm") {
+        rec.actions.firstElementChild.setAttribute("aria-label", `${tr("undo")}: ${fileName}`);
+      }
       setBtn(rec.btns.undo, "undo", fileName, busy, forceLabels);
       setBtn(rec.btns.confirm, "confirm", fileName, busy, forceLabels);
       setBtn(rec.btns.cancel, "cancel", fileName, busy, forceLabels);
@@ -464,6 +467,10 @@
       }
     }
 
+    function refocus(node) {
+      if (document.activeElement === document.body) node?.focus();
+    }
+
     async function performUndo(batchId, entryId) {
       const key = entryKey(batchId, entryId);
       if (inFlightUndo.has(key) || clearing) return;
@@ -480,6 +487,10 @@
       } finally {
         inFlightUndo.delete(key);
         await load(false, true);
+        // The confirmation is gone. Stay on the same file or its batch.
+        const rec = batchNodes.get(batchId);
+        const undo = rec?.entryNodes.get(entryId)?.btns.undo;
+        refocus(undo ?? rec?.details.querySelector("summary"));
       }
     }
 
@@ -522,12 +533,14 @@
       } finally {
         clearing = false;
         await load(false, true);
+        refocus(clearBtn.disabled ? refreshBtn : clearBtn);
       }
     }
 
-    refreshBtn.addEventListener("click", () => {
+    refreshBtn.addEventListener("click", async () => {
       if (notice.source === "action") setNotice("", "idle", "");
-      load(true);
+      await load(true);
+      refocus(refreshBtn);
     });
 
     clearBtn.addEventListener("click", clearFinished);

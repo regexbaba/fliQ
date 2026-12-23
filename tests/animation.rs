@@ -246,6 +246,46 @@ fn animated_formats_keep_frames_timing_transparency_and_repeats() {
 }
 
 #[test]
+fn fractional_and_very_long_delays_keep_their_length() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let write = |name: &str, delays: &[(u16, u16)]| {
+        let file = fs::File::create(dir.join(name)).unwrap();
+        let mut encoder = png::Encoder::new(file, 8, 8);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_animated(delays.len() as u32, 0).unwrap();
+        encoder.set_frame_delay(delays[0].0, delays[0].1).unwrap();
+        let mut writer = encoder.write_header().unwrap();
+        for (index, (num, den)) in delays.iter().enumerate() {
+            writer.set_frame_delay(*num, *den).unwrap();
+            let pixels = [index as u8 * 4, 90, 10, 255].repeat(64);
+            writer.write_image_data(&pixels).unwrap();
+        }
+        writer.finish().unwrap();
+    };
+    let times = |name: &str| -> Vec<u32> {
+        let (frames, _) = play(&dir.join(name));
+        frames.into_iter().map(|(_, ms)| ms).collect()
+    };
+    write("smooth.png", &[(1, 60); 60]);
+    run(dir, &["convert", "--to", "webp", "smooth.png"], true);
+    let smooth = times("smooth.webp");
+    assert!(
+        (999..=1000).contains(&smooth.iter().sum::<u32>()),
+        "{smooth:?}"
+    );
+    write("long.png", &[(6599, 100), (1, 1)]);
+    run(dir, &["convert", "--to", "webp", "long.png"], true);
+    fs::rename(dir.join("long.webp"), dir.join("back.webp")).unwrap();
+    run(dir, &["convert", "--to", "png", "back.webp"], true);
+    assert_eq!(times("back.png"), [65_990, 1000]);
+    // GIF cannot hold more than 655.35 seconds in one frame.
+    write("huge.png", &[(700, 1), (1, 1)]);
+    run(dir, &["convert", "--to", "gif", "huge.png"], true);
+    assert_eq!(times("huge.gif"), [655_350, 1000]);
+}
+
+#[test]
 fn lossy_animated_webp_stays_close_to_the_source() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();

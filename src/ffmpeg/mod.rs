@@ -85,6 +85,8 @@ fn read_percent(line: &str, seconds: f64) -> Option<usize> {
 // A later unsupported encoder must not hide a memory stop on an earlier attempt.
 fn remember_failure(last: &mut FliqError, error: FliqError) -> Result<()> {
     match error {
+        // Another encoder cannot help when the disk is full.
+        error if error.code() == Code::DiskFull => Err(error),
         FliqError::Media(_) | FliqError::MediaMemoryLimit => {
             if !matches!(last, FliqError::MediaMemoryLimit) {
                 *last = error;
@@ -549,6 +551,8 @@ mod tests {
             remember_failure(&mut last, FliqError::Cancelled),
             Err(FliqError::Cancelled)
         ));
+        let full = FliqError::media(Code::DiskFull, "No space left on device");
+        assert!(remember_failure(&mut last, full).is_err());
         let output = write_media(&input, Format::Mp4, |temp| {
             Ok(std::fs::write(temp, b"complete")?)
         })

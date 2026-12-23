@@ -401,7 +401,7 @@ mod tests {
         assert!(!saved.config.adaptive_ordering);
         assert_eq!(saved.config.formats["webp"], vec!["ico", "png"]);
         assert_eq!(saved.strings["ui-title"], "fliQ Ayarları");
-        assert_eq!(saved.strings["ui-reregister"], "Menüyü yeniden kaydet");
+        assert_eq!(saved.strings["ui-reregister"], "Menüyü güncelle");
 
         let cleared = clear_usage_at(&cfg_path, &usage_path).unwrap();
         assert!(cleared.usage.is_empty());

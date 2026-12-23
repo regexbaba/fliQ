@@ -144,7 +144,7 @@ pub(crate) fn compress(
         ));
     }
     if info.video_codec.is_none() {
-        return Err(FliqError::UnsupportedFormat);
+        return Err(FliqError::media(Code::NoVideo, "input has no video stream"));
     }
     let listing = encoders(pack)?;
     let audio = if info.audio_codec.is_some() {

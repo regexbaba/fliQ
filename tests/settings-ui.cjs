@@ -138,6 +138,110 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   assert.deepEqual(errors, []);
 });
 
+test("keyboard focus survives rebuilt lists, and high contrast and large text stay usable", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(defaults => {
+    window.__TAURI__ = { core: { invoke: async (command, args) => {
+      // A real call takes long enough for the browser to drop the focus.
+      await new Promise(resolve => setTimeout(resolve, 60));
+      if (command === "update_state") return { current: "0.2.0", automatic: false };
+      if (command === "get_state") return { defaults, config: { language: "en",
+        profiles: [{ id: "custom-1", name: "", format: "webp", width: 10, height: 10, quality: 80 }] }, platform: "windows" };
+      if (command === "preview_language") return { "ui-up": "Yukarı taşı" };
+      if (command === "save_config") return { config: args.config };
+      if (command === "activity_list") return window.cleared ? [] : [{ id: "b", status: "completed",
+        started: 1, total: 1, done: 1, entries: [{ id: "0", name: "a.webp",
+          status: window.undone ? "undone" : "completed", canUndo: !window.undone }] }];
+      if (command === "activity_undo") { if (window.fail) throw "x"; window.undone = true; return; }
+      if (command === "activity_clear") { window.cleared = true; return; }
+      return [];
+    } } };
+  }, map);
+  await page.goto(pathToFileURL(resolve(__dirname, "../fliq-settings/ui/index.html")).href);
+  const has = selector => page.waitForFunction(s => document.activeElement?.matches(s), selector);
+  const press = key => page.keyboard.press(key);
+  await page.locator('.ext-item[data-ext="webp"]').click();
+  assert.equal(await page.locator('.ext-item[tabindex="0"]').count(), 1);
+  assert.equal(await page.locator('#ext-list > :not([role="group"])').count(), 0);
+  await press("End");
+  const last = await page.locator(".ext-item").last().getAttribute("data-ext");
+  await has(`.ext-item[data-ext="${last}"][aria-selected="true"][tabindex="0"]`);
+  assert.equal(await page.locator("#selected-ext-badge").innerText(), "." + last.toUpperCase());
+  await press("ArrowDown");
+  await has(`[data-ext="${last}"]`);
+  await press("Home");
+  await press("ArrowDown");
+  await has('[aria-selected="true"]');
+  await page.locator('.ext-item[data-ext="webp"]').click();
+  const rows = page.locator(".target-row");
+  const target = await rows.nth(1).getAttribute("data-target");
+  await rows.nth(1).locator(".target-check").focus();
+  await press("Space");
+  await has(`[data-target="${target}"] .target-check:not(:checked)`);
+  await rows.nth(1).locator(".move-up").focus();
+  await press("Enter");
+  // The first row cannot move up, so the other arrow takes over.
+  await has(`[data-target="${target}"] .move-down`);
+  assert.equal(await rows.first().getAttribute("aria-label"), `${target.toUpperCase()} (1/${await rows.count()})`);
+  await page.locator("#reset-ext-btn").press("Enter");
+  await has(".target-row:first-child");
+  await page.locator('[data-lang="tr"]').press("Enter");
+  await page.locator('html[lang="tr"]').waitFor();
+  await has('[data-lang="tr"]');
+  assert.match(await rows.nth(1).locator(".move-up").getAttribute("aria-label"), /^Yukarı taşı: [A-Z]+ \(2\//);
+  const name = page.locator('.profile-row [name="name"]');
+  await name.fill("Kapak");
+  assert.equal(await page.locator(".profile-row").getAttribute("aria-label"), "Kapak");
+  await press("Control+s");
+  await page.locator('#status-banner[data-tone="success"]').waitFor();
+  await has('.profile-row [name="name"]');
+  await page.locator("#save-btn").press("Enter");
+  await page.locator('#status-banner[data-tone="success"]').waitFor();
+  await has("#save-btn");
+  await page.locator("#dep-refresh").press("Enter");
+  await has("#dep-refresh:not(:disabled)");
+  // Undo keeps its place after a failure, a success and a cleared history.
+  await page.locator('a[href="#activity"]').click();
+  await page.evaluate(() => { window.fail = true; });
+  await page.locator(".activity-undo").press("Enter");
+  await has(".activity-confirm");
+  await press("Enter");
+  await page.locator('.activity-notice[data-tone="error"]').waitFor();
+  await has(".activity-undo");
+  await page.evaluate(() => { window.fail = false; });
+  await press("Enter");
+  await press("Enter");
+  await has(".activity-batch summary");
+  await page.locator("#activity-refresh").press("Enter");
+  await has("#activity-refresh:not(:disabled)");
+  await page.locator("#activity-clear").press("Enter");
+  await page.locator(".activity-empty").waitFor();
+  await has("#activity-refresh");
+  // Only the settings area scrolls, never the window around it.
+  assert.ok(await page.evaluate(() => document.scrollingElement.scrollHeight <= innerHeight));
+  await page.emulateMedia({ forcedColors: "active" });
+  // Highlighted text needs its own colors, or a plain box covers it.
+  for (const selector of ["#reregister-btn", '.ext-item[aria-selected="true"]', '[data-lang="tr"]']) {
+    assert.equal(await page.locator(selector).evaluate(el => getComputedStyle(el).forcedColorAdjust), "none", selector);
+  }
+  await page.locator("#jpeg-quality").focus();
+  await press("ArrowLeft");
+  assert.equal(await page.locator("#jpeg-quality").evaluate(el => getComputedStyle(el).outlineStyle), "solid");
+  await page.emulateMedia({ forcedColors: "none" });
+  // The smallest window at 200% leaves 360 by 280 pixels.
+  await page.setViewportSize({ width: 360, height: 280 });
+  assert.ok(await page.evaluate(() => {
+    const root = document.scrollingElement;
+    return root.scrollWidth <= innerWidth && root.scrollHeight > innerHeight;
+  }));
+  await page.locator("#reregister-btn").scrollIntoViewIfNeeded();
+  const box = await page.locator("#reregister-btn").boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 360 && box.y + box.height <= 280);
+});
+
 test("optional tools verify on demand, recover from failures and keep drafts", async t => {
   const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
   t.after(() => browser.close());

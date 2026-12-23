@@ -11,6 +11,17 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 ### Changed
 
 - Combining images and merging PDFs from Explorer now order numbers in file names by value, so page 2 comes before page 10. Added tests for leading zeros, mixed case, long numbers and equal names in different folders.
+- The Settings window works better with a keyboard and a screen reader. Focus stays in place after a list is rebuilt, settings are saved or an operation is undone. The extension list is one Tab stop with arrow keys, and rows, buttons and tools announce what they belong to.
+- Clearer Turkish texts in Settings. **Menüyü güncelle** replaces a label that read like saving again, and the undo confirmation now says **Geri al**.
+
+### Fixed
+
+- Text on highlighted buttons and the selected extension was invisible in Windows high contrast. Slider tracks, slider focus and progress bars were missing there too. Added a browser test for keyboard focus, high contrast and a window at 200% zoom.
+- Settings could not be used at 200% zoom in a small window, and long messages in the footer were cut off.
+- Animated PNG delays such as 1/60 second no longer lose their fraction, so the converted animation keeps its length. Delays above 65 seconds keep hundredths in animated PNG, and a delay above the GIF maximum no longer slows down the next frame. Added timing tests.
+- A full disk during a video conversion stops at once and is reported as such, instead of trying every other encoder first.
+- Compressing a video file without a picture reports FQ-503 instead of FQ-202.
+- A running Explorer worker follows a changed language, notification or adaptive ordering setting from the next batch. Extended the worker test to cover it.
 
 ## [0.3.0-beta.3] - 2026-12-23
 

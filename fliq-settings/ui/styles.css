@@ -33,7 +33,7 @@
   --switch-off-border: #70757d;
   --switch-off-thumb: #595e66;
 
-  --slider-track: #d0d4dc;
+  --slider-track: #8a909a;
   --slider-thumb-bg: #ffffff;
   --slider-thumb-border: #b8bec8;
 
@@ -85,7 +85,7 @@
     --switch-off-border: #9a9a9a;
     --switch-off-thumb: #d2d2d2;
 
-    --slider-track: #525257;
+    --slider-track: #787880;
     --slider-thumb-bg: #3b3b3e;
     --slider-thumb-border: #68686e;
 
@@ -895,7 +895,13 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   padding: 8px 8px 3px;
 }
 
-.ext-group-label:first-child {
+.ext-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ext-group:first-child .ext-group-label {
   padding-top: 3px;
 }
 
@@ -1067,7 +1073,12 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 }
 
 .target-row.is-disabled {
-  opacity: 0.58;
+  border-style: dashed;
+  background: transparent;
+}
+
+.target-row.is-disabled .target-badge {
+  color: var(--text-muted);
 }
 
 .target-row.is-dragging {
@@ -1250,9 +1261,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 }
 
 .status-text {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .footer-actions {
@@ -1434,14 +1443,39 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   .switch input:checked + .switch-track,
   .segmented-btn[aria-pressed="true"],
   .btn-primary,
-  .ext-item[aria-selected="true"] {
-    background: Highlight;
-    color: HighlightText;
+  .ext-item[aria-selected="true"],
+  .ext-item[aria-selected="true"] .ext-count {
+    /* The browser paints a plain box behind text, which hides HighlightText. */
+    forced-color-adjust: none;
+    background: Highlight !important;
+    color: HighlightText !important;
     border-color: Highlight;
+  }
+
+  .ext-item[aria-selected="true"] .ext-count {
+    border-color: HighlightText;
   }
 
   .switch-track::after {
     background: ButtonText;
+  }
+
+  input[type="range"]::-webkit-slider-runnable-track {
+    background: ButtonText;
+  }
+
+  input[type="range"]::-webkit-slider-thumb,
+  .custom-dot {
+    background: Highlight;
+  }
+
+  .ext-item[aria-selected="true"] .custom-dot {
+    background: HighlightText;
+  }
+
+  input[type="range"]:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 
   .switch input:checked + .switch-track::after {
@@ -1452,6 +1486,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 
 /* Optional tools */
 .dep-row {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 10px;
@@ -1482,6 +1517,30 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 .dep-row[data-status="ready"] .dep-status { color: var(--success); }
 .dep-row[data-status="invalid"] .dep-status { color: var(--danger); }
 #dependencies [role="status"]:empty { display: none; }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Large text or zoom leaves few lines, so the whole page scrolls. */
+@media (max-height: 420px) {
+  html, body { height: auto; overflow: auto; }
+  .app-shell { height: auto; min-height: 100vh; }
+  .app-body, .app-main { overflow: visible; }
+  .app-footer { position: static; }
+}
+
+@media (max-width: 520px) {
+  .app-footer, .footer-actions, .app-header { flex-wrap: wrap; }
+  .toggle-row, .number-row, .control-row { flex-wrap: wrap; }
+  .field-copy { flex-basis: 100%; }
+  .dep-row { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+}
 
 @media (max-width: 839px) {
   .app-nav { flex-wrap: wrap; justify-content: center; }
