@@ -4,6 +4,16 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+## [0.3.0-beta.3] - 2026-12-23
+
+This Windows x64 beta keeps animations between GIF, WebP and PNG, gives every failure a code with an explanation on the website, and shows messages and notifications in English or Turkish. Large videos convert faster on supported NVIDIA cards.
+
+Install manually or extract the portable ZIP. This build is unsigned. SmartScreen may warn about the publisher. Check the download against SHA256SUMS.txt before running it. On Windows 11, press Shift+F10 for the classic menu.
+
+[Share beta feedback](https://github.com/regexbaba/fliQ/issues/new?template=beta_feedback.yml) · [Report a bug](https://github.com/regexbaba/fliQ/issues/new?template=bug_report.yml) · [Stable release](https://github.com/regexbaba/fliQ/releases/latest)
+
+Issues are public. Remove private paths and personal data before posting.
+
 ### Added
 
 - Settings on Windows can open a prefilled GitHub bug report. It shows the fliQ and Windows versions before opening the form and adds no file names, paths or logs. Added tests for URL encoding, form field names, the live values, translations and browser launch failures.
@@ -16,6 +26,7 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ### Changed
 
+- Prepared the Windows x64 beta.3 installer, portable archive, download links and bilingual release notes. Extended the update tests to cover the step from beta.2.
 - Large H.264, HEVC, VP9 and AV1 videos now stay on the NVIDIA GPU from decoding to H.264 encoding. On a GeForce RTX 4060, 12-second 4K clips converted in about half the time with over 80% less CPU time and identical video and audio packets. Rotated, cropped, interlaced, 10-bit, odd-sized and oversized videos keep the software decoder, and every earlier fallback remains. Added tests for input selection, hidden frame edges, encoder settings and fallback order.
 - Lossy WebP export no longer makes a full-size ARGB copy of the image. Peak memory for a 24-megapixel photo fell from 222 to 112 MiB with byte-identical files. Added parity tests for sizes, transparency and quality levels, and for unsupported dimensions.
 - Moved the macOS menu tests to their own workflow so hosted Mac shortages no longer mark the Windows and Linux CI as failed. Pushes use an Intel runner. A weekly or manual run also covers Apple silicon.
