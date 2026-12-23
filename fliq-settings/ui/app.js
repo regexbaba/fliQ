@@ -23,8 +23,10 @@
     "ui-subtitle": "Your files stay on this computer.",
     "ui-section-quality": "Quality & size",
     "ui-jpeg-quality": "JPEG quality",
+    "ui-jpeg-quality-hint": "Used when converting other formats to JPEG.",
     "ui-webp-quality": "WebP quality",
     "ui-webp-lossless": "Lossless WebP",
+    "ui-webp-lossless-hint": "Keeps exact pixels; the WebP quality slider then controls compression effort.",
     "ui-nav-operations": "Operations",
     "ui-nav-conversion": "Conversion",
     "ui-nav-menu": "Right-click menu",
@@ -57,10 +59,12 @@
     "ui-activity-running": "In progress",
     "ui-activity-completed": "Completed",
     "ui-activity-failed": "Failed",
+    "ui-activity-failed-count": "failed",
     "ui-activity-skipped": "Skipped",
+    "ui-activity-skipped-count": "skipped",
     "ui-activity-stills": "first frame only",
-    "ui-activity-still": "Only the first frame of animated files was kept.",
-    "ui-activity-partials": "from an incomplete file",
+    "ui-activity-still": "Only the first frame of this animated file was kept.",
+    "ui-activity-partials": "incomplete source",
     "ui-activity-partial": "The source file is incomplete, so part of the picture may be missing.",
     "ui-activity-help": "How to fix",
     "ui-activity-help-failed": "Could not open the page. Visit fliqconvert.vercel.app/en/errors in your browser.",
@@ -78,11 +82,11 @@
     "ui-activity-clear": "Clear history",
     "ui-activity-progress": "Progress",
     "ui-activity-hint": "Undo renames the output with a .fliq-undo extension in the same folder. Originals stay unchanged.",
-    "ui-activity-truncated": "Showing { $shown } of { $done } finished files. All failed files are listed.",
+    "ui-activity-truncated": "Showing { $shown } of { $done } processed files. All failed files are listed.",
     "ui-dep-tools": "Optional tools",
     "ui-dep-refresh": "Check again",
     "ui-dep-ffmpeg": "Video and audio conversion, video compression",
-    "ui-dep-pdfium": "Render, merge, split and extract PDF pages",
+    "ui-dep-pdfium": "Convert PDF pages to images, merge, split and extract pages",
     "ui-dep-ready": "Verified",
     "ui-dep-missing": "Not installed",
     "ui-dep-invalid": "Verification failed",
@@ -105,13 +109,13 @@
     "ui-balanced": "Balanced",
     "ui-high": "High quality",
     "ui-video-kb": "Video size limit",
-    "ui-video-hint": "Accepts KB or MB, e.g. 25 MB.",
+    "ui-video-hint": "Used only by \"Fit video to size\": accepts KB or MB, e.g. 25 MB.",
     "ui-pdf-pages": "PDF pages to extract",
-    "ui-pdf-hint": "Example 1,3-5. Numbering starts at 1.",
+    "ui-pdf-hint": "Example: 1,3-5. Numbering starts at 1.",
     "ui-invalid-pages": "Enter page numbers or ascending ranges, e.g. 1,3-5.",
     "ui-invalid-video": "Enter a video size limit from 1 KB to 10000 MB.",
     "ui-profiles": "Image profiles",
-    "ui-profile-hint": "Static JPEG, PNG and WebP. Saves a new copy without metadata.",
+    "ui-profile-hint": "Works on JPEG and still PNG or WebP images. Saves a new copy without metadata.",
     "ui-profile-web": "Web · WebP · max width 1920 px · 80%",
     "ui-profile-email": "Email · JPEG · 1280 × 1280 · 75%",
     "ui-profile-social": "Social media · JPEG · 1080 × 1350 · 85%",
@@ -124,11 +128,13 @@
     "ui-profile-remove": "Remove",
     "ui-profile-error": "Use unique profile names, dimensions from 1 to 65535 and quality from 1 to 100.",
     "ui-resize": "Resize",
-    "ui-resize-hint": "Maximum width × height in pixels, or 1–100%. Never enlarges.",
+    "ui-resize-hint": "Used only by \"Resize\": max width × height in pixels or 1–100%, never enlarges.",
     "ui-target-kb": "Image size limit",
-    "ui-target-hint": "Accepts KB or MB, e.g. 500 KB or 1.5 MB. May reduce resolution.",
-    "ui-invalid-size": "Enter 1–100% or dimensions up to 65535×65535, and a size limit from 1 KB to 1000 MB.",
+    "ui-target-hint": "Used only by \"Fit file size\": accepts KB or MB (e.g. 500 KB, 1.5 MB) and may reduce resolution.",
+    "ui-invalid-resize": "Enter 1–100% or dimensions up to 65535×65535 pixels (e.g. 1920x1080).",
+    "ui-invalid-target-kb": "Enter an image size limit from 1 KB to 1000 MB.",
     "ui-compress-jpeg-quality": "Compress JPEG quality",
+    "ui-compress-jpeg-quality-hint": "Used only by the \"Compress\" action on JPEG files.",
     "ui-performance-mode": "Resource usage",
     "ui-mode-eco": "Eco",
     "ui-mode-balanced": "Balanced",
@@ -145,9 +151,10 @@
     "ui-menu-repair": "Install or repair the menu",
     "ui-menu-repair-hint": "Saving updates the right-click menu automatically. On Windows 11, look under Show more options (Shift+F10) first. If fliQ is missing there too, use this.",
     "ui-language": "Language",
+    "ui-language-hint": "Previews in this window immediately. Click Save to also update the right-click menu.",
     "ui-section-formats": "Formats & order",
     "ui-formats-hint": "Choose an extension, pick which targets appear, and drag to reorder.",
-    "ui-reset-extension": "Reset order",
+    "ui-reset-extension": "Reset to default",
     "ui-uses-label": "uses",
     "ui-save": "Save",
     "ui-unsaved": "Unsaved changes",
@@ -158,7 +165,7 @@
     "ui-saved-menu-none": "Settings saved. Right-click menu is not installed.",
     "ui-saved-menu-failed": "Settings saved, but the right-click menu could not be updated.",
     "ui-try-again": "Try again",
-    "ui-reregistered": "Context menu updated",
+    "ui-reregistered": "Right-click menu updated",
     "ui-usage-cleared": "Local usage history cleared"
   };
 
@@ -261,6 +268,8 @@
     selectedExtActions: document.getElementById("selected-ext-actions"),
     resetExtBtn: document.getElementById("reset-ext-btn"),
     targetList: document.getElementById("target-list"),
+    appFooter: document.querySelector(".app-footer"),
+    footerActions: document.querySelector(".footer-actions"),
     statusBanner: document.getElementById("status-banner"),
     statusText: document.getElementById("status-text"),
     statusRetryBtn: document.getElementById("status-retry-btn"),
@@ -411,6 +420,7 @@
 
     document.getElementById("activity")?.dispatchEvent(new Event("activity-visibility"));
     if (resolved === "tools") document.getElementById("dependencies").dispatchEvent(new Event("dependencies-show"));
+    updateFooterVisibility();
 
     const main = document.getElementById("app-main");
     if (targetId) {
@@ -423,10 +433,19 @@
     if (main) main.scrollTop = 0;
   }
 
+  function updateFooterVisibility() {
+    if (!el.appFooter) return;
+    const canHide = state.activeView === "operations" || state.activeView === "tools";
+    const hide = canHide && !hasUnsavedChanges() && !el.statusText.textContent.trim() && el.statusRetryBtn.hidden;
+    el.appFooter.classList.toggle("is-collapsed", hide);
+    if (el.footerActions) el.footerActions.hidden = hide;
+  }
+
   function setStatus(tone, message, { retryMenu = false } = {}) {
     el.statusBanner.dataset.tone = tone;
     el.statusText.textContent = message || "";
     el.statusRetryBtn.hidden = !retryMenu;
+    updateFooterVisibility();
   }
 
   function configSnapshot() {
@@ -476,6 +495,7 @@
     const dirty = hasUnsavedChanges();
     el.saveBtn.disabled = state.busy || !dirty;
     el.unsavedIndicator.hidden = !dirty;
+    updateFooterVisibility();
   }
 
   // Rebuilt lists replace their nodes, so focus is remembered as a selector.
@@ -586,6 +606,19 @@
     );
   }
 
+  function clearAllInvalidFields() {
+    document.querySelectorAll('[aria-invalid="true"]').forEach((node) => {
+      node.removeAttribute("aria-invalid");
+    });
+  }
+
+  function validationError(message, view, field) {
+    const err = new Error(message);
+    err.view = view;
+    err.field = field || null;
+    return err;
+  }
+
   function buildConfigPayload() {
     const cleanFormats = {};
     const formats = state.config.formats || {};
@@ -606,32 +639,47 @@
     const valid = box
       ? box.slice(1).every((n) => Number(n) > 0 && Number(n) <= 65535)
       : /^(?:[1-9]\d?|100)%$/.test(size);
+    if (!valid) {
+      throw validationError(t("ui-invalid-resize"), "conversion", el.resize);
+    }
+    const kb = parseSizeKb(state.draftTargetKb);
+    if (kb === null || kb < 1 || kb > 1000000) {
+      throw validationError(t("ui-invalid-target-kb"), "conversion", el.targetKb);
+    }
     const names = new Set();
-    const profiles = state.config.profiles.map((p) => {
+    const profileRows = document.querySelectorAll("#profile-list .profile-row");
+    const profiles = state.config.profiles.map((p, index) => {
+      const row = profileRows[index];
       const name = p.name.trim();
       const key = name.toLowerCase();
       const inRange = (n, max) => Number.isInteger(n) && n >= 1 && n <= max;
       const quality = p.format === "png" ? 100 : Number(p.quality);
-      if (!name || names.has(key) || !inRange(Number(p.width), 65535) ||
-          !inRange(Number(p.height), 65535) || !inRange(quality, 100)) {
-        throw new Error(t("ui-profile-error"));
+      if (!name || names.has(key)) {
+        throw validationError(t("ui-profile-error"), "conversion", row?.querySelector('[name="name"]'));
+      }
+      if (!inRange(Number(p.width), 65535)) {
+        throw validationError(t("ui-profile-error"), "conversion", row?.querySelector('[name="width"]'));
+      }
+      if (!inRange(Number(p.height), 65535)) {
+        throw validationError(t("ui-profile-error"), "conversion", row?.querySelector('[name="height"]'));
+      }
+      if (!inRange(quality, 100)) {
+        throw validationError(t("ui-profile-error"), "conversion", row?.querySelector('[name="quality"]'));
       }
       names.add(key);
       return { ...p, name, width: Number(p.width), height: Number(p.height), quality };
     });
     const videoKb = parseSizeKb(state.draftVideoKb);
     if (videoKb === null || videoKb < 1 || videoKb > 10000000) {
-      throw new Error(t("ui-invalid-video"));
+      throw validationError(t("ui-invalid-video"), "conversion", el.videoKb);
     }
     const pages = state.config.pdf_pages.trim().replace(/\s*([,-])\s*/g, "$1");
     if (!pages.split(",").every((part) => {
       const range = /^([1-9]\d*)(?:-([1-9]\d*))?$/.exec(part);
       return range && Number(range[2] || range[1]) >= Number(range[1]) &&
         Number(range[2] || range[1]) <= 65535;
-    })) throw new Error(t("ui-invalid-pages"));
-    const kb = parseSizeKb(state.draftTargetKb);
-    if (!valid || kb === null || kb < 1 || kb > 1000000) {
-      throw new Error(t("ui-invalid-size"));
+    })) {
+      throw validationError(t("ui-invalid-pages"), "conversion", el.pdfPages);
     }
     return {
       jpeg_quality: clampInt(state.config.jpeg_quality, 1, 100, 90),
@@ -896,7 +944,7 @@
     const extUsage = (state.usage && state.usage[ext]) || {};
 
     el.selectedExtBadge.textContent = "." + ext.toUpperCase();
-    el.resetExtBtn.disabled = arraysEqual(order, getDefaultTargets(ext));
+    el.resetExtBtn.disabled = !isCustomizedExt(ext) && arraysEqual(order, getDefaultTargets(ext));
 
     if (Array.isArray(entry.actions)) {
       for (const action of entry.actions) {
@@ -1102,10 +1150,25 @@
 
   async function saveSettings() {
     if (state.busy || !hasUnsavedChanges()) return;
+    clearAllInvalidFields();
+    let payload;
+    try {
+      payload = buildConfigPayload();
+    } catch (err) {
+      setStatus("error", err && err.message ? err.message : String(err));
+      if (err && err.view) {
+        showView(err.view, { updateHash: true });
+      }
+      if (err && err.field) {
+        err.field.setAttribute("aria-invalid", "true");
+        err.field.focus();
+      }
+      return;
+    }
     setBusy(true);
     setStatus("working", t("ui-working"));
     try {
-      const updated = await callBackend("save_config", { config: buildConfigPayload() });
+      const updated = await callBackend("save_config", { config: payload });
       applyBackendState(updated, false);
       const menu = updated && typeof updated.menu === "string" ? updated.menu : "";
       if (menu === "updated") {
@@ -1131,15 +1194,7 @@
     setBusy(true);
     setStatus("working", t("ui-working"));
     try {
-      const payload = buildConfigPayload();
-      const result = await callBackend("reregister_menu", { config: payload });
-      state.config = { ...state.config, ...payload };
-      const lang = normalizeLangCode(state.config.language);
-      state.draftTargetKb = formatSizeKb(state.config.target_kb, lang);
-      state.draftVideoKb = formatSizeKb(state.config.video_target_kb, lang);
-      state.savedSnapshot = configSnapshot();
-      renderControls();
-      renderProfiles();
+      const result = await callBackend("reregister_menu");
       let msg;
       if (result && typeof result.message === "string" && result.message.trim()) {
         msg = result.message;
@@ -1192,6 +1247,10 @@
         event.preventDefault();
         event.returnValue = "";
       }
+    });
+
+    document.getElementById("app-main").addEventListener("input", (event) => {
+      event.target?.removeAttribute?.("aria-invalid");
     });
 
     document.getElementById("profile-add").addEventListener("click", () => {
@@ -1359,9 +1418,9 @@
     el.resetExtBtn.addEventListener("click", () => {
       const ext = state.selectedExt;
       if (!ext) return;
-      const enabled = new Set(getEnabledTargets(ext));
-      state.rowOrder[ext] = [...getDefaultTargets(ext)];
-      syncFormatsEntry(ext, enabled);
+      const defaults = getDefaultTargets(ext);
+      state.rowOrder[ext] = [...defaults];
+      syncFormatsEntry(ext, new Set(defaults));
       renderExtensionList();
       renderTargetList();
       // The button is disabled now.
@@ -1531,7 +1590,7 @@
         row.dataset.status = status;
         label(row.querySelector(".dep-status"), status);
         row.querySelector("button").hidden = status !== "missing";
-        row.querySelector("details").hidden = !item?.path;
+        row.querySelector("details").hidden = !item?.path || status === "missing";
         row.querySelector("code").textContent = item?.path || "";
         row.querySelector(".dep-repair").hidden = status !== "invalid";
       }
@@ -1556,6 +1615,7 @@
     const details = document.getElementById("report-details");
     document.getElementById("report").hidden = false;
     button.addEventListener("click", async () => {
+      const hadFocus = document.activeElement === button;
       button.disabled = true;
       try {
         await callBackend("report_open");
@@ -1564,6 +1624,7 @@
         setStatus("error", t("ui-report-error"));
       } finally {
         button.disabled = false;
+        if (hadFocus && document.activeElement === document.body) button.focus();
       }
     });
     try {

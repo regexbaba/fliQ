@@ -96,8 +96,16 @@
     };
     const runBusy = async (work) => {
       if (busy) return;
+      const active = panel.contains(document.activeElement) ? document.activeElement : null;
       busy = true; render();
-      try { await work(); } catch { status = "error"; } finally { busy = false; render(); }
+      try { await work(); }
+      catch { status = "error"; }
+      finally {
+        busy = false; render();
+        if (active && document.activeElement === document.body && !panel.closest("[hidden]")) {
+          (active.hidden || active.disabled ? checkBtn : active).focus();
+        }
+      }
     };
     const doCheck = async (automatic = false) => {
       confirming = false; available = ""; status = "checking"; render();

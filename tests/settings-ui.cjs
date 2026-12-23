@@ -36,7 +36,8 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
           window.writes.push(args.config);
           return { config: args.config, menu: "updated" };
         case "reregister_menu":
-          window.writes.push(args.config);
+          if (args !== undefined) throw new Error("unexpected reregister_menu args");
+          window.reregistered = (window.reregistered || 0) + 1;
           return { registered: 1, message: "Registered" };
         default:
           throw new Error(command);
@@ -133,7 +134,8 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   await page.locator("#reregister-btn").click();
   await page.locator('#status-banner[data-tone="success"]').waitFor();
   const writes = await page.evaluate(() => window.writes);
-  assert.equal(writes.length, 2);
+  assert.equal(writes.length, 1);
+  assert.equal(await page.evaluate(() => window.reregistered), 1);
   assert.match(writes[0].profiles[0].id, /^custom-[a-f0-9]{12}$/);
   assert.deepEqual(writes[0].profiles, [{ id: writes[0].profiles[0].id, name: "Çeşme & Web",
     width: 640, height: 1080, format: "png", quality: 100 }]);
@@ -148,7 +150,6 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   assert.equal(writes[0].video_quality, "high");
   assert.equal(writes[0].video_target_kb, 5000);
   assert.equal(writes[0].pdf_pages, "1,3-5");
-  assert.deepEqual(writes[0], writes[1]);
   assert.deepEqual(writes[0].formats.webp, ["ico", "jpg", "png"]);
   assert.equal(writes[0].language, "tr");
   assert.equal(writes[0].jpeg_quality, 89);
@@ -330,8 +331,8 @@ test("optional tools verify on demand, recover from failures and keep drafts", a
   await page.locator("#jpeg-quality").press("ArrowLeft");
   await page.locator('a[href="#tools"]').click();
   assert.equal((await names()).filter(name => name === "dependency_status").length, 1);
-  await page.locator("#dep-ffmpeg summary").click();
-  assert.ok(await page.locator("#app-main").evaluate(el => el.scrollWidth <= el.clientWidth));
+  assert.equal(await page.locator("#dep-ffmpeg details").isVisible(), false);
+  assert.equal(await page.locator("#dep-pdfium details").isVisible(), true);
   await page.evaluate(() => { window.failure = "cancelled"; });
   await install.click();
   assert.match(await notice.textContent(), /cancelled/);
@@ -342,6 +343,9 @@ test("optional tools verify on demand, recover from failures and keep drafts", a
   await install.click();
   await page.locator('#dep-ffmpeg[data-status="ready"]').waitFor();
   assert.equal(await install.isVisible(), false);
+  assert.equal(await page.locator("#dep-ffmpeg details").isVisible(), true);
+  await page.locator("#dep-ffmpeg summary").click();
+  assert.ok(await page.locator("#app-main").evaluate(el => el.scrollWidth <= el.clientWidth));
   await page.evaluate(() => { window.offline = true; });
   await page.locator("#dep-refresh").click();
   assert.match(await notice.textContent(), /Could not check/);
@@ -978,4 +982,209 @@ test("a whole selection can be undone after one confirmation", async t => {
   await batch.locator(".activity-confirm").click();
   await page.locator('.activity-notice[data-tone="success"]').waitFor();
   assert.deepEqual(await page.evaluate(() => window.undone), ["0", "2", "1"]);
+});
+
+test("validation jumps to the invalid field from another view and repair keeps drafts unsaved", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(defaults => {
+    window.saveCalls = 0;
+    window.reregisterCalls = [];
+    window.__TAURI__ = { core: { invoke: async (command, args) => {
+      if (command === "get_state") return { defaults, config: { language: "en", jpeg_quality: 90 }, platform: "windows" };
+      if (command === "activity_list" || command === "dependency_status") return [];
+      if (command === "update_state") return { current: "0.3.0", automatic: false };
+      if (command === "report_details") return { version: "0.3.0", windows: "Windows 11" };
+      if (command === "save_config") {
+        window.saveCalls++;
+        return { config: args.config, menu: "updated" };
+      }
+      if (command === "reregister_menu") {
+        window.reregisterCalls.push(args);
+        return { registered: 12, message: "Right-click menu updated (12)" };
+      }
+      throw new Error(command);
+    } } };
+  }, map);
+  await page.goto(UI_URL);
+  await page.locator("#resize").waitFor();
+
+  // Invalid resize jumps back from General, marks aria-invalid, focuses it, and clears on input.
+  await page.locator("#resize").fill("0%");
+  await page.locator('a[href="#general"]').click();
+  await page.locator("#save-btn").click();
+  await page.locator('#view-conversion:not([hidden])').waitFor();
+  assert.equal(await page.locator('.nav-link[aria-current="page"]').getAttribute("data-view"), "conversion");
+  assert.equal(await page.locator("#resize").getAttribute("aria-invalid"), "true");
+  assert.equal(await page.evaluate(() => document.activeElement?.id), "resize");
+  const resizeMsg = await page.locator("#status-text").textContent();
+  assert.match(resizeMsg, /65535/);
+  assert.ok(!/1000 MB/.test(resizeMsg));
+  await page.locator("#resize").fill("1920x1080");
+  assert.equal(await page.locator("#resize").getAttribute("aria-invalid"), null);
+
+  // Invalid image size limit shows its own message and jumps back from Menu.
+  await page.locator("#target-kb").fill("0 MB");
+  await page.locator('a[href="#menu"]').click();
+  await page.locator("#save-btn").click();
+  await page.locator('#view-conversion:not([hidden])').waitFor();
+  assert.equal(await page.locator("#target-kb").getAttribute("aria-invalid"), "true");
+  assert.equal(await page.evaluate(() => document.activeElement?.id), "target-kb");
+  assert.match(await page.locator("#status-text").textContent(), /image size limit.*1000 MB/i);
+  assert.equal(await page.evaluate(() => window.saveCalls), 0);
+
+  // Repair registers the saved config without validating or clearing unsaved edits.
+  await page.locator("#jpeg-quality").press("ArrowLeft");
+  await page.locator('a[href="#menu"]').click();
+  await page.locator("#reregister-btn").click();
+  await page.locator('#status-banner[data-tone="success"]').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.reregisterCalls), [undefined]);
+  assert.equal(await page.evaluate(() => window.saveCalls), 0);
+  assert.equal(await page.locator("#save-btn").isDisabled(), false);
+  assert.equal(await page.locator("#unsaved-indicator").isVisible(), true);
+  await page.locator('a[href="#conversion"]').click();
+  assert.equal(await page.locator("#target-kb").inputValue(), "0 MB");
+  assert.equal(await page.locator("#jpeg-quality").inputValue(), "89");
+});
+
+test("reset to default enables on any customization and restores unchecked targets", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(defaults => {
+    window.__TAURI__ = { core: { invoke: async (command) => {
+      if (command === "get_state") return { defaults, config: { language: "en" }, platform: "windows" };
+      if (command === "activity_list" || command === "dependency_status") return [];
+      if (command === "update_state") return { current: "0.3.0", automatic: false };
+      if (command === "report_details") return { version: "0.3.0", windows: "Windows 11" };
+      return [];
+    } } };
+  }, map);
+  await page.goto(UI_URL);
+  await page.locator('a[href="#menu"]').click();
+  await page.locator('.ext-item[data-ext="webp"]').click();
+  const reset = page.locator("#reset-ext-btn");
+  const row = target => page.locator('[data-target="' + target + '"]');
+  const order = () => page.locator(".target-row").evaluateAll(nodes => nodes.map(n => n.dataset.target));
+
+  assert.equal(await reset.isDisabled(), true);
+  // Unchecking the last target keeps row order identical but still enables Reset to default.
+  await row("ico").locator(".target-check").uncheck();
+  assert.equal(await reset.isDisabled(), false);
+  assert.equal(await page.locator('.ext-item[data-ext="webp"] .custom-dot').count(), 1);
+  await row("jpg").locator(".target-check").uncheck();
+  await row("ico").locator(".move-up").click();
+
+  await reset.click();
+  assert.deepEqual(await order(), ["png", "jpg", "gif", "ico"]);
+  for (const target of ["png", "jpg", "gif", "ico"]) {
+    assert.equal(await row(target).locator(".target-check").isChecked(), true, target);
+  }
+  assert.equal(await page.locator('.ext-item[data-ext="webp"] .custom-dot').count(), 0);
+  assert.equal(await reset.isDisabled(), true);
+  assert.equal(await page.evaluate(() => document.activeElement?.matches(".target-row:first-child")), true);
+});
+
+test("bottom bar hides on Operations and Tools when clean while keeping the live region", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(defaults => {
+    window.__TAURI__ = { core: { invoke: async (command) => {
+      if (command === "get_state") return { defaults, config: { language: "en", jpeg_quality: 90 }, platform: "windows" };
+      if (command === "activity_list") return [{ id: "a", status: "completed", started: 1, total: 1, done: 1, entries: [] }];
+      if (command === "dependency_status") return [];
+      if (command === "update_state") return { current: "0.3.0", automatic: false };
+      if (command === "report_details") return { version: "0.3.0", windows: "Windows 11" };
+      if (command === "report_open") {
+        if (window.failReport) throw new Error("blocked");
+        return;
+      }
+      return [];
+    } } };
+  }, map);
+  await page.goto(UI_URL);
+  await page.locator('#view-operations:not([hidden])').waitFor();
+
+  const liveRegionActive = () => page.evaluate(() => {
+    let node = document.querySelector("#status-banner");
+    if (!node || node.getAttribute("aria-live") !== "polite") return false;
+    while (node && node !== document.documentElement) {
+      const style = getComputedStyle(node);
+      if (node.hidden || style.display === "none" || style.visibility === "hidden") return false;
+      node = node.parentElement;
+    }
+    return true;
+  });
+
+  // Hidden on Operations when clean, but status live region remains mounted and unhidden for screen readers.
+  assert.equal(await page.locator(".app-footer").isVisible(), false);
+  assert.equal(await page.locator("#save-btn").isVisible(), false);
+  assert.equal(await liveRegionActive(), true);
+
+  // Hidden on Tools when clean, revealed when a status error appears, hidden again once cleared.
+  await page.locator('a[href="#tools"]').click();
+  await page.locator("#report-open:enabled").waitFor();
+  assert.equal(await page.locator(".app-footer").isVisible(), false);
+  assert.equal(await liveRegionActive(), true);
+
+  await page.evaluate(() => { window.failReport = true; });
+  await page.locator("#report-open").click();
+  await page.locator('#status-banner[data-tone="error"]').waitFor();
+  assert.equal(await page.locator(".app-footer").isVisible(), true);
+
+  await page.evaluate(() => { window.failReport = false; });
+  await page.locator("#report-open").click();
+  await page.locator('#status-banner[data-tone="idle"]').waitFor({ state: "attached" });
+  assert.equal(await page.locator(".app-footer").isVisible(), false);
+
+  // Visible on Conversion, and remains visible on Tools and Operations when edits are unsaved.
+  await page.locator('a[href="#conversion"]').click();
+  assert.equal(await page.locator(".app-footer").isVisible(), true);
+  await page.locator("#jpeg-quality").press("ArrowLeft");
+  await page.locator('a[href="#tools"]').click();
+  assert.equal(await page.locator(".app-footer").isVisible(), true);
+  assert.equal(await page.locator("#save-btn").isVisible(), true);
+  await page.locator('a[href="#activity"]').click();
+  assert.equal(await page.locator(".app-footer").isVisible(), true);
+});
+
+test("keyboard focus returns after an update check and problem report action", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(defaults => {
+    window.__TAURI__ = { core: { invoke: async (command) => {
+      await new Promise(resolve => setTimeout(resolve, 60));
+      if (command === "get_state") return { defaults, config: { language: "en" }, platform: "windows" };
+      if (command === "activity_list" || command === "dependency_status") return [];
+      if (command === "update_state") return { current: "0.3.0", automatic: false, canInstall: false, due: false };
+      if (command === "update_check") return null;
+      if (command === "report_details") return { version: "0.3.0", windows: "Windows 11" };
+      if (command === "report_open") {
+        window.reportDone = true;
+        return;
+      }
+      return [];
+    } } };
+  }, map);
+  await page.goto(UI_URL);
+  await page.locator('a[href="#tools"]').click();
+  await page.locator("#update-check:enabled").waitFor();
+  await page.locator("#update-check").focus();
+  await page.keyboard.press("Enter");
+  await page.locator('.updates-status[data-tone="success"]').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.id), "update-check");
+
+  await page.locator("#report-open:enabled").waitFor();
+  await page.locator("#report-open").focus();
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => window.reportDone);
+  await page.locator("#report-open:enabled").waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.id), "report-open");
 });

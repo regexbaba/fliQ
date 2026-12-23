@@ -160,11 +160,9 @@ fn save_config(config: Config) -> Result<SettingsState, String> {
 }
 
 #[tauri::command]
-fn reregister_menu(config: Config) -> Result<RegisterResult, String> {
+fn reregister_menu() -> Result<RegisterResult, String> {
+    let config = Config::load();
     shell::registration_program().map_err(|e| e.message(&config.language))?;
-    let defaults = shell::default_menu().map_err(|e| e.to_string())?;
-    let config = sanitize_config(config, &defaults);
-    config.save().map_err(|e| e.to_string())?;
     let registered = shell::register().map_err(|e| e.message(&config.language))?;
     let translator = Translator::new(&config.language);
     Ok(RegisterResult {

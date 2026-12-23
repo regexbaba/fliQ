@@ -320,9 +320,9 @@
           }
 
           rec.failedChip.hidden = failed === 0;
-          if (failed > 0) rec.failedChip.textContent = `${failed} ${tr("failed")}`;
+          if (failed > 0) rec.failedChip.textContent = `${failed} ${tr("failed-count")}`;
           rec.skippedChip.hidden = skipped === 0;
-          if (skipped > 0) rec.skippedChip.textContent = `${skipped} ${tr("skipped")}`;
+          if (skipped > 0) rec.skippedChip.textContent = `${skipped} ${tr("skipped-count")}`;
           const warnings = [[batch.stills, "stills"], [batch.partial, "partials"]]
             .filter(([count]) => Number(count) > 0).map(([count, text]) => `${count} ${tr(text)}`);
           rec.warningChip.hidden = !warnings.length;
@@ -584,6 +584,8 @@
       } finally {
         retrying = null;
         await load(false, true);
+        const rec = batchNodes.get(batchId);
+        refocus(rec?.retry.hidden ? rec?.details.querySelector("summary") : rec?.retry);
       }
     }
 

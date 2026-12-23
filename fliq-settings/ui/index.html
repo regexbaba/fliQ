@@ -62,7 +62,19 @@
                       <label for="jpeg-quality" data-i18n="ui-jpeg-quality">JPEG quality</label>
                       <output id="jpeg-quality-value" for="jpeg-quality" class="value-readout">90</output>
                     </div>
-                    <input id="jpeg-quality" type="range" min="1" max="100" step="1" value="90" />
+                    <input id="jpeg-quality" type="range" min="1" max="100" step="1" value="90" aria-describedby="jpeg-quality-hint" />
+                    <p id="jpeg-quality-hint" class="field-hint" data-i18n="ui-jpeg-quality-hint">Used when converting other formats to JPEG.</p>
+                  </div>
+                </div>
+
+                <div class="setting-row slider-row">
+                  <div class="slider-field">
+                    <div class="field-top">
+                      <label for="compress-jpeg-quality" data-i18n="ui-compress-jpeg-quality">Compress JPEG quality</label>
+                      <output id="compress-jpeg-quality-value" for="compress-jpeg-quality" class="value-readout">82</output>
+                    </div>
+                    <input id="compress-jpeg-quality" type="range" min="1" max="100" step="1" value="82" aria-describedby="compress-jpeg-quality-hint" />
+                    <p id="compress-jpeg-quality-hint" class="field-hint" data-i18n="ui-compress-jpeg-quality-hint">Used only by the "Compress" action on JPEG files.</p>
                   </div>
                 </div>
 
@@ -76,22 +88,13 @@
                   </div>
                 </div>
 
-                <div class="setting-row slider-row">
-                  <div class="slider-field">
-                    <div class="field-top">
-                      <label for="compress-jpeg-quality" data-i18n="ui-compress-jpeg-quality">Compress JPEG quality</label>
-                      <output id="compress-jpeg-quality-value" for="compress-jpeg-quality" class="value-readout">82</output>
-                    </div>
-                    <input id="compress-jpeg-quality" type="range" min="1" max="100" step="1" value="82" />
-                  </div>
-                </div>
-
                 <div class="setting-row toggle-row">
                   <div class="toggle-copy">
                     <label for="webp-lossless" data-i18n="ui-webp-lossless">Lossless WebP</label>
+                    <p id="webp-lossless-hint" class="field-hint" data-i18n="ui-webp-lossless-hint">Keeps exact pixels; the WebP quality slider then controls compression effort.</p>
                   </div>
                   <label class="switch">
-                    <input id="webp-lossless" type="checkbox" />
+                    <input id="webp-lossless" type="checkbox" aria-describedby="webp-lossless-hint" />
                     <span class="switch-track" aria-hidden="true"></span>
                   </label>
                 </div>
@@ -99,7 +102,7 @@
                 <div class="setting-row number-row">
                   <div class="field-copy">
                     <label for="resize" data-i18n="ui-resize">Resize</label>
-                    <p id="resize-hint" class="field-hint" data-i18n="ui-resize-hint">Maximum width × height in pixels, or 1–100%. Never enlarges.</p>
+                    <p id="resize-hint" class="field-hint" data-i18n="ui-resize-hint">Used only by "Resize": max width × height in pixels or 1–100%, never enlarges.</p>
                   </div>
                   <input id="resize" class="number-input image-limit" list="sizes" required maxlength="15" aria-describedby="resize-hint" />
                   <datalist id="sizes">
@@ -115,7 +118,7 @@
                 <div class="setting-row number-row">
                   <div class="field-copy">
                     <label for="target-kb" data-i18n="ui-target-kb">Image size limit</label>
-                    <p id="target-hint" class="field-hint" data-i18n="ui-target-hint">Accepts KB or MB, e.g. 500 KB or 1.5 MB. May reduce resolution.</p>
+                    <p id="target-hint" class="field-hint" data-i18n="ui-target-hint">Used only by "Fit file size": accepts KB or MB (e.g. 500 KB, 1.5 MB) and may reduce resolution.</p>
                   </div>
                   <input id="target-kb" class="number-input image-limit" type="text" required list="limits" aria-describedby="target-hint" />
                   <datalist id="limits">
@@ -131,7 +134,7 @@
               <div class="section-header">
                 <div class="section-title-group">
                   <h2 id="heading-profiles" data-i18n="ui-profiles">Image profiles</h2>
-                  <p class="section-hint" data-i18n="ui-profile-hint">Static JPEG, PNG and WebP. Saves a new copy without metadata.</p>
+                  <p class="section-hint" data-i18n="ui-profile-hint">Works on JPEG and still PNG or WebP images. Saves a new copy without metadata.</p>
                 </div>
               </div>
               <div class="section-body">
@@ -183,7 +186,7 @@
                 <div class="setting-row number-row">
                   <div class="field-copy">
                     <label for="video-kb" data-i18n="ui-video-kb">Video size limit</label>
-                    <p class="field-hint" id="video-hint" data-i18n="ui-video-hint">Accepts KB or MB, e.g. 25 MB.</p>
+                    <p class="field-hint" id="video-hint" data-i18n="ui-video-hint">Used only by "Fit video to size": accepts KB or MB, e.g. 25 MB.</p>
                   </div>
                   <input id="video-kb" class="number-input image-limit" type="text" required list="video-limits" aria-describedby="video-hint" />
                   <datalist id="video-limits">
@@ -197,7 +200,7 @@
                 <div class="setting-row number-row">
                   <div class="field-copy">
                     <label for="pdf-pages" data-i18n="ui-pdf-pages">PDF pages to extract</label>
-                    <p class="field-hint" id="pdf-hint" data-i18n="ui-pdf-hint">Example 1,3-5. Numbering starts at 1.</p>
+                    <p class="field-hint" id="pdf-hint" data-i18n="ui-pdf-hint">Example: 1,3-5. Numbering starts at 1.</p>
                   </div>
                   <input id="pdf-pages" class="number-input image-limit" required maxlength="1024" aria-describedby="pdf-hint" />
                 </div>
@@ -229,7 +232,7 @@
                       <span id="selected-ext-badge" class="ext-title">.webp</span>
                       <div id="selected-ext-actions" class="action-list" role="group" data-i18n-aria="ui-actions" aria-label="Built-in actions"></div>
                     </div>
-                    <button type="button" id="reset-ext-btn" class="btn btn-ghost btn-sm" data-i18n="ui-reset-extension">Reset order</button>
+                    <button type="button" id="reset-ext-btn" class="btn btn-ghost btn-sm" data-i18n="ui-reset-extension">Reset to default</button>
                   </div>
 
                   <ul id="target-list" class="target-list" data-i18n-aria="ui-targets" aria-label="Target formats"></ul>
@@ -304,8 +307,9 @@
                 <div class="setting-row control-row">
                   <div class="field-copy">
                     <span id="language-label" class="field-label" data-i18n="ui-language">Language</span>
+                    <p id="language-hint" class="field-hint" data-i18n="ui-language-hint">Previews in this window immediately. Click Save to also update the right-click menu.</p>
                   </div>
-                  <div class="segmented" role="group" aria-labelledby="language-label" id="language-group">
+                  <div class="segmented" role="group" aria-labelledby="language-label" aria-describedby="language-hint" id="language-group">
                     <button type="button" class="segmented-btn" data-lang="en" aria-pressed="true">EN</button>
                     <button type="button" class="segmented-btn" data-lang="tr" aria-pressed="false">TR</button>
                   </div>

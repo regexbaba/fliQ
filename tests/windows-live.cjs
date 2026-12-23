@@ -277,8 +277,9 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
     assert.equal(await page.locator("#ext-list .empty-state").textContent(), "Eşleşen uzantı yok");
     await page.locator("#ext-search").fill("");
     await page.locator("#reset-ext-btn").click();
-    assert.equal(await row(page, "gif").locator("input").isChecked(), false);
+    assert.equal(await row(page, "gif").locator("input").isChecked(), true);
     assert.equal(await page.locator(".target-row").first().getAttribute("data-target"), "png");
+    await row(page, "gif").locator("input").uncheck();
     await row(page, "jpg").press("Alt+ArrowUp");
     await page.locator("#save-btn").click();
     await page.locator('[data-tone="success"]').waitFor({ state: "attached" });
