@@ -290,7 +290,7 @@ JPEG quality accepts 1–100 and WebP quality accepts 0–100. Set `max_threads`
 | `balanced` (default) | 1/2 | 1/2 | 2 |
 | `performance` | all | 3/4 | 4 |
 
-The conversion worker targets 600 MB (600,000,000 bytes) per process tree. Small JPEG and PNG conversions to JPEG, PNG, WebP, BMP or TIFF can share up to four slots (128 MiB estimated per slot, at least one). Larger inputs, media, PDF and other actions run individually. Separate CLI invocations have independent budgets.
+The conversion worker targets 600 MB (600,000,000 bytes) per process tree. Still JPEG, PNG, WebP, BMP, TIFF and HEIC pictures run side by side as long as their estimated memory fits the RAM budget above, up to one per budgeted CPU and 128 MiB of that budget. A picture that needs more than the budget, animations, media and PDF run individually. A batch of large photos can therefore use more than 600 MB when enough RAM is free. Separate CLI invocations have independent budgets.
 
 On Windows, fliQ normally requests one decoder thread. NVIDIA H.264 conversions above 2.1 and up to 8.4 megapixels use the P2 preset with no B-frames and up to two decoder threads for most sources. MPEG-4 Part 2 inputs on this path can use up to five decoder threads, subject to available CPU, RAM and the configured thread limit. Eco mode requests one. This does not change filter or encoder thread limits. This overlaps decoding and encoding without increasing the four-surface queue. To offset the size increase from disabling B-frames, these conversions use a constant quality target of 24 instead of 23. This is a small lossy quality tradeoff. File size depends on the footage. Stream copy and video compression retain their own settings.
 

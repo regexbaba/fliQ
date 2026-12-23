@@ -82,6 +82,11 @@ fn estimate(path: &std::path::Path, copies: u64) -> Option<u64> {
     )
 }
 
+fn fits((sum, tasks): (u64, usize), bytes: u64, limit: u64) -> bool {
+    // An image above the limit still runs, but alone.
+    tasks == 0 || sum.saturating_add(bytes) <= limit
+}
+
 impl Reservation {
     pub(crate) fn exclusive() -> Self {
         Self::reserve(u64::MAX)
@@ -99,10 +104,7 @@ impl Reservation {
         let limit = LIMIT.load(Ordering::Relaxed);
         let used = USED.lock().unwrap_or_else(PoisonError::into_inner);
         let mut used = READY
-            .wait_while(used, |(sum, tasks)| {
-                // An image above the limit still runs, but alone.
-                *tasks > 0 && sum.saturating_add(bytes) > limit
-            })
+            .wait_while(used, |used| !fits(*used, bytes, limit))
             .unwrap_or_else(PoisonError::into_inner);
         used.0 = used.0.saturating_add(bytes);
         used.1 += 1;
@@ -200,6 +202,34 @@ mod tests {
         assert_eq!(count(Balanced, 1, 12, 4096), 1);
         assert_eq!(decode_limit(Performance, Some("hevc"), 8), 2);
         assert_eq!(decode_limit(Balanced, None, 8), 2);
+    }
+
+    #[test]
+    fn images_share_the_budget_and_everything_else_runs_alone() {
+        const MIB: u64 = 1 << 20;
+        let limit = 1024 * MIB;
+        assert!(fits((0, 0), 400 * MIB, limit));
+        assert!(fits((400 * MIB, 1), 400 * MIB, limit));
+        assert!(!fits((800 * MIB, 2), 400 * MIB, limit));
+        // Too large for the budget, or not an image: only with nothing else.
+        for alone in [2048 * MIB, u64::MAX] {
+            assert!(fits((0, 0), alone, limit));
+            assert!(!fits((MIB, 1), alone, limit));
+            assert!(!fits((alone, 1), MIB, limit));
+        }
+    }
+
+    #[test]
+    fn estimates_follow_the_decoded_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.png");
+        image::RgbImage::new(1000, 500).save(&path).unwrap();
+        let one = estimate(&path, 1).unwrap();
+        assert_eq!(estimate(&path, 4).unwrap() - one, 3 * 1000 * 500 * 3);
+        assert!(one > 16 << 20);
+        let text = dir.path().join("notes.png");
+        std::fs::write(&text, "not a picture").unwrap();
+        assert_eq!(estimate(&text, 1), None);
     }
 
     #[test]
