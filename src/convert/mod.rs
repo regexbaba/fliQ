@@ -7,7 +7,7 @@ mod strip;
 mod webp;
 
 use self::image::ImageOptions;
-use crate::{config::Config, error::Result, formats::Format};
+use crate::{config::Config, error::Result, formats::Format, i18n::Translator};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -242,18 +242,20 @@ impl Operation {
         })
     }
 
-    pub(crate) fn skip_reason(self) -> String {
-        match self {
-            Self::Convert(to) => format!("already {}", to.display_name()),
-            Self::Action(Action::Compress) => "already optimised".into(),
-            Self::Action(Action::Profile | Action::Resize) => "already within dimensions".into(),
-            Self::Action(Action::FitSize) => "already within size limit".into(),
-            Self::Action(Action::Strip) => "already clean".into(),
-            Self::Action(Action::CompressVideo) => "no size reduction".into(),
-            Self::Action(Action::FitVideo) => "already within video limit".into(),
-            Self::Action(Action::SplitPdf | Action::ExtractPages) => "no pages changed".into(),
-            Self::Action(Action::Combine | Action::MergePdf) => "already combined".into(),
-            Self::Action(Action::Extract) => "no audio".into(),
-        }
+    pub(crate) fn skip_reason(self, text: &Translator) -> String {
+        text.text(match self {
+            Self::Convert(to) => {
+                return text.fill("skip-format", &[("format", to.display_name().into())])
+            }
+            Self::Action(Action::Compress) => "skip-optimised",
+            Self::Action(Action::Profile | Action::Resize) => "skip-dimensions",
+            Self::Action(Action::FitSize) => "skip-size",
+            Self::Action(Action::Strip) => "skip-clean",
+            Self::Action(Action::CompressVideo) => "skip-reduction",
+            Self::Action(Action::FitVideo) => "skip-video",
+            Self::Action(Action::SplitPdf | Action::ExtractPages) => "skip-pages",
+            Self::Action(Action::Combine | Action::MergePdf) => "skip-combined",
+            Self::Action(Action::Extract) => "skip-audio",
+        })
     }
 }

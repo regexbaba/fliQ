@@ -35,12 +35,23 @@ use config::Config;
 use convert::{Action, Operation, RunOutput};
 use error::{FliqError, Result};
 use formats::Format;
+use i18n::Translator;
 use rayon::prelude::*;
 use std::{ffi::OsString, io::Write, path::PathBuf, process::ExitCode};
 
 /// Run the console front end, including the program name in args.
 pub fn run(args: impl IntoIterator<Item = impl Into<OsString> + Clone>) -> Result<ExitCode> {
     dispatch(args, false)
+}
+
+/// Run the console front end and print an error that stops the whole command.
+pub fn run_console(args: impl IntoIterator<Item = impl Into<OsString> + Clone>) -> ExitCode {
+    run(args).unwrap_or_else(|error| {
+        let text = Translator::current();
+        let _ = writeln!(std::io::stderr(), "✗ {}", error.explain(text.locale()));
+        let _ = error_help(&text);
+        ExitCode::FAILURE
+    })
 }
 
 /// Run Explorer commands with file-based error reporting.
@@ -184,12 +195,13 @@ fn dispatch(
             } else {
                 shell::unregister()?
             };
-            let action = if register {
-                "Registered"
+            let key = if register {
+                "cli-registered"
             } else {
-                "Unregistered"
+                "cli-unregistered"
             };
-            writeln!(std::io::stdout(), "{action} {count} extensions.")?;
+            let text = Translator::current().fill(key, &[("count", count.into())]);
+            writeln!(std::io::stdout(), "{text}")?;
             Ok(ExitCode::SUCCESS)
         }
     }
@@ -256,6 +268,7 @@ fn process_config(
     }
     #[cfg(not(windows))]
     let _ = windowed;
+    let text = Translator::new(&config.language);
     if let Some(Operation::Action(action @ (Action::Combine | Action::MergePdf))) = target {
         let mut stills = 0;
         let result = if action == Action::MergePdf {
@@ -267,28 +280,32 @@ fn process_config(
         if stills > 0 {
             writeln!(
                 std::io::stderr(),
-                "warning: {}",
-                convert::animation::note(stills)
+                "{}: {}",
+                text.text("cli-warning"),
+                convert::animation::note(stills, &text)
             )?;
         }
         return match result {
             Ok(path) => {
-                writeln!(std::io::stdout(), "✓ Combined into {}", path.display())?;
+                let path = path.display().to_string();
+                let done = text.fill("cli-combined", &[("path", path.into())]);
+                writeln!(std::io::stdout(), "✓ {done}")?;
                 Ok(ExitCode::SUCCESS)
             }
             Err(e) => {
-                writeln!(std::io::stderr(), "✗ {}", e.report())?;
-                error_help(config.language.as_str())?;
+                writeln!(std::io::stderr(), "✗ {}", e.explain(text.locale()))?;
+                error_help(&text)?;
                 Ok(ExitCode::FAILURE)
             }
         };
     }
-    console(files, target, &config)
+    console(files, target, &config, &text)
 }
 
-fn error_help(language: &str) -> Result<()> {
-    let url = error::help_url(language, None);
-    Ok(writeln!(std::io::stderr(), "Error codes explained: {url}")?)
+fn error_help(text: &Translator) -> Result<()> {
+    let url = error::help_url(text.locale(), None);
+    let help = text.fill("cli-help", &[("url", url.into())]);
+    Ok(writeln!(std::io::stderr(), "{help}")?)
 }
 
 fn pool(config: &Config) -> Result<rayon::ThreadPool> {
@@ -297,7 +314,12 @@ fn pool(config: &Config) -> Result<rayon::ThreadPool> {
         .build()?)
 }
 
-fn console(files: Vec<PathBuf>, target: Option<Operation>, config: &Config) -> Result<ExitCode> {
+fn console(
+    files: Vec<PathBuf>,
+    target: Option<Operation>,
+    config: &Config,
+    text: &Translator,
+) -> Result<ExitCode> {
     use std::collections::HashMap;
     // Repeated inputs still produce numbered outputs in argument order.
     let mut groups = HashMap::new();
@@ -329,8 +351,10 @@ fn console(files: Vec<PathBuf>, target: Option<Operation>, config: &Config) -> R
         if let Ok((RunOutput { stills: 1.., .. }, _)) = &result {
             writeln!(
                 std::io::stderr(),
-                "warning: {}: animated image, only the first frame was converted",
-                input.display()
+                "{}: {}: {}",
+                text.text("cli-warning"),
+                input.display(),
+                text.text("cli-still")
             )?;
         }
         match result {
@@ -338,7 +362,7 @@ fn console(files: Vec<PathBuf>, target: Option<Operation>, config: &Config) -> R
                 std::io::stdout(),
                 "✓ {}: {}",
                 input.display(),
-                to.skip_reason()
+                to.skip_reason(text)
             )?,
             Ok((outcome, to)) => {
                 used.extend(to.usage_pair(input, &outcome, config));
@@ -348,9 +372,9 @@ fn console(files: Vec<PathBuf>, target: Option<Operation>, config: &Config) -> R
                     input.display(),
                     outcome.output.display(),
                     if outcome.remux {
-                        " — remuxed (lossless)"
+                        format!(" — {}", text.text("cli-remuxed"))
                     } else {
-                        ""
+                        String::new()
                     }
                 )?
             }
@@ -360,13 +384,13 @@ fn console(files: Vec<PathBuf>, target: Option<Operation>, config: &Config) -> R
                     std::io::stderr(),
                     "✗ {}: {}",
                     input.display(),
-                    error.report()
+                    error.explain(text.locale())
                 )?;
             }
         }
     }
     if status != ExitCode::SUCCESS {
-        error_help(&config.language)?;
+        error_help(text)?;
     }
     // Counted after the parallel work so one process writes usage.json once.
     usage::record_all(&used);

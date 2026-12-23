@@ -16,21 +16,26 @@ pub fn normalize_locale(code: &str) -> &'static str {
     }
 }
 
+pub fn source(locale: &str) -> &'static str {
+    if locale == "tr" {
+        TR
+    } else {
+        EN
+    }
+}
+
 // Menu enumeration asks for each title separately. Parse each language once.
 pub fn format(locale: &str, key: &str, args: Option<&FluentArgs>) -> String {
     static ENGLISH: OnceLock<FluentBundle<FluentResource>> = OnceLock::new();
     static TURKISH: OnceLock<FluentBundle<FluentResource>> = OnceLock::new();
-    let (cache, source) = if locale == "tr" {
-        (&TURKISH, TR)
-    } else {
-        (&ENGLISH, EN)
-    };
+    let cache = if locale == "tr" { &TURKISH } else { &ENGLISH };
     let bundle = cache.get_or_init(|| {
         let language = locale.parse::<LanguageIdentifier>().unwrap_or_default();
         let mut bundle = FluentBundle::new_concurrent(vec![language]);
         // Shell labels must not contain invisible isolation marks.
         bundle.set_use_isolating(false);
-        let resource = FluentResource::try_new(source.to_owned()).unwrap_or_else(|(res, _)| res);
+        let resource =
+            FluentResource::try_new(source(locale).to_owned()).unwrap_or_else(|(res, _)| res);
         let _ = bundle.add_resource(resource);
         bundle
     });

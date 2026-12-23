@@ -230,7 +230,8 @@ test("operation center polls visible batches, preserves confirmation and keeps r
       window.polls++;
       const active = { id: "a", status: "running", started: Date.now(), total: 4,
         done: window.advanced ? 2 : 1, failed: 1, skipped: 0, entries: [
-          { id: "0", name: "<img src=x>.webp", status: "failed", canUndo: false, detail: "error", code: "FQ-103" }
+          { id: "0", name: "<img src=x>.webp", status: "failed", canUndo: false, detail: "file in use",
+            messages: { en: "file in use", tr: "Dosya kullanımda" }, code: "FQ-103" }
         ] };
       return window.cleared ? [active] : [active, {
         id: "b", status: "completed", started: Date.now(), total: 1, done: 1,
@@ -254,6 +255,9 @@ test("operation center polls visible batches, preserves confirmation and keeps r
   const active = page.locator(".activity-batch").first();
   assert.ok(await active.locator('.activity-count[data-tone="warning"]').isHidden());
   assert.ok(await active.locator(".activity-warning").isHidden());
+  // The reason follows the language. Records without translations keep their text.
+  assert.equal(await active.locator(".activity-detail").first().innerText(), "Dosya kullanımda");
+  assert.equal(await previous.locator(".activity-detail").first().innerText(), "sample.png");
   // A failure links to its explanation, a success and older records do not.
   assert.ok(await previous.locator(".activity-help").isHidden());
   const help = active.locator(".activity-help");

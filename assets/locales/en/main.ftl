@@ -158,3 +158,77 @@ ui-profile-height = Max height (px)
 ui-profile-quality = Quality (%)
 ui-profile-remove = Remove
 ui-profile-error = Use unique profile names, dimensions from 1 to 65535 and quality from 1 to 100.
+
+# Error messages. Causes without a line here use the titles in assets/errors.json
+error-install = Install { $tool } from { $url } and retry.
+error-operation = this conversion or action is not available for { $format } files
+error-start = { $tool } could not start
+error-timeout = { $tool } exceeded the 120 second timeout
+
+# Reasons for skipping a file
+skip-format = already { $format }
+skip-optimised = already optimised
+skip-dimensions = already within dimensions
+skip-size = already within size limit
+skip-clean = already clean
+skip-reduction = no size reduction
+skip-video = already within video limit
+skip-pages = no pages changed
+skip-combined = already combined
+skip-audio = no audio
+
+# Command line
+cli-warning = warning
+cli-still = animated image, only the first frame was converted
+cli-signature = unknown signature, assuming { $format } from the extension
+cli-combined = Combined into { $path }
+cli-remuxed = remuxed (lossless)
+cli-help = Error codes explained: { $url }
+cli-registered = Registered { $count } extensions.
+cli-unregistered = Unregistered { $count } extensions.
+cli-download = Download? [y/N]
+
+# Windows notifications
+animation-note = { $count ->
+    [one] { $count } animated file kept only its first frame
+   *[other] { $count } animated files kept only their first frame
+}
+tool-ffmpeg = Video pack needed (~80 MB)
+tool-pdfium = PDF renderer needed (~4 MB)
+notify-ask = Download?
+notify-download = Download
+notify-cancel = Cancel
+notify-open = Open folder
+notify-install = Install { $tool } and retry the conversion.
+notify-converting = Converting
+notify-converting-files = Converting files
+notify-files = { $count ->
+    [one] { $count } file
+   *[other] { $count } files
+}
+notify-work = { $kind ->
+    [format] converted to { $format }
+    [converted] converted
+    [compressed] compressed
+    [resized] resized
+    [cleaned] cleaned
+    [split] split
+    [pages] processed (pages extracted)
+    [combined] combined into PDF
+    [audio] extracted to MP3
+   *[processed] processed
+}
+notify-part = { $kind ->
+    [format] converted
+    [converted] converted
+    [compressed] compressed
+    [resized] resized
+    [cleaned] cleaned
+    [split] split
+    [combined] combined into PDF
+    [audio] extracted to MP3
+   *[processed] processed
+}
+notify-failed = { $count } failed
+notify-skipped = { $count } skipped
+notify-remuxed = { $count } remuxed (lossless)

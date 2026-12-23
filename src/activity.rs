@@ -1,10 +1,17 @@
 //! Bounded, local history for Windows Explorer batches. Only files witnessed
 //! at atomic publication are eligible for a non-destructive undo.
-use crate::{config, convert::RunOutput, error::Result, queue::Task};
+use crate::{
+    config,
+    convert::RunOutput,
+    error::Result,
+    i18n::{Translator, SUPPORTED_LOCALES},
+    queue::Task,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
+    collections::BTreeMap,
     fs::{self, File},
     io::{self, Seek},
     os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
@@ -141,6 +148,9 @@ struct Entry {
     stills: usize,
     #[serde(default)]
     code: Option<String>,
+    /// The reason in every language, so the list follows a language change.
+    #[serde(default)]
+    messages: BTreeMap<String, String>,
     published: Option<Published>,
 }
 
@@ -279,14 +289,21 @@ impl Recorder {
     ) {
         let batch = &mut self.batch;
         batch.done += 1;
+        let messages = |text: &dyn Fn(&str) -> String| -> BTreeMap<_, _> {
+            let entry = |locale: &&str| ((*locale).to_owned(), text(locale));
+            SUPPORTED_LOCALES.iter().map(entry).collect()
+        };
+        let mut reasons = BTreeMap::new();
         let (status, detail, published) = match result {
             Err(e) => {
                 batch.failed += 1;
-                ("failed", e.to_string(), None)
+                reasons = messages(&|locale| e.message(locale));
+                ("failed", e.message("en"), None)
             }
             Ok(out) if out.output == task.file => {
                 batch.skipped += 1;
-                ("skipped", task.to.skip_reason(), None)
+                reasons = messages(&|locale| task.to.skip_reason(&Translator::new(locale)));
+                ("skipped", reasons["en"].clone(), None)
             }
             Ok(out) => {
                 let receipt =
@@ -305,6 +322,7 @@ impl Recorder {
                 detail,
                 stills,
                 code,
+                messages: reasons,
                 published,
             });
         }
@@ -344,7 +362,7 @@ pub fn list() -> io::Result<serde_json::Value> {
         let status = b.status(&dir);
         let entries: Vec<_> = b.entries.iter().map(|e| serde_json::json!({
             "id": e.id, "name": e.name, "detail": e.detail, "status": e.status,
-            "stills": e.stills, "code": e.code,
+            "stills": e.stills, "code": e.code, "messages": e.messages,
             "canUndo": status != "running" && e.published.is_some()
         })).collect();
         serde_json::json!({"id": b.id, "started": b.started, "total": b.total, "done": b.done,
@@ -526,6 +544,44 @@ mod tests {
         fs::write(dir.join("history.json"), old.to_string()).unwrap();
         let loaded = read_batches(dir).unwrap();
         assert_eq!((loaded[0].stills, loaded[0].entries[0].stills), (0, 0));
+    }
+
+    #[test]
+    fn reasons_are_saved_in_every_language_and_older_history_loads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let task = Task {
+            file: dir.join("a.png"),
+            group: Vec::new(),
+            to: crate::convert::Operation::Convert(crate::formats::Format::Png),
+            opts: Default::default(),
+        };
+        let mut job = Recorder::new(dir.to_owned(), 2).unwrap();
+        job.record(0, &task, &Err(crate::error::FliqError::EmptyFile), None);
+        let skipped = Ok(RunOutput {
+            output: task.file.clone(),
+            remux: false,
+            source: None,
+            stills: 0,
+        });
+        job.record(1, &task, &skipped, None);
+        let saved = read_batches(dir).unwrap();
+        let [failed, skipped] = &saved[0].entries[..] else {
+            panic!("expected two entries");
+        };
+        assert_eq!(failed.messages["en"], "the file is empty");
+        assert_eq!(failed.messages["tr"], "Dosya boş");
+        assert_eq!(skipped.messages["en"], "already PNG");
+        assert_eq!(skipped.messages["tr"], "zaten PNG");
+
+        let mut old = serde_json::to_value(&saved).unwrap();
+        for entry in old[0]["entries"].as_array_mut().unwrap() {
+            entry.as_object_mut().unwrap().remove("messages").unwrap();
+        }
+        fs::write(dir.join("history.json"), old.to_string()).unwrap();
+        let loaded = read_batches(dir).unwrap();
+        assert!(loaded[0].entries[0].messages.is_empty());
+        assert_eq!(loaded[0].entries[0].detail, "the file is empty");
     }
 
     #[test]

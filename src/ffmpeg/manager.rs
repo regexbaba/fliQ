@@ -1,5 +1,8 @@
 use super::hidden;
-use crate::error::{Code, FliqError, Result};
+use crate::{
+    error::{Code, FliqError, Result},
+    i18n::Translator,
+};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -77,9 +80,11 @@ fn verify(bin: &Path, spec: &Spec) -> Result<Pack> {
     })
 }
 
-fn consent(windowed: bool, label: &str) -> Result<bool> {
+fn consent(windowed: bool, id: &str) -> Result<bool> {
+    let text = Translator::current();
+    let label = text.text(&format!("tool-{id}"));
     if windowed {
-        return crate::notify::download_consent(label);
+        return crate::notify::download_consent(&label, &text);
     }
     if !io::stdin().is_terminal() {
         return Err(FliqError::media(
@@ -87,19 +92,19 @@ fn consent(windowed: bool, label: &str) -> Result<bool> {
             "Run this command in an interactive console to approve the component download",
         ));
     }
-    eprint!("{label}. Download? [y/N] ");
+    eprint!("{label}. {} ", text.text("cli-download"));
     io::stderr().flush()?;
     let mut reply = String::new();
     io::stdin().read_line(&mut reply)?;
     Ok(matches!(
         reply.trim().to_ascii_lowercase().as_str(),
-        "y" | "yes"
+        "y" | "yes" | "e" | "evet"
     ))
 }
 
-fn install(root: &Path, spec: &Spec, windowed: bool, label: &str) -> Result<Pack> {
+fn install(root: &Path, spec: &Spec, windowed: bool, id: &str) -> Result<Pack> {
     install_with(root, spec, |system, archive| {
-        if !consent(windowed, label)? {
+        if !consent(windowed, id)? {
             return Err(FliqError::Cancelled);
         }
         let status = hidden(&system.join("curl.exe"))
@@ -198,7 +203,6 @@ pub struct DependencyStatus {
 struct Component {
     id: &'static str,
     spec: Spec,
-    label: &'static str,
 }
 
 fn components() -> Result<[Component; 2]> {
@@ -207,12 +211,10 @@ fn components() -> Result<[Component; 2]> {
         Component {
             id: "ffmpeg",
             spec: map.ffmpeg,
-            label: "Video pack needed (~80 MB)",
         },
         Component {
             id: "pdfium",
             spec: map.pdfium,
-            label: "PDF renderer needed (~4 MB)",
         },
     ])
 }
@@ -254,7 +256,7 @@ fn load_component(id: &str, windowed: bool) -> Result<Pack> {
         &local_root()?.join(component.id),
         &component.spec,
         windowed,
-        component.label,
+        component.id,
     )
 }
 

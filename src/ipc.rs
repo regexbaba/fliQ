@@ -235,7 +235,7 @@ async fn serve(
                 if let Some(tasks) = queue.start(start.elapsed()) {
                     recorder = crate::activity::Recorder::start(tasks.len())
                         .inspect_err(|e| log::report(&format!("Activity: {e}"))).ok();
-                    active = Some(Batch::new(tasks.len(), notifications));
+                    active = Some(Batch::new(tasks.len(), notifications, &config.language));
                     for (index, task) in tasks.into_iter().enumerate() {
                         let tx = tx.clone();
                         let track = recorder.is_some() && index < crate::activity::DETAILS;

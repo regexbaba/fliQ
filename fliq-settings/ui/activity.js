@@ -336,7 +336,8 @@
             eRec.name.textContent = fileName;
             eRec.name.title = fileName;
 
-            const detailText = typeof entry.detail === "string" ? entry.detail.trim() : "";
+            const reason = entry.messages?.[document.documentElement.lang] ?? entry.detail;
+            const detailText = typeof reason === "string" ? reason.trim() : "";
             eRec.detail.textContent = detailText;
             eRec.detail.hidden = !detailText;
 

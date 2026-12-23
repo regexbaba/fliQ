@@ -3,7 +3,7 @@
 use crate::convert::Action;
 pub use crate::locales::normalize_locale;
 use crate::locales::EN;
-use fluent_bundle::FluentArgs;
+use fluent_bundle::{FluentArgs, FluentValue};
 use std::collections::BTreeMap;
 
 pub const SUPPORTED_LOCALES: &[&str] = &["en", "tr"];
@@ -12,11 +12,22 @@ pub struct Translator {
     locale: &'static str,
 }
 
+impl Default for Translator {
+    fn default() -> Self {
+        Self::new("en")
+    }
+}
+
 impl Translator {
     pub fn new(locale: &str) -> Self {
         Self {
             locale: normalize_locale(locale),
         }
+    }
+
+    /// The language saved in Settings, for code that has no `Config` at hand.
+    pub(crate) fn current() -> Self {
+        Self::new(&crate::config::Config::load().language)
     }
 
     pub fn locale(&self) -> &'static str {
@@ -29,6 +40,10 @@ impl Translator {
 
     pub fn text(&self, key: &str) -> String {
         self.format(key, None)
+    }
+
+    pub(crate) fn fill(&self, key: &str, args: &[(&'static str, FluentValue)]) -> String {
+        self.format(key, Some(&args.iter().cloned().collect()))
     }
 
     pub fn convert_to(&self, target_display: &str) -> String {
@@ -133,6 +148,25 @@ mod tests {
         assert_eq!(t.locale(), "en");
         assert_eq!(t.convert_to("PDF"), "Convert to PDF");
         assert_eq!(t.text("no-such-key"), "no-such-key");
+    }
+
+    #[test]
+    fn both_locales_define_the_same_messages() {
+        let keys = |locale: &str| -> Vec<String> {
+            crate::locales::source(locale)
+                .lines()
+                .filter(|line| line.starts_with(|c: char| c.is_ascii_lowercase()))
+                .filter_map(|line| Some(line.split_once('=')?.0.trim().to_owned()))
+                .collect()
+        };
+        assert_eq!(keys("en"), keys("tr"));
+        for locale in SUPPORTED_LOCALES {
+            let t = Translator::new(locale);
+            for key in keys(locale) {
+                // A message that Fluent cannot parse comes back as its own key.
+                assert_ne!(t.fill(&key, &[("count", 1.into())]), key, "{locale}");
+            }
+        }
     }
 
     #[test]

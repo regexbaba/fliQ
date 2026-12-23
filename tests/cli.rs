@@ -78,6 +78,7 @@ fn mixed_batch_continues_in_order() {
     std::fs::write(dir.path().join("bad.txt"), b"not an image").unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
         .current_dir(dir.path())
+        .env("APPDATA", dir.path())
         .args([
             "convert",
             "bad.txt",
@@ -238,7 +239,68 @@ fn every_failure_carries_the_code_of_its_cause() {
     );
     fs::create_dir_all(dir.join("fliQ")).unwrap();
     fs::write(dir.join("fliQ/config.toml"), "language = \"tr\"\n").unwrap();
-    assert!(run(&["convert", "--to", "webp", "empty.png"]).contains("/tr/errors"));
+    let help = "Hata kodlarının açıklamaları: https://fliqconvert.vercel.app/tr/errors";
+    for (args, line) in [
+        (
+            &["convert", "--to", "webp", "empty.png"][..],
+            "✗ empty.png: Dosya boş (FQ-203)",
+        ),
+        (
+            &["convert", "--to", "webp", "gone.png"],
+            "✗ gone.png: Dosya bulunamadı (FQ-101)",
+        ),
+        (
+            &["combine-pdf", "good.png", "empty.png"],
+            "✗ empty.png: Dosya boş (FQ-203)",
+        ),
+        // The whole command stops before any file is read.
+        (
+            &["profile", "--id", "nonsense", "good.png"],
+            "✗ Görsel profili yok veya geçersiz (FQ-305)",
+        ),
+    ] {
+        assert_eq!(run(args).lines().collect::<Vec<_>>(), [line, help]);
+    }
+}
+
+#[test]
+fn results_and_warnings_follow_the_language() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::copy("tests/fixtures/sample.gif", dir.join("a.gif")).unwrap();
+    fs::copy("tests/fixtures/sample.gif", dir.join("b.gif")).unwrap();
+    fs::copy("tests/fixtures/sample.png", dir.join("c.png")).unwrap();
+    fs::create_dir_all(dir.join("fliQ")).unwrap();
+    fs::write(dir.join("fliQ/config.toml"), "language = \"tr\"\n").unwrap();
+    for (args, stdout, stderr) in [
+        (
+            &["convert", "--to", "jpg", "a.gif"][..],
+            "✓ a.gif → a.jpg",
+            "uyarı: a.gif: hareketli görsel, yalnızca ilk karesi dönüştürüldü",
+        ),
+        (
+            &["combine-pdf", "a.gif", "b.gif"],
+            "✓ Birleştirildi: a.pdf",
+            "uyarı: 2 hareketli dosyanın yalnızca ilk karesi alındı",
+        ),
+        (
+            &["convert", "--to", "png", "c.png"],
+            "✓ c.png: zaten PNG",
+            "",
+        ),
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
+            .current_dir(dir)
+            .env("APPDATA", dir)
+            .env("LOCALAPPDATA", dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(String::from_utf8_lossy(&result.stdout).trim_end(), stdout);
+        assert_eq!(String::from_utf8_lossy(&result.stderr).trim_end(), stderr);
+    }
 }
 
 #[test]

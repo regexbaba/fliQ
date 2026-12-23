@@ -1,4 +1,5 @@
-use std::{fmt, io, path::Path};
+use crate::i18n::Translator;
+use std::{collections::HashMap, fmt, io, path::Path, sync::OnceLock};
 use thiserror::Error;
 
 pub type Result<T> = std::result::Result<T, FliqError>;
@@ -92,6 +93,67 @@ codes! {
 impl fmt::Display for Code {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "FQ-{}", *self as u16)
+    }
+}
+
+impl Code {
+    /// The title in assets/errors.json, the same words as on the website.
+    fn title(self, locale: &str) -> &'static str {
+        #[derive(serde::Deserialize)]
+        struct Help {
+            groups: Vec<Group>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Group {
+            codes: Vec<Entry>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Entry {
+            code: String,
+            en: Text,
+            tr: Text,
+        }
+        #[derive(serde::Deserialize)]
+        struct Text {
+            title: String,
+        }
+        static TITLES: OnceLock<HashMap<String, (String, String)>> = OnceLock::new();
+        let titles = TITLES.get_or_init(|| {
+            serde_json::from_str::<Help>(include_str!("../assets/errors.json"))
+                .map(|help| help.groups)
+                .unwrap_or_default()
+                .into_iter()
+                .flat_map(|group| group.codes)
+                .map(|entry| (entry.code, (entry.en.title, entry.tr.title)))
+                .collect()
+        });
+        match titles.get(&self.to_string()) {
+            Some((_, tr)) if locale == "tr" => tr,
+            Some((en, _)) => en,
+            None => "",
+        }
+    }
+
+    /// The title covers several causes, so the original text tells more.
+    fn needs_detail(self) -> bool {
+        matches!(
+            self,
+            Self::OtherIo
+                | Self::ImageVariant
+                | Self::ImageEncode
+                | Self::SvgInvalid
+                | Self::HeicFailed
+                | Self::PdfFailed
+                | Self::CsvUnreadable
+                | Self::SheetWrite
+                | Self::HelperFailed
+                | Self::MediaFailed
+                | Self::DownloadFailed
+                | Self::ToolStart
+                | Self::Internal
+                | Self::QueueFailed
+                | Self::MenuSetup
+        )
     }
 }
 
@@ -193,12 +255,14 @@ impl FliqError {
         Self::Document(Detail { code, text })
     }
 
+    #[cfg(any(windows, test))]
     pub(crate) fn media(code: Code, text: impl Into<String>) -> Self {
         let text = text.into();
         Self::Media(Detail { code, text })
     }
 
     /// The error itself, without the name of the file in a group.
+    #[cfg(any(windows, test))]
     pub(crate) fn root(&self) -> &Self {
         match self {
             Self::InFile(_, error) => error.root(),
@@ -259,7 +323,44 @@ impl FliqError {
         }
     }
 
-    /// The message followed by its code, as the CLI and the log show it.
+    /// The message for the user. The log keeps the English text of `Display`,
+    /// which carries more technical detail for problem reports.
+    pub fn message(&self, locale: &str) -> String {
+        let t = Translator::new(locale);
+        let code = self.code();
+        match self {
+            Self::InFile(name, error) => format!("{name}: {}", error.message(locale)),
+            Self::MissingTool(tool, url) => t.fill(
+                "error-install",
+                &[("tool", (*tool).into()), ("url", (*url).into())],
+            ),
+            Self::UnsupportedOperation(format) => {
+                t.fill("error-operation", &[("format", (*format).into())])
+            }
+            Self::Start(tool, _) => t.fill("error-start", &[("tool", (*tool).into())]),
+            Self::Timeout(tool) => t.fill("error-timeout", &[("tool", (*tool).into())]),
+            // Windows words these in its own language, whatever fliQ uses.
+            Self::Io(_) | Self::Image(image::ImageError::IoError(_)) if code != Code::OtherIo => {
+                code.title(t.locale()).into()
+            }
+            _ if t.locale() == "en" => self.to_string(),
+            _ if code.needs_detail() => {
+                let detail = match self {
+                    Self::Document(detail) | Self::Media(detail) => detail.to_string(),
+                    error => error.to_string(),
+                };
+                format!("{}: {detail}", code.title(t.locale()))
+            }
+            _ => code.title(t.locale()).into(),
+        }
+    }
+
+    /// The message for the user followed by its code.
+    pub fn explain(&self, locale: &str) -> String {
+        format!("{} ({})", self.message(locale), self.code())
+    }
+
+    /// The technical message followed by its code, as the log shows it.
     pub(crate) fn report(&self) -> String {
         format!("{self} ({})", self.code())
     }
@@ -432,6 +533,42 @@ mod tests {
         let error = FliqError::EmptyFile.in_group(Path::new("folder/photo.png"));
         assert_eq!(error.report(), "photo.png: the file is empty (FQ-203)");
         assert!(matches!(error.root(), FliqError::EmptyFile));
+    }
+
+    #[test]
+    fn messages_follow_the_language_and_keep_useful_detail() {
+        let missing = || FliqError::from(io::Error::from(io::ErrorKind::NotFound));
+        for (error, en, tr) in [
+            (missing(), "File not found", "Dosya bulunamadı"),
+            (FliqError::EmptyFile, "the file is empty", "Dosya boş"),
+            (
+                FliqError::EmptyFile.in_group(Path::new("a/b.png")),
+                "b.png: the file is empty",
+                "b.png: Dosya boş",
+            ),
+            (
+                FliqError::UnsupportedOperation("PNG"),
+                "this conversion or action is not available for PNG files",
+                "Bu dönüştürme veya işlem PNG dosyalarında kullanılamıyor",
+            ),
+            (
+                FliqError::MissingTool("Pandoc", "https://pandoc.org"),
+                "Install Pandoc from https://pandoc.org and retry.",
+                "Pandoc gerekli. https://pandoc.org adresinden kurup yeniden deneyin.",
+            ),
+            (
+                FliqError::media(Code::MediaFailed, "Conversion failed!"),
+                "media operation failed: Conversion failed!",
+                "FFmpeg dosyayı dönüştüremedi: Conversion failed!",
+            ),
+        ] {
+            assert_eq!(error.message("en"), en);
+            assert_eq!(error.message("tr-TR"), tr);
+        }
+        assert_eq!(FliqError::EmptyFile.explain("tr"), "Dosya boş (FQ-203)");
+        for code in Code::ALL {
+            assert!(!code.title("en").is_empty() && !code.title("tr").is_empty());
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
-use super::{progress_data, toast, APP_ID};
+use super::{progress_data, toast, xml_escape, APP_ID};
 use crate::{
     error::{Code, FliqError, Result},
+    i18n::Translator,
     log,
 };
 use std::{
@@ -63,16 +64,26 @@ impl Drop for Dialog {
     }
 }
 
-const REQUEST: &str = r#"<toast duration="long"><visual><binding template="ToastGeneric"><text>fliQ</text><text>Video pack needed (~80 MB). Download?</text></binding></visual><actions><action content="Download" arguments="download"/><action content="Cancel" arguments="cancel"/></actions></toast>"#;
+fn request(question: &str, text: &Translator) -> WinResult<ToastNotification> {
+    let question = xml_escape(question);
+    let download = xml_escape(&text.text("notify-download"));
+    let cancel = xml_escape(&text.text("notify-cancel"));
+    toast(&format!(
+        r#"<toast duration="long"><visual><binding template="ToastGeneric"><text>fliQ</text><text>{question}</text></binding></visual><actions><action content="{download}" arguments="download"/><action content="{cancel}" arguments="cancel"/></actions></toast>"#
+    ))
+}
 
-pub(crate) fn download_consent(label: &str) -> Result<bool> {
-    let xml = REQUEST.replace("Video pack needed (~80 MB)", label);
-    let prompt = toast(&xml).and_then(Dialog::show).map_err(|e| {
-        FliqError::media(
+pub(crate) fn download_consent(label: &str, text: &Translator) -> Result<bool> {
+    let question = format!("{label}. {}", text.text("notify-ask"));
+    let prompt =
+        request(&question, text)
+            .and_then(Dialog::show)
+            .map_err(|e| {
+                FliqError::media(
             Code::ConsentNeeded,
             format!("Cannot ask for download permission ({e}). Run fliq convert from a terminal."),
         )
-    })?;
+            })?;
     Ok(prompt
         .events
         .recv_timeout(Duration::from_secs(90))
@@ -84,14 +95,13 @@ pub(crate) struct MediaProgress {
     percent: usize,
 }
 
-fn progress_item(name: &str) -> WinResult<ToastNotification> {
+fn progress_item(name: &str, text: &Translator) -> WinResult<ToastNotification> {
     static ID: AtomicU32 = AtomicU32::new(0);
-    let name = name
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
+    let name = xml_escape(name);
+    let status = xml_escape(&text.text("notify-converting"));
+    let cancel = xml_escape(&text.text("notify-cancel"));
     let xml = format!(
-        r#"<toast><visual><binding template="ToastGeneric"><text>fliQ</text><text>{name}</text><progress status="Converting" value="{{fraction}}" valueStringOverride="{{count}}"/></binding></visual><actions><action content="Cancel" arguments="cancel"/></actions><audio silent="true"/></toast>"#
+        r#"<toast><visual><binding template="ToastGeneric"><text>fliQ</text><text>{name}</text><progress status="{status}" value="{{fraction}}" valueStringOverride="{{count}}"/></binding></visual><actions><action content="{cancel}" arguments="cancel"/></actions><audio silent="true"/></toast>"#
     );
     let item = toast(&xml)?;
     item.SetTag(&HSTRING::from(format!(
@@ -104,7 +114,7 @@ fn progress_item(name: &str) -> WinResult<ToastNotification> {
 impl MediaProgress {
     pub(crate) fn new(name: &str, enabled: bool) -> Self {
         let dialog = if enabled {
-            progress_item(name)
+            progress_item(name, &Translator::current())
                 .and_then(Dialog::show)
                 .map_err(|e| log::report(&format!("Video progress unavailable: {e}")))
                 .ok()
@@ -135,11 +145,17 @@ mod tests {
     use super::*;
     #[test]
     fn buttons_and_escaped_filename() -> WinResult<()> {
-        let prompt = toast(REQUEST)?.Content()?.GetXml()?.to_string_lossy();
-        assert!(prompt.contains("Download?") && prompt.contains("download"));
-        let item = progress_item("A & B.mp4")?;
-        let xml = item.Content()?.GetXml()?.to_string_lossy();
-        assert!(xml.contains("Cancel") && xml.contains("A &amp; B"));
+        for (locale, download, cancel) in [("en", "Download", "Cancel"), ("tr", "İndir", "İptal")]
+        {
+            let text = Translator::new(locale);
+            let prompt = request("Ready?", &text)?.Content()?.GetXml()?;
+            let prompt = prompt.to_string_lossy();
+            // The answer is read from the argument, so it stays the same.
+            assert!(prompt.contains(download) && prompt.contains("arguments=\"download\""));
+            let item = progress_item("A & B.mp4", &text)?;
+            let xml = item.Content()?.GetXml()?.to_string_lossy();
+            assert!(xml.contains(cancel) && xml.contains("A &amp; B"));
+        }
         Ok(())
     }
 }

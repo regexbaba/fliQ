@@ -1,5 +1,5 @@
 use crate::{
-    error::{Code, FliqError, Result},
+    error::{FliqError, Result},
     formats::Format,
 };
 use std::{
@@ -70,7 +70,10 @@ pub(crate) fn write_media_variant(
         |temp| {
             encode(temp.path())?;
             if temp.as_file().metadata()?.len() == 0 {
-                return Err(FliqError::media(Code::MediaEmpty, "Empty media output"));
+                return Err(FliqError::media(
+                    crate::error::Code::MediaEmpty,
+                    "Empty media output",
+                ));
             }
             Ok(())
         },

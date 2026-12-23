@@ -1,3 +1,3 @@
-fn main() -> anyhow::Result<std::process::ExitCode> {
-    Ok(fliq::run(std::env::args_os())?)
+fn main() -> std::process::ExitCode {
+    fliq::run_console(std::env::args_os())
 }

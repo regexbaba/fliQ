@@ -158,3 +158,71 @@ ui-profile-height = Maks. yükseklik (px)
 ui-profile-quality = Kalite (%)
 ui-profile-remove = Kaldır
 ui-profile-error = Benzersiz profil adları, 1–65535 arası boyut ve 1–100 arası kalite girin.
+
+# Error messages. Causes without a line here use the titles in assets/errors.json
+error-install = { $tool } gerekli. { $url } adresinden kurup yeniden deneyin.
+error-operation = Bu dönüştürme veya işlem { $format } dosyalarında kullanılamıyor
+error-start = { $tool } başlatılamadı
+error-timeout = { $tool } 120 saniyelik süre sınırını aştı
+
+# Reasons for skipping a file
+skip-format = zaten { $format }
+skip-optimised = zaten yeterince küçük
+skip-dimensions = zaten istenen boyutlar içinde
+skip-size = zaten boyut sınırının altında
+skip-clean = zaten temiz
+skip-reduction = daha küçük bir sonuç elde edilemedi
+skip-video = zaten video sınırının altında
+skip-pages = değişen sayfa yok
+skip-combined = zaten birleştirilmiş
+skip-audio = ses yok
+
+# Command line
+cli-warning = uyarı
+cli-still = hareketli görsel, yalnızca ilk karesi dönüştürüldü
+cli-signature = dosya imzası tanınmadı, uzantısına göre { $format } kabul edildi
+cli-combined = Birleştirildi: { $path }
+cli-remuxed = yeniden kodlanmadı (kayıpsız)
+cli-help = Hata kodlarının açıklamaları: { $url }
+cli-registered = { $count } uzantı kaydedildi.
+cli-unregistered = { $count } uzantının kaydı kaldırıldı.
+cli-download = İndirilsin mi? [e/H]
+
+# Windows notifications
+animation-note = { $count } hareketli dosyanın yalnızca ilk karesi alındı
+tool-ffmpeg = Video paketi gerekiyor (yaklaşık 80 MB)
+tool-pdfium = PDF aracı gerekiyor (yaklaşık 4 MB)
+notify-ask = İndirilsin mi?
+notify-download = İndir
+notify-cancel = İptal
+notify-open = Klasörü aç
+notify-install = { $tool } gerekli. Kurduktan sonra yeniden deneyin.
+notify-converting = Dönüştürülüyor
+notify-converting-files = Dosyalar dönüştürülüyor
+notify-files = { $count } dosya
+notify-work = { $kind ->
+    [format] { $format } biçimine dönüştürüldü
+    [converted] dönüştürüldü
+    [compressed] sıkıştırıldı
+    [resized] boyutlandırıldı
+    [cleaned] temizlendi
+    [split] bölündü
+    [pages] işlendi (sayfalar çıkarıldı)
+    [combined] PDF olarak birleştirildi
+    [audio] MP3 olarak ayıklandı
+   *[processed] işlendi
+}
+notify-part = { $kind ->
+    [format] dönüştürüldü
+    [converted] dönüştürüldü
+    [compressed] sıkıştırıldı
+    [resized] boyutlandırıldı
+    [cleaned] temizlendi
+    [split] bölündü
+    [combined] PDF olarak birleştirildi
+    [audio] MP3 olarak ayıklandı
+   *[processed] işlendi
+}
+notify-failed = { $count } başarısız
+notify-skipped = { $count } atlandı
+notify-remuxed = { $count } dosya yeniden kodlanmadı (kayıpsız)

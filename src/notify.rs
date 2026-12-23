@@ -3,6 +3,7 @@ mod media;
 use crate::{
     convert::{animation, Action, Operation, RunOutput},
     error::{Code, FliqError, Result},
+    i18n::Translator,
     log,
     queue::Task,
 };
@@ -114,22 +115,23 @@ fn progress_data(done: usize, total: usize) -> WinResult<NotificationData> {
     Ok(data)
 }
 
-fn progress_toast(data: &NotificationData) -> WinResult<ToastNotification> {
+fn progress_toast(data: &NotificationData, text: &Translator) -> WinResult<ToastNotification> {
     // Bind both values so UpdateWithTag changes the existing toast in place.
-    let item = toast(
-        r#"<toast><visual><binding template="ToastGeneric"><text>fliQ</text><progress status="Converting files" value="{fraction}" valueStringOverride="{count}"/></binding></visual><audio silent="true"/></toast>"#,
-    )?;
+    let status = xml_escape(&text.text("notify-converting-files"));
+    let item = toast(&format!(
+        r#"<toast><visual><binding template="ToastGeneric"><text>fliQ</text><progress status="{status}" value="{{fraction}}" valueStringOverride="{{count}}"/></binding></visual><audio silent="true"/></toast>"#
+    ))?;
     item.SetTag(&PROGRESS_TAG.into())?;
     item.SetData(data)?;
     Ok(item)
 }
 
-fn progress(done: usize, total: usize) -> WinResult<()> {
+fn progress(done: usize, total: usize, text: &Translator) -> WinResult<()> {
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(&APP_ID.into())?;
     let tag = HSTRING::from(PROGRESS_TAG);
     let data = progress_data(done, total)?;
     if done == 0 {
-        notifier.Show(&progress_toast(&data)?)?;
+        notifier.Show(&progress_toast(&data, text)?)?;
     } else if notifier.UpdateWithTag(&data, &tag)? != NotificationUpdateResult::Succeeded {
         return Err(windows::core::Error::new(
             windows::core::HRESULT(0x80004005u32 as i32),
@@ -154,23 +156,29 @@ fn xml_escape(text: &str) -> String {
     out
 }
 
-fn missing_tool_toast(name: &str, url: &str) -> WinResult<ToastNotification> {
-    let name = xml_escape(name);
+fn missing_tool_toast(name: &str, url: &str, text: &Translator) -> WinResult<ToastNotification> {
+    let message = xml_escape(&text.fill("notify-install", &[("tool", name.into())]));
+    let button = xml_escape(&text.text("notify-download"));
     let url = xml_escape(url);
     toast(&format!(
-        r#"<toast><visual><binding template="ToastGeneric"><text>fliQ</text><text>Install {name} and retry the conversion.</text></binding></visual><actions><action content="Download" activationType="protocol" arguments="{url}"/></actions></toast>"#
+        r#"<toast><visual><binding template="ToastGeneric"><text>fliQ</text><text>{message}</text></binding></visual><actions><action content="{button}" activationType="protocol" arguments="{url}"/></actions></toast>"#
     ))
 }
 
-fn action_toast(message: &str, uri: &str) -> WinResult<ToastNotification> {
+fn action_toast(message: &str, uri: &str, text: &Translator) -> WinResult<ToastNotification> {
     // Tauri's foreground callbacks cannot survive the three-second idle exit.
-    // Only generated counts, format names and alphanumeric tokens enter XML.
+    let message = xml_escape(message);
+    let button = xml_escape(&text.text("notify-open"));
     toast(&format!(
-        r#"<toast><visual><binding template="ToastGeneric"><text>fliQ</text><text>{message}</text></binding></visual><actions><action content="Open folder" activationType="protocol" arguments="{uri}"/></actions></toast>"#
+        r#"<toast><visual><binding template="ToastGeneric"><text>fliQ</text><text>{message}</text></binding></visual><actions><action content="{button}" activationType="protocol" arguments="{uri}"/></actions></toast>"#
     ))
 }
 
-fn summary(message: &str, output: Option<&Path>) -> std::result::Result<(), String> {
+fn summary(
+    message: &str,
+    output: Option<&Path>,
+    text: &Translator,
+) -> std::result::Result<(), String> {
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(&APP_ID.into())
         .map_err(|e| e.to_string())?;
     if notifier.Setting().map_err(|e| e.to_string())? != NotificationSetting::Enabled {
@@ -180,10 +188,10 @@ fn summary(message: &str, output: Option<&Path>) -> std::result::Result<(), Stri
         let uri = action_dir()
             .and_then(|dir| save_action(&dir, output))
             .map_err(|e| e.to_string())?;
-        let result = action_toast(message, &uri).and_then(|item| notifier.Show(&item));
+        let result = action_toast(message, &uri, text).and_then(|item| notifier.Show(&item));
         match result {
             Ok(()) => return Ok(()),
-            Err(error) => log::report(&format!("{message} (folder action unavailable: {error})")),
+            Err(error) => log::report(&format!("Folder action unavailable: {error}")),
         }
     }
     Toast::new(APP_ID)
@@ -209,17 +217,19 @@ pub(crate) struct Batch {
     progress: bool,
     enabled: bool,
     last_update: Option<Instant>,
+    text: Translator,
 }
 
 impl Batch {
-    pub fn new(total: usize, enabled: bool) -> Self {
+    pub fn new(total: usize, enabled: bool, locale: &str) -> Self {
         let mut batch = Self {
             total,
             enabled,
+            text: Translator::new(locale),
             ..Self::default()
         };
         if enabled && total > 20 && env::var_os("FLIQ_TEST_SESSION").is_none() {
-            match progress(0, total) {
+            match progress(0, total, &batch.text) {
                 Ok(()) => batch.progress = true,
                 Err(err) => log::report(&format!("Progress unavailable: {err}")),
             }
@@ -255,7 +265,7 @@ impl Batch {
                     std::io::stdout(),
                     "✓ {}: {}",
                     out.display(),
-                    task.to.skip_reason()
+                    task.to.skip_reason(&self.text)
                 );
             }
             Ok(out) => {
@@ -289,7 +299,7 @@ impl Batch {
                     .last_update
                     .is_none_or(|t| t.elapsed() >= Duration::from_millis(150)))
         {
-            if let Err(e) = progress(self.done, self.total) {
+            if let Err(e) = progress(self.done, self.total, &self.text) {
                 self.progress = false;
                 log::report(&e.to_string());
             }
@@ -297,59 +307,66 @@ impl Batch {
         }
     }
 
-    fn counts(&self) -> String {
+    fn counts(&self, text: &Translator) -> String {
+        let number = |key, count: usize| text.fill(key, &[("count", count.into())]);
         let succeeded = self.done - self.failed - self.skipped;
-        let (count, verb, suffix) = match self.first.as_ref().map(|entry| entry.2) {
-            _ if self.mixed => (succeeded, "processed", String::new()),
-            Some(Operation::Action(Action::CompressVideo | Action::FitVideo)) => {
-                (succeeded, "compressed", String::new())
+        let mut count = succeeded;
+        let mut format = String::new();
+        let kind = match self.first.as_ref().map(|entry| entry.2) {
+            _ if self.mixed => "processed",
+            Some(Operation::Convert(to)) => {
+                format = to.extension().to_ascii_uppercase();
+                "format"
             }
-            Some(Operation::Action(Action::SplitPdf)) => (succeeded, "split", String::new()),
-            Some(Operation::Action(Action::ExtractPages)) => {
-                (succeeded, "processed", String::from(" (pages extracted)"))
-            }
-            Some(Operation::Action(Action::Combine | Action::MergePdf)) => {
-                (self.combined, "combined into PDF", String::new())
-            }
-            Some(Operation::Action(Action::Extract)) => {
-                (succeeded, "extracted to MP3", String::new())
-            }
-            Some(Operation::Action(Action::Profile)) => (succeeded, "converted", String::new()),
-            Some(Operation::Action(Action::Resize)) => (succeeded, "resized", String::new()),
-            Some(Operation::Action(Action::FitSize)) => (succeeded, "compressed", String::new()),
-            Some(Operation::Action(Action::Strip)) => (succeeded, "cleaned", String::new()),
-            Some(Operation::Action(Action::Compress)) => (succeeded, "compressed", String::new()),
-            Some(Operation::Convert(to)) => (
-                succeeded,
-                "converted",
-                format!(" to {}", to.extension().to_ascii_uppercase()),
-            ),
-            None => (succeeded, "processed", String::new()),
+            Some(Operation::Action(action)) => match action {
+                Action::Compress | Action::FitSize | Action::CompressVideo | Action::FitVideo => {
+                    "compressed"
+                }
+                Action::Combine | Action::MergePdf => {
+                    count = self.combined;
+                    "combined"
+                }
+                Action::SplitPdf => "split",
+                Action::ExtractPages => "pages",
+                Action::Extract => "audio",
+                Action::Profile => "converted",
+                Action::Resize => "resized",
+                Action::Strip => "cleaned",
+            },
+            None => "processed",
         };
+        let args = [("kind", kind.into()), ("format", format.into())];
+        if self.failed == 0 && self.skipped == 0 {
+            let files = number("notify-files", count);
+            return format!("{files} {}", text.fill("notify-work", &args));
+        }
+        let part = text.fill("notify-part", &args);
+        let failed = number("notify-failed", self.failed);
+        let mut message = format!("{count} {part}, {failed}");
         // One shared reason fits here. The Operation center lists the rest.
-        let failed = match self.codes.as_slice() {
-            [code] => format!("{} failed ({code})", self.failed),
-            _ => format!("{} failed", self.failed),
-        };
+        if let [code] = self.codes.as_slice() {
+            message.push_str(&format!(" ({code})"));
+        }
         if self.skipped > 0 {
-            return format!("{count} {verb}, {failed}, {} skipped", self.skipped);
+            let skipped = number("notify-skipped", self.skipped);
+            message.push_str(&format!(", {skipped}"));
         }
-        if self.failed > 0 {
-            return format!("{count} {verb}, {failed}");
-        }
-        format!(
-            "{count} {} {verb}{suffix}",
-            if count == 1 { "file" } else { "files" }
-        )
+        message
     }
 
     fn message(&self) -> String {
-        let mut message = self.counts();
+        self.message_in(&self.text)
+    }
+
+    fn message_in(&self, text: &Translator) -> String {
+        let number = |key, count: usize| text.fill(key, &[("count", count.into())]);
+        let mut message = self.counts(text);
         if self.remuxed > 0 {
-            message.push_str(&format!(". {} remuxed (lossless)", self.remuxed));
+            let remuxed = number("notify-remuxed", self.remuxed);
+            message.push_str(&format!(". {remuxed}"));
         }
         if self.stills > 0 {
-            message.push_str(&format!(". {}", animation::note(self.stills)));
+            message.push_str(&format!(". {}", animation::note(self.stills, text)));
         }
         message
     }
@@ -363,11 +380,11 @@ impl Batch {
             for (name, url) in &self.missing {
                 log::report(&format!("Install {name} from {url} and retry."));
             }
-            log::report(&message);
+            log::report(&self.message_in(&Translator::default()));
             return;
         }
         for (name, url) in &self.missing {
-            if let Err(e) = missing_tool_toast(name, url).and_then(|item| {
+            if let Err(e) = missing_tool_toast(name, url, &self.text).and_then(|item| {
                 ToastNotificationManager::CreateToastNotifierWithId(&APP_ID.into())?.Show(&item)
             }) {
                 log::report(&format!("Install {name} from {url}: {e}"));
@@ -388,7 +405,9 @@ impl Batch {
         if let Err(e) = summary(
             &message,
             self.first.as_ref().map(|(_, path, _)| path.as_path()),
+            &self.text,
         ) {
+            let message = self.message_in(&Translator::default());
             log::report(&format!("{message} (toast failed: {e})"));
         }
     }
@@ -419,9 +438,13 @@ mod tests {
             data.Values()?.Lookup(&"fraction".into())?.to_string_lossy(),
             "0.5"
         );
-        let item = progress_toast(&data)?;
+        let item = progress_toast(&data, &Translator::default())?;
         assert_eq!(item.Tag()?.to_string_lossy(), PROGRESS_TAG);
-        let summary = action_toast("50 files converted to PNG", "fliq-open:example")?;
+        let summary = action_toast(
+            "50 files converted to PNG",
+            "fliq-open:example",
+            &Translator::default(),
+        )?;
         let xml = summary.Content()?.GetXml()?.to_string_lossy();
         assert!(xml.contains("Open folder") && xml.contains("fliq-open:example"));
         Ok(())
@@ -443,7 +466,7 @@ mod tests {
     }
     #[test]
     fn remux_summary_marks_only_copied_streams() {
-        let mut batch = Batch::new(2, true);
+        let mut batch = Batch::new(2, true, "en");
         let task = Task {
             group: vec![],
             file: "clip.mkv".into(),
@@ -466,7 +489,7 @@ mod tests {
     }
     #[test]
     fn summary_counts_and_first_input_order() {
-        let mut batch = Batch::new(2, true);
+        let mut batch = Batch::new(2, true, "en");
         let task = Task {
             group: vec![],
             file: "input.webp".into(),
@@ -484,7 +507,7 @@ mod tests {
 
     #[test]
     fn summary_names_a_code_only_when_every_failure_shares_it() {
-        let mut batch = Batch::new(3, false);
+        let mut batch = Batch::new(3, false, "en");
         let task = Task {
             group: vec![],
             file: "input.webp".into(),
@@ -500,7 +523,7 @@ mod tests {
 
     #[test]
     fn summary_reports_animations_that_became_still_images() {
-        let mut batch = Batch::new(3, true);
+        let mut batch = Batch::new(3, true, "en");
         let task = Task {
             group: vec![],
             file: "loop.gif".into(),
@@ -540,7 +563,7 @@ mod tests {
                 "https://apps.microsoft.com/detail/9pmmsr1cgpwg",
             ),
         ] {
-            let item = missing_tool_toast(name, url)?;
+            let item = missing_tool_toast(name, url, &Translator::default())?;
             let xml = item.Content()?.GetXml()?.to_string_lossy();
             assert!(xml.contains(name), "{xml}");
             assert!(xml.contains("Download"), "{xml}");
@@ -553,6 +576,7 @@ mod tests {
         let escaped = missing_tool_toast(
             r#"Tool & <Helper> "v1" 'x'"#,
             "https://example.com/?a=1&b=2",
+            &Translator::default(),
         )?;
         let xml = escaped.Content()?.GetXml()?.to_string_lossy();
         assert!(xml.contains("Tool &amp; &lt;Helper"), "{xml}");
@@ -562,7 +586,7 @@ mod tests {
 
     #[test]
     fn combine_summary_counts_grouped_files() {
-        let mut batch = Batch::new(1, true);
+        let mut batch = Batch::new(1, true, "en");
         let task = Task {
             group: vec!["a.png".into(), "b.jpg".into(), "c.svg".into()],
             file: "a.png".into(),
@@ -572,5 +596,49 @@ mod tests {
         batch.record(0, &task, Ok(done("a.pdf")));
         assert!(batch.complete());
         assert_eq!(batch.message(), "3 files combined into PDF");
+    }
+
+    #[test]
+    fn toasts_and_summaries_follow_the_language() -> WinResult<()> {
+        let tr = Translator::new("tr");
+        let xml = |item: ToastNotification| -> WinResult<String> {
+            Ok(item.Content()?.GetXml()?.to_string_lossy())
+        };
+        let open = xml(action_toast("a & b", "fliq-open:example", &tr)?)?;
+        assert!(open.contains("Klasörü aç") && open.contains("a &amp; b"));
+        let tool = xml(missing_tool_toast("Pandoc", "https://pandoc.org", &tr)?)?;
+        assert!(tool.contains("Pandoc gerekli.") && tool.contains("İndir"));
+        let progress = xml(progress_toast(&progress_data(0, 25)?, &tr)?)?;
+        assert!(progress.contains("Dosyalar dönüştürülüyor") && progress.contains("{count}"));
+
+        let task = |to| Task {
+            group: vec![],
+            file: "input.webp".into(),
+            to,
+            opts: Default::default(),
+        };
+        let png = task(Operation::Convert(crate::formats::Format::Png));
+        let mut batch = Batch::new(3, false, "tr");
+        batch.record(0, &png, Ok(done("a.png")));
+        assert_eq!(batch.message(), "1 dosya PNG biçimine dönüştürüldü");
+        batch.record(1, &png, Err(FliqError::EmptyFile));
+        assert_eq!(batch.message(), "1 dönüştürüldü, 1 başarısız (FQ-203)");
+        batch.record(2, &png, Ok(done("input.webp")));
+        assert_eq!(
+            batch.message(),
+            "1 dönüştürüldü, 1 başarısız (FQ-203), 1 atlandı"
+        );
+
+        let mut batch = Batch::new(1, false, "tr");
+        let still = RunOutput {
+            stills: 1,
+            ..done("a.jpg")
+        };
+        batch.record(0, &task(Operation::Action(Action::Resize)), Ok(still));
+        assert_eq!(
+            batch.message(),
+            "1 dosya boyutlandırıldı. 1 hareketli dosyanın yalnızca ilk karesi alındı"
+        );
+        Ok(())
     }
 }

@@ -269,10 +269,12 @@ pub fn detect(path: &Path) -> Result<Format> {
         .ok_or(FliqError::UnsupportedFormat)?;
     // Plain-text formats have no signature, so only binary fallbacks warn.
     if !matches!(format, Format::Csv | Format::Md) {
+        let text = crate::i18n::Translator::current();
         eprintln!(
-            "warning: {}: unknown signature, assuming {} from the extension",
+            "{}: {}: {}",
+            text.text("cli-warning"),
             path.display(),
-            format.display_name()
+            text.fill("cli-signature", &[("format", format.display_name().into())])
         );
     }
     Ok(format)

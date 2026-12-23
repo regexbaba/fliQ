@@ -3,7 +3,10 @@
 //! Frames are counted from the container without decoding pixels, and counting
 //! stops at the second one. The picture has already been decoded at that point,
 //! so a container that ends early only means that no second frame was found.
-use crate::formats::{detect, Format};
+use crate::{
+    formats::{detect, Format},
+    i18n::Translator,
+};
 use std::{
     fs::File,
     io::{self, BufReader, Read, Seek},
@@ -19,12 +22,8 @@ pub(crate) fn count(files: &[PathBuf]) -> usize {
 }
 
 /// Tells the user what the output lost.
-pub(crate) fn note(stills: usize) -> String {
-    if stills == 1 {
-        "1 animated file kept only its first frame".into()
-    } else {
-        format!("{stills} animated files kept only their first frame")
-    }
+pub(crate) fn note(stills: usize, text: &Translator) -> String {
+    text.fill("animation-note", &[("count", stills.into())])
 }
 
 pub(super) fn is_animated(path: &Path, format: Format) -> bool {

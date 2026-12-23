@@ -213,6 +213,8 @@ The console runs its own parallel conversions without the Explorer queue. It rep
 
 Each failure ends with a code that names its cause, such as `FQ-103` for a file that another program keeps open. The [error code page](https://fliqconvert.vercel.app/en/errors) explains every code and how to fix it. In the Operation center, the code beside a failed file opens its explanation. A notification shows the code when all failures in the batch share it. The list is kept in `assets/errors.json`.
 
+Messages follow the language setting. The log and `--help` stay in English. Text from Windows, FFmpeg or another tool is shown as received.
+
 ## Image profiles
 
 Select one or more static JPEG, PNG or WebP files in Windows Explorer and choose a profile under fliQ. Each profile applies orientation, fits the image without cropping or enlarging, and writes a new copy without the original metadata. JPEG uses a white background for transparency. Existing files are preserved.
@@ -318,7 +320,7 @@ Unknown keys are ignored. Invalid settings fall back to defaults and are logged.
 - **Adaptive ordering** counts successful conversions by detected source format and requested target. Skipped files, failed jobs and actions such as compression do not count. After five conversions from one source, the most-used enabled target moves to the front. Ties follow the configured order. Set `adaptive_ordering = false` to stop counting and use your configured order. Re-register after changing settings to apply them to static menus.
 - CLI and Explorer workers serialize updates and history resets using `usage.lock` beside `usage.json`. The empty lock file remains after a reset. Counts stay on this machine.
 - Changes in the winning target and history resets refresh existing menus from this installation. Running a conversion never registers a new menu. Classic Explorer reorders existing verbs for each extension, including aliases. The modern menu reads the counts directly. Finder and Linux share commands across extensions, so promoted targets share priority there. KDE uses the action list order. Finder, Nemo and Nautilus use numbered names for promoted commands, subject to the file manager’s sorting preferences.
-- **Localization (`fluent-bundle`)**: Menus and the Settings UI ship with English (`en`) and Turkish (`tr`) Fluent translations. Localized menu labels are applied when running `fliq register` and loaded dynamically by the Windows 11 Explorer shell extension.
+- **Localization (`fluent-bundle`)**: Menus, the Settings UI, Windows notifications and CLI messages ship with English (`en`) and Turkish (`tr`) Fluent translations. Localized menu labels are applied when running `fliq register` and loaded dynamically by the Windows 11 Explorer shell extension.
 
 ## macOS and Linux (development build)
 
