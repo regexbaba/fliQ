@@ -136,6 +136,7 @@ impl Format {
     }
 
     /// The format that the file name promises, without reading the file.
+    #[cfg(windows)]
     pub(crate) fn from_name(path: &std::path::Path) -> Option<Self> {
         Self::from_extension_str(&path.extension()?.to_string_lossy())
     }
