@@ -75,16 +75,28 @@ impl Preferences {
                 || time.saturating_sub(self.checked) >= INTERVAL)
     }
 
+    fn available_version(&self) -> Option<&str> {
+        let current = Version::parse(CURRENT).unwrap();
+        self.available
+            .as_deref()
+            .filter(|v| eligible(&current, &format!("v{v}")).is_some())
+    }
+
     fn state(self, time: u64, can_install: bool) -> State {
+        let available = self.available_version().map(str::to_owned);
         State {
             current: CURRENT,
             automatic: self.automatic,
             can_install,
             due: self.due(time),
-            available: self.available.filter(|v| {
-                eligible(&Version::parse(CURRENT).unwrap(), &format!("v{v}")).is_some()
-            }),
+            available,
         }
+    }
+
+    fn state_with(self, time: u64, is_installed: impl FnOnce() -> bool) -> State {
+        // Skip the PowerShell signature check unless an eligible update is stored.
+        let can_install = self.available_version().is_some() && is_installed();
+        self.state(time, can_install)
     }
 
     fn save(&self) -> Result<()> {
@@ -96,7 +108,7 @@ impl Preferences {
 }
 
 pub fn state() -> Result<State> {
-    Ok(read_prefs()?.state(now(), installed().is_ok()))
+    Ok(read_prefs()?.state_with(now(), || installed().is_ok()))
 }
 
 pub fn automatic(enabled: bool) -> Result<State> {
@@ -106,7 +118,7 @@ pub fn automatic(enabled: bool) -> Result<State> {
     let mut prefs = read_prefs()?;
     prefs.automatic = enabled;
     prefs.save()?;
-    Ok(prefs.state(now(), installed().is_ok()))
+    Ok(prefs.state_with(now(), || installed().is_ok()))
 }
 
 #[derive(Deserialize)]
@@ -433,6 +445,32 @@ mod tests {
             ]
         )
         .is_none());
+    }
+
+    #[test]
+    fn signature_check_runs_only_when_an_update_is_available() {
+        for available in [None, Some(CURRENT.into()), Some("not-a-version".into())] {
+            let state = Preferences {
+                available,
+                ..Preferences::default()
+            }
+            .state_with(0, || panic!("signature check must not run without an update"));
+            assert!(!state.can_install);
+            assert!(state.available.is_none());
+        }
+        let prefs = || Preferences {
+            available: Some("999.0.0".into()),
+            ..Preferences::default()
+        };
+        let mut checks = 0;
+        let state = prefs().state_with(0, || {
+            checks += 1;
+            true
+        });
+        assert_eq!(checks, 1);
+        assert!(state.can_install);
+        assert_eq!(state.available.as_deref(), Some("999.0.0"));
+        assert!(!prefs().state_with(0, || false).can_install);
     }
 
     #[test]

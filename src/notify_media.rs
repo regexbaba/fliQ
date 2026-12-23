@@ -101,7 +101,7 @@ pub(crate) fn download_consent(label: &str, text: &Translator) -> Result<bool> {
             .map_err(|e| {
                 FliqError::media(
             Code::ConsentNeeded,
-            format!("Cannot ask for download permission ({e}). Run fliq convert from a terminal."),
+            format!("Cannot ask for download permission ({e}). Install the tool from Optional tools in fliQ Settings."),
         )
             })?;
     Ok(events
