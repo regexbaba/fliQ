@@ -4,6 +4,16 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+## [0.3.0-beta.4] - 2026-12-23
+
+This Windows x64 beta has a new Settings window with five plain views, one Save button, a theme choice and a faster start. It opens converted files in File Explorer, uses an FFmpeg that is already on the computer, keeps the colours of photos and converts several large photos side by side.
+
+Install manually or extract the portable ZIP. This build is unsigned. SmartScreen may warn about the publisher. Check the download against SHA256SUMS.txt before running it. On Windows 11, press Shift+F10 for the classic menu.
+
+[Share beta feedback](https://github.com/regexbaba/fliQ/issues/new?template=beta_feedback.yml) · [Report a bug](https://github.com/regexbaba/fliQ/issues/new?template=bug_report.yml) · [Stable release](https://github.com/regexbaba/fliQ/releases/latest)
+
+Issues are public. Remove private paths and personal data before posting.
+
 ### Added
 
 - Converting, compressing, resizing or combining a JPEG that ends early, as after an interrupted download, now warns that part of the picture may be missing. The CLI and Windows notifications show it, and the history keeps it. Added tests for thumbnails, trailing data and files cut at different places.
@@ -42,6 +52,7 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 - Settings starts in English and dark on a new installation. A saved language stays. An installation without a theme setting becomes dark.
 - Settings uses the DM Sans and Sora fonts, which are included. Their licenses are in the third-party notices.
 - Settings opens faster. The window hands the saved settings and the history to the page, has the right background from the start and no longer shows another language or a white area first.
+- Prepared the Windows x64 beta.4 installer, portable archive, download links and bilingual release notes. Extended the update tests to cover the step from beta.3.
 
 ### Security
 

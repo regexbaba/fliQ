@@ -4887,7 +4887,7 @@ SOFTWARE.
 
 ## MIT License
 
-- fliq 0.3.0-beta.3
+- fliq 0.3.0-beta.4
 
 ~~~~text
 MIT License
@@ -4916,8 +4916,8 @@ SOFTWARE.
 
 ## MIT License
 
-- fliq-settings 0.3.0-beta.3
-- fliq-shell 0.3.0-beta.3
+- fliq-settings 0.3.0-beta.4
+- fliq-shell 0.3.0-beta.4
 - cargo_toml 1.0.1
 - dpi 0.1.2
 - fluent-langneg 0.13.1
