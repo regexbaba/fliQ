@@ -53,6 +53,7 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 - A retry that could not reach the conversion queue no longer uses up the failed files. They can be retried again.
 - After a declined or failed FFmpeg download, a later conversion in the same session asks again instead of repeating the old error. One answer still covers every file of a selection, now for PDF tools too.
 - The message for a blocked download question points to Optional tools in Settings instead of a terminal.
+- The title bar of Settings follows the chosen language instead of always reading "fliQ Settings". Added a check to the live Windows test.
 
 ## [0.3.0-beta.3] - 2026-12-23
 

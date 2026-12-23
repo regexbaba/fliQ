@@ -82,7 +82,7 @@ async function settings(options, check) {
     const page = context.pages()[0] || await context.waitForEvent("page", { timeout: 15000 });
     page.setDefaultTimeout(10000);
     await page.locator('.nav-link[aria-current="page"]').waitFor();
-    await check(page);
+    await check(page, app);
   } finally {
     try { await browser?.close(); } finally {
       if (app.exitCode === null && app.signalCode === null) {
@@ -92,6 +92,18 @@ async function settings(options, check) {
       }
     }
   }
+}
+
+// The title bar, which Windows also shows on the taskbar.
+async function windowTitle(app, expected) {
+  let title;
+  for (let i = 0; i < 10 && title !== expected; i++) {
+    if (i) await delay(200);
+    title = Buffer.from(execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      `[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((Get-Process -Id ${app.pid}).MainWindowTitle))`],
+      { encoding: "utf8", timeout: 10000, windowsHide: true }), "base64").toString("utf8");
+  }
+  assert.equal(title, expected);
 }
 
 const view = (page, name) => page.locator('a[href="#' + name + '"]').click();
@@ -228,8 +240,9 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
   const opts = profile(t);
   const config = join(opts.cwd, "fliQ", "config.toml");
   const row = (page, fmt) => page.locator('[data-target="' + fmt + '"]');
-  await settings(opts, async page => {
+  await settings(opts, async (page, app) => {
     const original = fs.readFileSync(config, "utf8");
+    await windowTitle(app, "fliQ Settings");
     await view(page, "tools");
     await page.locator('#dep-ffmpeg[data-status="missing"]').waitFor();
     await page.locator('#dep-pdfium[data-status="missing"]').waitFor();
@@ -261,6 +274,7 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
     await page.locator('html[lang="tr"]').waitFor();
     await view(page, "menu");
     assert.equal(await page.title(), "fliQ Ayarları");
+    await windowTitle(app, "fliQ Ayarları");
     assert.equal(fs.readFileSync(config, "utf8"), original);
     assert.equal(await page.locator("#dep-title").textContent(), "İsteğe bağlı araçlar");
     assert.equal(await page.locator("#dep-ffmpeg .dep-status").textContent(), "Kurulu değil");
@@ -285,8 +299,9 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
     await page.locator('[data-tone="success"]').waitFor({ state: "attached" });
     assert.match(fs.readFileSync(config, "utf8"), /jpeg_quality = 89/);
   });
-  await settings(opts, async page => {
+  await settings(opts, async (page, app) => {
     assert.equal(await page.title(), "fliQ Ayarları");
+    await windowTitle(app, "fliQ Ayarları");
     assert.equal(await page.locator("#heading-profiles").textContent(), "Görsel profilleri");
     assert.equal(await page.locator('.profile-row [name="name"]').inputValue(), "Özel & Küçük");
     assert.equal(await page.locator('.profile-row [name="width"]').inputValue(), "321");

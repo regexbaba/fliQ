@@ -293,14 +293,19 @@ fn main() {
         return;
     };
     if let Err(err) = tauri::Builder::default()
-        .setup(move |_app| {
+        .setup(move |app| {
+            // The page sets its title in the chosen language; the title bar follows.
+            let _window =
+                tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                    .on_document_title_changed(|window, title| {
+                        let _ = window.set_title(&title);
+                    })
+                    .build()?;
             #[cfg(windows)]
             {
                 use tauri::Manager;
-                if let Some(window) = _app.get_webview_window("main") {
-                    only.opened(window.hwnd()?.0 as isize);
-                }
-                _app.manage(std::sync::Mutex::new(only));
+                only.opened(_window.hwnd()?.0 as isize);
+                app.manage(std::sync::Mutex::new(only));
             }
             Ok(())
         })
