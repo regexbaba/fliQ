@@ -37,7 +37,7 @@
     const nextVer = el("span", "updates-version updates-next-version");
     const statusBanner = el("div", "updates-status", null, statusText, nextVer);
     const manualEl = el("p", "field-hint updates-manual");
-    const checkBtn = btn("btn btn-secondary btn-sm", "update-check");
+    const checkBtn = btn("btn btn-subtle btn-sm", "update-check");
     const installBtn = btn("btn btn-primary btn-sm", "update-install");
     const confirmBtn = btn("btn btn-primary btn-sm", "update-confirm");
     const cancelBtn = btn("btn btn-ghost btn-sm", "update-cancel");
@@ -45,8 +45,8 @@
     const releaseBtn = btn("btn btn-ghost btn-sm", "update-release");
 
     panel.replaceChildren(
-      el("div", "card-header updates-header", null, el("div", "card-title-group", null, heading), meta),
-      el("div", "card-rows", null,
+      el("div", "section-header updates-header", null, el("div", "section-title-group", null, heading), meta),
+      el("div", "setting-rows", null,
         el("div", "setting-row toggle-row", null,
           el("div", "toggle-copy", null, autoLabel, hintEl),
           el("label", "switch", null, autoInput, el("span", "switch-track", { "aria-hidden": "true" }))
@@ -91,7 +91,7 @@
         : status === "latest" || status === "launched" ? "success"
         : status === "available" ? "available" : "working";
       setVer(statusText, nextVer, status ? tr(status) : "", status === "available" ? available : "");
-      document.querySelector('a[href="#updates"]').classList.toggle("update-ready", !!available && status !== "launched");
+      document.querySelector('a[href="#tools"], a[href="#updates"]')?.classList.toggle("update-ready", !!available && status !== "launched");
       for (const c of controls) c.disabled = busy;
     };
     const runBusy = async (work) => {

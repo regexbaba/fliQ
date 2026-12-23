@@ -20,14 +20,17 @@
     "ui-down": "Move down",
     "ui-working": "Working…",
     "ui-title": "fliQ Settings",
-    "ui-subtitle": "Configure conversion quality, behavior, and context menu formats",
-    "ui-section-quality": "Quality & Performance",
+    "ui-subtitle": "Your files stay on this computer.",
+    "ui-section-quality": "Quality & size",
     "ui-jpeg-quality": "JPEG quality",
     "ui-webp-quality": "WebP quality",
     "ui-webp-lossless": "Lossless WebP",
-    "ui-nav-behavior": "General",
-    "ui-nav-quality": "Quality",
-    "ui-nav-formats": "Formats",
+    "ui-nav-operations": "Operations",
+    "ui-nav-conversion": "Conversion",
+    "ui-nav-menu": "Right-click menu",
+    "ui-nav-tools": "Tools and updates",
+    "ui-nav-general": "General",
+    "ui-advanced": "Advanced",
     "ui-update-title": "Updates",
     "ui-update-current": "Current version",
     "ui-update-auto": "Check automatically",
@@ -55,6 +58,13 @@
     "ui-activity-completed": "Completed",
     "ui-activity-failed": "Failed",
     "ui-activity-skipped": "Skipped",
+    "ui-activity-stills": "first frame only",
+    "ui-activity-still": "Only the first frame of animated files was kept.",
+    "ui-activity-help": "How to fix",
+    "ui-activity-help-failed": "Could not open the page. Visit fliqconvert.vercel.app/en/errors in your browser.",
+    "ui-activity-retry": "Retry failed files",
+    "ui-activity-retry-started": "Retrying. The new operation appears at the top.",
+    "ui-activity-retry-failed": "Could not start the retry. Refresh the list and try again.",
     "ui-activity-interrupted": "Interrupted",
     "ui-activity-undo": "Undo",
     "ui-activity-confirm": "Keep as .fliq-undo",
@@ -65,6 +75,7 @@
     "ui-activity-clear": "Clear history",
     "ui-activity-progress": "Progress",
     "ui-activity-hint": "Undo renames the output with a .fliq-undo extension in the same folder. Originals stay unchanged.",
+    "ui-activity-truncated": "Showing { $shown } of { $done } finished files. All failed files are listed.",
     "ui-dep-tools": "Optional tools",
     "ui-dep-refresh": "Check again",
     "ui-dep-ffmpeg": "Video and audio conversion, video compression",
@@ -75,24 +86,29 @@
     "ui-dep-repair": "Check folder permissions and move the damaged folder aside, then check again.",
     "ui-dep-location": "Installation folder",
     "ui-dep-install": "Install",
+    "ui-dep-install-ffmpeg": "Install (~80 MB)",
+    "ui-dep-install-pdfium": "Install (~4 MB)",
+    "ui-dep-stage-download": "Downloading",
+    "ui-dep-stage-verify": "Verifying",
+    "ui-dep-stage-unpack": "Unpacking",
     "ui-dep-checking": "Checking local files…",
-    "ui-dep-installing": "Approve the Windows notification to start the download. Please wait while the tool installs.",
+    "ui-dep-installing": "Installing…",
     "ui-dep-cancelled": "Installation cancelled.",
-    "ui-dep-failed": "Installation failed. Check Windows notifications, network access and folder permissions, then try again.",
+    "ui-dep-failed": "Installation failed. Check your network connection and folder permissions, then try again.",
     "ui-dep-unavailable": "Could not check local files. Try again.",
     "ui-media-tools": "Video & PDF",
     "ui-video-quality": "Video quality",
     "ui-small": "Small file",
     "ui-balanced": "Balanced",
     "ui-high": "High quality",
-    "ui-video-kb": "Video limit (KB)",
-    "ui-video-hint": "25,000 KB = 25 MB",
+    "ui-video-kb": "Video size limit",
+    "ui-video-hint": "Accepts KB or MB, e.g. 25 MB.",
     "ui-pdf-pages": "PDF pages to extract",
     "ui-pdf-hint": "Example 1,3-5. Numbering starts at 1.",
     "ui-invalid-pages": "Enter page numbers or ascending ranges, e.g. 1,3-5.",
-    "ui-invalid-video": "Enter a video limit between 1 and 10000000 KB.",
+    "ui-invalid-video": "Enter a video size limit from 1 KB to 10000 MB.",
     "ui-profiles": "Image profiles",
-    "ui-profile-hint": "Static JPEG, PNG and WebP. Saves a new copy without metadata. Re-register to update the classic Windows menu.",
+    "ui-profile-hint": "Static JPEG, PNG and WebP. Saves a new copy without metadata.",
     "ui-profile-web": "Web · WebP · max width 1920 px · 80%",
     "ui-profile-email": "Email · JPEG · 1280 × 1280 · 75%",
     "ui-profile-social": "Social media · JPEG · 1080 × 1350 · 85%",
@@ -106,32 +122,41 @@
     "ui-profile-error": "Use unique profile names, dimensions from 1 to 65535 and quality from 1 to 100.",
     "ui-resize": "Resize",
     "ui-resize-hint": "Maximum width × height in pixels, or 1–100%. Never enlarges.",
-    "ui-target-kb": "File size limit (KB)",
-    "ui-target-hint": "1,000 KB = 1 MB. May reduce resolution.",
-    "ui-invalid-size": "Enter 1–100% or a box up to 65535x65535, and 1–1000000 KB.",
+    "ui-target-kb": "Image size limit",
+    "ui-target-hint": "Accepts KB or MB, e.g. 500 KB or 1.5 MB. May reduce resolution.",
+    "ui-invalid-size": "Enter 1–100% or dimensions up to 65535×65535, and a size limit from 1 KB to 1000 MB.",
     "ui-compress-jpeg-quality": "Compress JPEG quality",
     "ui-performance-mode": "Resource usage",
     "ui-mode-eco": "Eco",
     "ui-mode-balanced": "Balanced",
     "ui-mode-performance": "Performance",
-    "ui-mode-hint": "Controls concurrency and video threads. Performance tries GPU encoding first for video compression.",
-    "ui-max-threads": "Max threads",
-    "ui-max-threads-hint": "0 lets the resource profile choose the limit",
-    "ui-section-behavior": "Behavior & Language",
+    "ui-mode-hint": "Controls how much of your computer fliQ uses at once. Performance tries GPU encoding first for video compression.",
+    "ui-max-threads": "Max threads (0 = auto)",
+    "ui-max-threads-hint": "0 lets the resource usage setting choose.",
+    "ui-section-behavior": "General",
     "ui-notifications": "Desktop notifications",
-    "ui-adaptive-ordering": "Adaptive ordering",
-    "ui-adaptive-hint": "Sort menu targets by your local conversion frequency",
+    "ui-adaptive-ordering": "Put frequent formats first",
+    "ui-adaptive-hint": "Moves your most used format to the top after 5 conversions on this computer.",
     "ui-clear-usage": "Reset usage history",
+    "ui-clear-usage-hint": "Clears the local counts used for automatic ordering.",
+    "ui-menu-repair": "Install or repair the menu",
+    "ui-menu-repair-hint": "Saving updates the right-click menu automatically. Use this if fliQ is missing from Explorer.",
     "ui-language": "Language",
-    "ui-section-formats": "Context Menu Formats",
-    "ui-formats-hint": "Enable targets and drag rows to set their menu order per extension",
+    "ui-section-formats": "Formats & order",
+    "ui-formats-hint": "Choose an extension, pick which targets appear, and drag to reorder.",
     "ui-reset-extension": "Reset order",
     "ui-uses-label": "uses",
-    "ui-save": "Save settings",
+    "ui-save": "Save",
+    "ui-unsaved": "Unsaved changes",
     "ui-reregister": "Re-register menu",
     "ui-saved": "Settings saved.",
-    "ui-reregistered": "Context menu re-registered.",
-    "ui-usage-cleared": "Usage history cleared."
+    "ui-saved-menu-updated": "Settings saved and right-click menu updated.",
+    "ui-saved-menu-unchanged": "Settings saved. Right-click menu needed no changes.",
+    "ui-saved-menu-none": "Settings saved. Right-click menu is not installed.",
+    "ui-saved-menu-failed": "Settings saved, but the right-click menu could not be updated.",
+    "ui-try-again": "Try again",
+    "ui-reregistered": "Context menu updated",
+    "ui-usage-cleared": "Local usage history cleared"
   };
 
   const EXTENSION_GROUPS = [
@@ -141,10 +166,26 @@
     { id: "documents", exts: ["md", "docx", "odt", "pptx", "xlsx", "pdf", "csv"] }
   ];
 
-  const PLATFORM_LABELS = {
-    windows: "WINDOWS",
-    macos: "MACOS",
-    linux: "LINUX"
+  const HASH_ROUTES = {
+    activity: { view: "operations", targetId: "activity" },
+    operations: { view: "operations", targetId: "activity" },
+    "view-operations": { view: "operations", targetId: "activity" },
+    conversion: { view: "conversion" },
+    "view-conversion": { view: "conversion" },
+    "section-quality": { view: "conversion", targetId: "section-quality" },
+    "section-profiles": { view: "conversion", targetId: "section-profiles" },
+    "section-media": { view: "conversion", targetId: "section-media" },
+    menu: { view: "menu" },
+    "view-menu": { view: "menu" },
+    "section-formats": { view: "menu", targetId: "section-formats" },
+    tools: { view: "tools" },
+    "view-tools": { view: "tools" },
+    dependencies: { view: "tools", targetId: "dependencies" },
+    updates: { view: "tools", targetId: "updates" },
+    report: { view: "tools", targetId: "report" },
+    general: { view: "general" },
+    "view-general": { view: "general" },
+    "section-behavior": { view: "general", targetId: "section-behavior" }
   };
 
   const PERFORMANCE_MODES = new Set(["eco", "balanced", "performance"]);
@@ -168,6 +209,10 @@
       adaptive_ordering: false,
       formats: {}
     },
+    draftTargetKb: "1 MB",
+    draftVideoKb: "25 MB",
+    savedSnapshot: "",
+    activeView: "conversion",
     defaults: {},
     usage: {},
     strings: { ...FALLBACK_STRINGS },
@@ -187,7 +232,8 @@
   }
 
   const el = {
-    platformBadge: document.getElementById("platform-badge"),
+    navLinks: [...document.querySelectorAll(".app-nav .nav-link")],
+    views: [...document.querySelectorAll(".view")],
     jpegQuality: document.getElementById("jpeg-quality"),
     jpegQualityValue: document.getElementById("jpeg-quality-value"),
     webpQuality: document.getElementById("webp-quality"),
@@ -214,6 +260,8 @@
     targetList: document.getElementById("target-list"),
     statusBanner: document.getElementById("status-banner"),
     statusText: document.getElementById("status-text"),
+    statusRetryBtn: document.getElementById("status-retry-btn"),
+    unsavedIndicator: document.getElementById("unsaved-indicator"),
     saveBtn: document.getElementById("save-btn"),
     reregisterBtn: document.getElementById("reregister-btn")
   };
@@ -261,6 +309,48 @@
     return shortCode;
   }
 
+  function formatSizeKb(kb, lang) {
+    const n = Number(kb);
+    if (!Number.isFinite(n) || n <= 0) return "";
+    const rounded = Math.round(n);
+    if (rounded >= 1000 && rounded % 10 === 0) {
+      const mb = String(rounded / 1000);
+      return `${lang === "tr" ? mb.replace(".", ",") : mb} MB`;
+    }
+    return `${rounded} KB`;
+  }
+
+  function parseSizeKb(raw) {
+    if (typeof raw === "number") {
+      return Number.isInteger(raw) && raw >= 1 ? raw : null;
+    }
+    const text = String(raw ?? "").trim();
+    if (!text) return null;
+    const match = /^(\d+(?:[.,]\d+)?)\s*(mb|kb)?$/i.exec(text);
+    if (!match) return null;
+    const numText = match[1];
+    const unit = (match[2] || "kb").toLowerCase();
+    if (unit === "mb") {
+      const num = Number(numText.replace(",", "."));
+      if (!Number.isFinite(num) || num * 1000 < 1) return null;
+      return Math.round(num * 1000);
+    }
+    if (/[.,]/.test(numText)) return null;
+    const num = Number(numText);
+    return Number.isSafeInteger(num) && num >= 1 ? num : null;
+  }
+
+  function formatBytes(bytes, lang) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n < 0) return "";
+    if (n >= 1000000) {
+      const mb = (n / 1000000).toFixed(1).replace(/\.0$/, "");
+      return `${lang === "tr" ? mb.replace(".", ",") : mb} MB`;
+    }
+    if (n >= 1000) return `${Math.round(n / 1000)} KB`;
+    return `${Math.round(n)} B`;
+  }
+
   function clampInt(val, min, max, fallback) {
     const parsed = Number.parseInt(String(val), 10);
     if (!Number.isFinite(parsed)) return fallback;
@@ -279,9 +369,109 @@
     return true;
   }
 
-  function setStatus(tone, message) {
+  function resolveHash(hash) {
+    const raw = String(hash || "").replace(/^#/, "").trim();
+    return raw ? (HASH_ROUTES[raw] || null) : null;
+  }
+
+  function isViewAvailable(viewName) {
+    const link = el.navLinks.find((node) => node.dataset.view === viewName);
+    return Boolean(link && !link.hidden);
+  }
+
+  function showView(viewName, { targetId = null, updateHash = false } = {}) {
+    const resolved = isViewAvailable(viewName) ? viewName : "conversion";
+    state.activeView = resolved;
+
+    for (const view of el.views) {
+      view.hidden = view.dataset.view !== resolved;
+    }
+
+    let activeHref = "";
+    for (const link of el.navLinks) {
+      const current = link.dataset.view === resolved;
+      if (current) {
+        link.setAttribute("aria-current", "page");
+        activeHref = link.getAttribute("href") || "";
+      } else {
+        link.removeAttribute("aria-current");
+      }
+    }
+
+    if (updateHash && activeHref && window.location.hash !== activeHref) {
+      try {
+        history.replaceState(null, "", activeHref);
+      } catch {
+        // Ignore restricted history APIs.
+      }
+    }
+
+    document.getElementById("activity")?.dispatchEvent(new Event("activity-visibility"));
+
+    const main = document.getElementById("app-main");
+    if (targetId) {
+      const target = document.getElementById(targetId);
+      if (target && !target.hidden) {
+        target.scrollIntoView({ block: "start" });
+        return;
+      }
+    }
+    if (main) main.scrollTop = 0;
+  }
+
+  function setStatus(tone, message, { retryMenu = false } = {}) {
     el.statusBanner.dataset.tone = tone;
     el.statusText.textContent = message || "";
+    el.statusRetryBtn.hidden = !retryMenu;
+  }
+
+  function configSnapshot() {
+    const cleanFormats = {};
+    const formats = state.config.formats || {};
+    for (const ext of Object.keys(formats).sort()) {
+      const defaults = getDefaultTargets(ext);
+      const list = Array.isArray(formats[ext]) ? formats[ext] : [];
+      if (!arraysEqual(list, defaults)) {
+        cleanFormats[ext] = [...list];
+      }
+    }
+    const targetKb = parseSizeKb(state.draftTargetKb);
+    const videoKb = parseSizeKb(state.draftVideoKb);
+    return JSON.stringify({
+      jpeg_quality: Number(state.config.jpeg_quality),
+      webp_quality: Number(state.config.webp_quality),
+      webp_lossless: Boolean(state.config.webp_lossless),
+      resize: String(state.config.resize ?? "").trim().replace(/\s*[X×]\s*/g, "x"),
+      video_quality: String(state.config.video_quality ?? "balanced"),
+      profiles: (state.config.profiles || []).map((p) => ({
+        id: String(p.id ?? ""),
+        name: String(p.name ?? ""),
+        format: String(p.format ?? "webp"),
+        width: String(p.width ?? ""),
+        height: String(p.height ?? ""),
+        quality: p.format === "png" ? "100" : String(p.quality ?? "")
+      })),
+      video_target_kb: videoKb === null ? String(state.draftVideoKb ?? "").trim() : videoKb,
+      pdf_pages: String(state.config.pdf_pages ?? "").trim(),
+      target_kb: targetKb === null ? String(state.draftTargetKb ?? "").trim() : targetKb,
+      compress_jpeg_quality: Number(state.config.compress_jpeg_quality),
+      performance_mode: normalizePerformanceMode(state.config.performance_mode),
+      max_threads: Number(state.config.max_threads),
+      notifications: Boolean(state.config.notifications),
+      language: normalizeLangCode(state.config.language),
+      adaptive_ordering: Boolean(state.config.adaptive_ordering),
+      formats: cleanFormats
+    });
+  }
+
+  function hasUnsavedChanges() {
+    return Boolean(state.savedSnapshot) && configSnapshot() !== state.savedSnapshot;
+  }
+
+  function updateDirtyUI() {
+    const dirty = hasUnsavedChanges();
+    el.saveBtn.disabled = state.busy || !dirty;
+    el.unsavedIndicator.hidden = !dirty;
   }
 
   // Rebuilt lists replace their nodes, so focus is remembered as a selector.
@@ -290,10 +480,11 @@
     if (!node || node === document.body) return "";
     if (node.id) return "#" + node.id;
     if (node.dataset.lang) return `[data-lang="${node.dataset.lang}"]`;
+    if (node.dataset.view) return `.nav-link[data-view="${node.dataset.view}"]`;
     if (node.dataset.ext) return `.ext-item[data-ext="${node.dataset.ext}"]`;
     const row = node.closest(".target-row");
     if (row) {
-      const control = ["target-check", "move-up", "move-down"].find(name => node.classList.contains(name));
+      const control = ["target-check", "move-up", "move-down"].find((name) => node.classList.contains(name));
       return `.target-row[data-target="${row.dataset.target}"]${control ? " ." + control : ""}`;
     }
     const profile = node.closest(".profile-row");
@@ -307,8 +498,12 @@
   function restoreFocus(selector) {
     if (!selector || document.activeElement !== document.body) return;
     let node = document.querySelector(selector);
-    // At the end of the list one arrow is disabled. Continue on the other one.
-    if (node?.disabled) node = node.parentElement.querySelector("button:not(:disabled)");
+    // At the end of the list one arrow is disabled, or Save became disabled after succeeding.
+    if (node?.disabled) {
+      node = node.parentElement?.querySelector("button:not(:disabled)")
+        || (!el.statusRetryBtn.hidden ? el.statusRetryBtn : null)
+        || document.querySelector('.nav-link[aria-current="page"]');
+    }
     node?.focus();
   }
 
@@ -317,8 +512,9 @@
     if (isBusy) focusBeforeWork = focusedSelector();
     state.busy = isBusy;
     document.getElementById("app-main").inert = isBusy;
-    el.saveBtn.disabled = isBusy;
+    el.saveBtn.disabled = isBusy || !hasUnsavedChanges();
     el.reregisterBtn.disabled = isBusy;
+    el.statusRetryBtn.disabled = isBusy;
     el.clearUsageBtn.disabled = isBusy;
     const langBtns = el.languageGroup.querySelectorAll(".segmented-btn");
     langBtns.forEach((btn) => {
@@ -376,6 +572,7 @@
     } else {
       state.config.formats[ext] = orderedEnabled;
     }
+    updateDirtyUI();
   }
 
   function isCustomizedExt(ext) {
@@ -396,12 +593,17 @@
       }
     }
 
-    const size = state.config.resize.trim().replace(/^%(\d+)$/, "$1%").replace(/[X×]/, "x");
-    const box = /^(\d{1,5})[xX×](\d{1,5})$/.exec(size);
-    const valid = box ? box.slice(1).every(n => Number(n) > 0 && Number(n) <= 65535)
+    const size = String(state.config.resize ?? "")
+      .trim()
+      .replace(/^%\s*(\d+)$/, "$1%")
+      .replace(/^(\d+)\s*%$/, "$1%")
+      .replace(/\s*[xX×]\s*/, "x");
+    const box = /^(\d{1,5})x(\d{1,5})$/.exec(size);
+    const valid = box
+      ? box.slice(1).every((n) => Number(n) > 0 && Number(n) <= 65535)
       : /^(?:[1-9]\d?|100)%$/.test(size);
     const names = new Set();
-    const profiles = state.config.profiles.map(p => {
+    const profiles = state.config.profiles.map((p) => {
       const name = p.name.trim();
       const key = name.toLowerCase();
       const inRange = (n, max) => Number.isInteger(n) && n >= 1 && n <= max;
@@ -413,18 +615,18 @@
       names.add(key);
       return { ...p, name, width: Number(p.width), height: Number(p.height), quality };
     });
-    const videoKb = Number(state.config.video_target_kb);
-    if (!Number.isInteger(videoKb) || videoKb < 1 || videoKb > 10000000) {
+    const videoKb = parseSizeKb(state.draftVideoKb);
+    if (videoKb === null || videoKb < 1 || videoKb > 10000000) {
       throw new Error(t("ui-invalid-video"));
     }
     const pages = state.config.pdf_pages.trim().replace(/\s*([,-])\s*/g, "$1");
-    if (!pages.split(",").every(part => {
+    if (!pages.split(",").every((part) => {
       const range = /^([1-9]\d*)(?:-([1-9]\d*))?$/.exec(part);
       return range && Number(range[2] || range[1]) >= Number(range[1]) &&
         Number(range[2] || range[1]) <= 65535;
     })) throw new Error(t("ui-invalid-pages"));
-    const kb = Number(state.config.target_kb);
-    if (!valid || !Number.isInteger(kb) || kb < 1 || kb > 1000000) {
+    const kb = parseSizeKb(state.draftTargetKb);
+    if (!valid || kb === null || kb < 1 || kb > 1000000) {
       throw new Error(t("ui-invalid-size"));
     }
     return {
@@ -436,7 +638,7 @@
       profiles,
       video_target_kb: videoKb,
       pdf_pages: pages,
-      target_kb: Number(state.config.target_kb),
+      target_kb: kb,
       compress_jpeg_quality: clampInt(state.config.compress_jpeg_quality, 1, 100, 82),
       performance_mode: normalizePerformanceMode(state.config.performance_mode),
       max_threads: clampInt(state.config.max_threads, 0, 64, 0),
@@ -477,6 +679,9 @@
         profiles: payload.config.profiles || [],
         formats: payload.config.formats ? { ...payload.config.formats } : {}
       };
+      const lang = normalizeLangCode(state.config.language);
+      state.draftTargetKb = formatSizeKb(state.config.target_kb, lang);
+      state.draftVideoKb = formatSizeKb(state.config.video_target_kb, lang);
     }
 
     if (payload.defaults && typeof payload.defaults === "object") {
@@ -504,6 +709,7 @@
       state.selectedExt = allExts.includes("webp") ? "webp" : (allExts[0] || null);
     }
 
+    state.savedSnapshot = configSnapshot();
     renderAll();
   }
 
@@ -518,9 +724,9 @@
 
     el.resize.value = state.config.resize;
     el.videoQuality.value = state.config.video_quality;
-    el.videoKb.value = state.config.video_target_kb;
+    el.videoKb.value = state.draftVideoKb;
     el.pdfPages.value = state.config.pdf_pages;
-    el.targetKb.value = String(state.config.target_kb);
+    el.targetKb.value = state.draftTargetKb;
     el.compressJpegQuality.value = String(state.config.compress_jpeg_quality);
     el.compressJpegQualityValue.textContent = String(state.config.compress_jpeg_quality);
 
@@ -535,12 +741,7 @@
       btn.setAttribute("aria-pressed", String(isSelected));
     });
 
-    if (state.platform) {
-      el.platformBadge.textContent = PLATFORM_LABELS[state.platform] || state.platform;
-      el.platformBadge.hidden = false;
-    } else {
-      el.platformBadge.hidden = true;
-    }
+    updateDirtyUI();
   }
 
   function getGroupedExtensions() {
@@ -590,7 +791,7 @@
     }
 
     // One Tab stop for the whole list. The arrow keys move inside it.
-    const listed = groups.some(group => group.exts.includes(state.selectedExt));
+    const listed = groups.some((group) => group.exts.includes(state.selectedExt));
     const tabStop = listed ? state.selectedExt : groups[0].exts[0];
     for (const group of groups) {
       const section = document.createElement("div");
@@ -747,12 +948,12 @@
         renderTargetList();
       });
 
-      // Target format badge
+      // Target format label
       const badge = document.createElement("span");
       badge.className = "target-badge";
       badge.textContent = target.toUpperCase();
 
-      // Local usage count badge
+      // Local usage count
       const usageBadge = document.createElement("span");
       usageBadge.className = `target-usage${count > 0 ? " has-uses" : ""}`;
       usageBadge.textContent = formatCountLabel(t("ui-uses-label"), count);
@@ -858,13 +1059,14 @@
       const row = document.getElementById("profile-template").content.firstElementChild.cloneNode(true);
       const quality = row.querySelector('[name="quality"]');
       quality.disabled = profile.format === "png";
-      row.querySelectorAll("[data-i18n]").forEach(node => { node.textContent = t(node.dataset.i18n); });
-      row.querySelectorAll("input, select").forEach(field => {
+      row.querySelectorAll("[data-i18n]").forEach((node) => { node.textContent = t(node.dataset.i18n); });
+      row.querySelectorAll("input, select").forEach((field) => {
         field.value = profile[field.name];
         field.addEventListener("input", () => {
           profile[field.name] = field.value;
           quality.disabled = profile.format === "png";
           nameRow();
+          updateDirtyUI();
         });
       });
       const nameRow = () => {
@@ -876,6 +1078,7 @@
       row.querySelector("button").addEventListener("click", () => {
         profiles.splice(index, 1);
         renderProfiles();
+        updateDirtyUI();
         document.getElementById("profile-add").focus();
       });
       list.append(row);
@@ -885,6 +1088,7 @@
   function renderAll() {
     renderProfiles();
     applyTranslations();
+    document.getElementById("dependencies").dispatchEvent(new Event("dependencies-language"));
     document.getElementById("updates").dispatchEvent(new Event("updates-language"));
     document.getElementById("activity").dispatchEvent(new Event("activity-language"));
     renderControls();
@@ -892,14 +1096,25 @@
     renderTargetList();
   }
 
-  async function saveSettings(successKey = "ui-saved") {
-    if (state.busy) return;
+  async function saveSettings() {
+    if (state.busy || !hasUnsavedChanges()) return;
     setBusy(true);
     setStatus("working", t("ui-working"));
     try {
       const updated = await callBackend("save_config", { config: buildConfigPayload() });
       applyBackendState(updated, false);
-      setStatus("success", t(successKey));
+      const menu = updated && typeof updated.menu === "string" ? updated.menu : "";
+      if (menu === "updated") {
+        setStatus("success", t("ui-saved-menu-updated"));
+      } else if (menu === "unchanged") {
+        setStatus("success", t("ui-saved-menu-unchanged"));
+      } else if (menu === "none") {
+        setStatus("success", t("ui-saved-menu-none"));
+      } else if (menu === "failed") {
+        setStatus("error", t("ui-saved-menu-failed"), { retryMenu: true });
+      } else {
+        setStatus("success", t("ui-saved"));
+      }
     } catch (err) {
       setStatus("error", err && err.message ? err.message : String(err));
     } finally {
@@ -907,12 +1122,20 @@
     }
   }
 
-  async function reregisterMenu() {
+  async function reregisterMenu(fromRetry = false) {
     if (state.busy) return;
     setBusy(true);
     setStatus("working", t("ui-working"));
     try {
-      const result = await callBackend("reregister_menu", { config: buildConfigPayload() });
+      const payload = buildConfigPayload();
+      const result = await callBackend("reregister_menu", { config: payload });
+      state.config = { ...state.config, ...payload };
+      const lang = normalizeLangCode(state.config.language);
+      state.draftTargetKb = formatSizeKb(state.config.target_kb, lang);
+      state.draftVideoKb = formatSizeKb(state.config.video_target_kb, lang);
+      state.savedSnapshot = configSnapshot();
+      renderControls();
+      renderProfiles();
       let msg;
       if (result && typeof result.message === "string" && result.message.trim()) {
         msg = result.message;
@@ -925,7 +1148,7 @@
       }
       setStatus("success", msg);
     } catch (err) {
-      setStatus("error", err && err.message ? err.message : String(err));
+      setStatus("error", err && err.message ? err.message : String(err), { retryMenu: fromRetry });
     } finally {
       setBusy(false);
     }
@@ -948,11 +1171,31 @@
   }
 
   function bindEvents() {
+    for (const link of el.navLinks) {
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        showView(link.dataset.view, { updateHash: true });
+      });
+    }
+
+    window.addEventListener("hashchange", () => {
+      const route = resolveHash(window.location.hash);
+      if (route) showView(route.view, { targetId: route.targetId, updateHash: false });
+    });
+
+    window.addEventListener("beforeunload", (event) => {
+      if (hasUnsavedChanges()) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    });
+
     document.getElementById("profile-add").addEventListener("click", () => {
       const id = "custom-" + Array.from(crypto.getRandomValues(new Uint8Array(6)),
-        n => n.toString(16).padStart(2, "0")).join("");
+        (n) => n.toString(16).padStart(2, "0")).join("");
       state.config.profiles.push({ id, name: "", format: "webp", width: 1920, height: 1080, quality: 80 });
       renderProfiles();
+      updateDirtyUI();
       document.querySelector("#profile-list > :last-child input").focus();
     });
     // Native HTML dragging is enabled, but external drops must never navigate away.
@@ -966,51 +1209,103 @@
       const value = clampInt(el.jpegQuality.value, 1, 100, 90);
       state.config.jpeg_quality = value;
       el.jpegQualityValue.textContent = String(value);
+      updateDirtyUI();
     });
 
     el.webpQuality.addEventListener("input", () => {
       const value = clampInt(el.webpQuality.value, 0, 100, 85);
       state.config.webp_quality = value;
       el.webpQualityValue.textContent = String(value);
+      updateDirtyUI();
     });
 
     el.webpLossless.addEventListener("change", () => {
       state.config.webp_lossless = el.webpLossless.checked;
+      updateDirtyUI();
     });
 
     el.compressJpegQuality.addEventListener("input", () => {
       const value = clampInt(el.compressJpegQuality.value, 1, 100, 82);
       state.config.compress_jpeg_quality = value;
       el.compressJpegQualityValue.textContent = String(value);
+      updateDirtyUI();
     });
 
-    el.resize.addEventListener("input", () => { state.config.resize = el.resize.value; });
-    el.videoQuality.addEventListener("change", () => { state.config.video_quality = el.videoQuality.value; });
-    el.videoKb.addEventListener("input", () => { state.config.video_target_kb = el.videoKb.value; });
-    el.pdfPages.addEventListener("input", () => { state.config.pdf_pages = el.pdfPages.value; });
-    el.targetKb.addEventListener("input", () => { state.config.target_kb = el.targetKb.value; });
+    el.resize.addEventListener("input", () => {
+      state.config.resize = el.resize.value;
+      updateDirtyUI();
+    });
+
+    el.videoQuality.addEventListener("change", () => {
+      state.config.video_quality = el.videoQuality.value;
+      updateDirtyUI();
+    });
+
+    el.videoKb.addEventListener("input", () => {
+      state.draftVideoKb = el.videoKb.value;
+      const parsed = parseSizeKb(state.draftVideoKb);
+      if (parsed !== null) state.config.video_target_kb = parsed;
+      updateDirtyUI();
+    });
+
+    el.videoKb.addEventListener("change", () => {
+      const parsed = parseSizeKb(el.videoKb.value);
+      if (parsed !== null && parsed >= 1 && parsed <= 10000000) {
+        state.config.video_target_kb = parsed;
+        state.draftVideoKb = formatSizeKb(parsed, normalizeLangCode(state.config.language));
+        el.videoKb.value = state.draftVideoKb;
+      }
+      updateDirtyUI();
+    });
+
+    el.pdfPages.addEventListener("input", () => {
+      state.config.pdf_pages = el.pdfPages.value;
+      updateDirtyUI();
+    });
+
+    el.targetKb.addEventListener("input", () => {
+      state.draftTargetKb = el.targetKb.value;
+      const parsed = parseSizeKb(state.draftTargetKb);
+      if (parsed !== null) state.config.target_kb = parsed;
+      updateDirtyUI();
+    });
+
+    el.targetKb.addEventListener("change", () => {
+      const parsed = parseSizeKb(el.targetKb.value);
+      if (parsed !== null && parsed >= 1 && parsed <= 1000000) {
+        state.config.target_kb = parsed;
+        state.draftTargetKb = formatSizeKb(parsed, normalizeLangCode(state.config.language));
+        el.targetKb.value = state.draftTargetKb;
+      }
+      updateDirtyUI();
+    });
 
     el.performanceMode.addEventListener("change", () => {
       state.config.performance_mode = normalizePerformanceMode(el.performanceMode.value);
+      updateDirtyUI();
     });
 
     el.maxThreads.addEventListener("input", () => {
       if (el.maxThreads.value.trim() === "") return;
       state.config.max_threads = clampInt(el.maxThreads.value, 0, 64, state.config.max_threads);
+      updateDirtyUI();
     });
 
     el.maxThreads.addEventListener("change", () => {
       const value = clampInt(el.maxThreads.value, 0, 64, 0);
       state.config.max_threads = value;
       el.maxThreads.value = String(value);
+      updateDirtyUI();
     });
 
     el.notifications.addEventListener("change", () => {
       state.config.notifications = el.notifications.checked;
+      updateDirtyUI();
     });
 
     el.adaptiveOrdering.addEventListener("change", () => {
       state.config.adaptive_ordering = el.adaptiveOrdering.checked;
+      updateDirtyUI();
     });
 
     el.languageGroup.querySelectorAll(".segmented-btn").forEach((btn) => {
@@ -1024,6 +1319,10 @@
           const strings = await callBackend("preview_language", { language });
           state.config.language = language;
           state.strings = { ...FALLBACK_STRINGS, ...strings };
+          const parsedTarget = parseSizeKb(state.draftTargetKb);
+          if (parsedTarget !== null) state.draftTargetKb = formatSizeKb(parsedTarget, chosen);
+          const parsedVideo = parseSizeKb(state.draftVideoKb);
+          if (parsedVideo !== null) state.draftVideoKb = formatSizeKb(parsedVideo, chosen);
           renderAll();
           setStatus("idle", "");
         } catch (err) {
@@ -1066,17 +1365,21 @@
     });
 
     el.saveBtn.addEventListener("click", () => {
-      saveSettings("ui-saved");
+      saveSettings();
     });
 
     el.reregisterBtn.addEventListener("click", () => {
-      reregisterMenu();
+      reregisterMenu(false);
+    });
+
+    el.statusRetryBtn.addEventListener("click", () => {
+      reregisterMenu(true);
     });
 
     window.addEventListener("keydown", (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        saveSettings("ui-saved");
+        saveSettings();
       }
     });
   }
@@ -1085,51 +1388,129 @@
     const panel = document.getElementById("dependencies");
     panel.hidden = state.platform !== "windows";
     if (panel.hidden) return;
-    document.querySelector('a[href="#dependencies"]').hidden = false;
 
     const tools = { ffmpeg: "FFmpeg", pdfium: "PDFium" };
     panel.setAttribute("aria-labelledby", "dep-title");
     panel.innerHTML = `
-      <div class="card-header">
-        <h2 id="dep-title" data-i18n="ui-dep-tools"></h2>
-        <button type="button" class="btn btn-secondary btn-sm" id="dep-refresh" data-i18n="ui-dep-refresh"></button>
+      <div class="section-header">
+        <div class="section-title-group">
+          <h2 id="dep-title" data-i18n="ui-dep-tools"></h2>
+        </div>
+        <button type="button" class="btn btn-subtle btn-sm" id="dep-refresh" data-i18n="ui-dep-refresh"></button>
       </div>
-      <div class="card-body">
+      <div class="dep-list">
         ${Object.entries(tools).map(([id, name]) => `
           <div class="dep-row" id="dep-${id}">
-            <div>
+            <div class="dep-copy">
               <strong id="dep-name-${id}">${name}</strong>
               <p data-i18n="ui-dep-${id}"></p>
+              <div class="dep-progress" id="dep-progress-${id}" hidden>
+                <p class="dep-progress-text"></p>
+                <progress class="dep-progress-bar"></progress>
+              </div>
               <details hidden>
                 <summary data-i18n="ui-dep-location"></summary>
                 <code></code>
               </details>
               <p class="dep-repair" hidden data-i18n="ui-dep-repair"></p>
             </div>
-            <span aria-live="polite" aria-atomic="true"><span class="sr-only">${name}: </span><span class="dep-status"></span></span>
-            <button hidden type="button" class="btn btn-secondary btn-sm" id="install-${id}"
-              aria-labelledby="install-${id} dep-name-${id}" data-i18n="ui-dep-install"></button>
+            <div class="dep-side">
+              <span aria-live="polite" aria-atomic="true"><span class="sr-only">${name}: </span><span class="dep-status"></span></span>
+              <button hidden type="button" class="btn btn-subtle btn-sm" id="install-${id}"
+                aria-labelledby="install-${id} dep-name-${id}" data-i18n="ui-dep-install-${id}"></button>
+            </div>
           </div>`).join("")}
-        <div role="status"></div>
-      </div>`;
+      </div>
+      <div class="dep-notice" role="status"></div>`;
     const refresh = panel.querySelector("#dep-refresh");
     const notice = panel.querySelector('[role="status"]');
+    let progressTimer = null;
+    let activeProgress = null;
+
     function label(node, key) {
       node.dataset.i18n = key ? "ui-dep-" + key : "";
       node.textContent = key ? t(node.dataset.i18n) : "";
     }
 
+    function renderProgress() {
+      const lang = normalizeLangCode(state.config.language);
+      for (const id of Object.keys(tools)) {
+        const wrap = panel.querySelector("#dep-progress-" + id);
+        if (!activeProgress || activeProgress.id !== id) {
+          wrap.hidden = true;
+          continue;
+        }
+        wrap.hidden = false;
+        const textEl = wrap.querySelector(".dep-progress-text");
+        const bar = wrap.querySelector(".dep-progress-bar");
+        const stage = activeProgress.stage;
+        const stageKey = ["download", "verify", "unpack"].includes(stage)
+          ? "ui-dep-stage-" + stage
+          : "ui-dep-installing";
+        const stageLabel = t(stageKey);
+        const done = Number(activeProgress.done);
+        const total = Number(activeProgress.total);
+        if (Number.isFinite(total) && total > 0 && Number.isFinite(done) && done >= 0) {
+          bar.max = total;
+          bar.value = Math.min(done, total);
+          if (stage === "download") {
+            textEl.textContent = `${stageLabel} · ${formatBytes(done, lang)} / ${formatBytes(total, lang)}`;
+          } else {
+            const pct = Math.min(100, Math.round((done / total) * 100));
+            textEl.textContent = `${stageLabel} · ${pct}%`;
+          }
+        } else {
+          bar.max = 1;
+          bar.removeAttribute("value");
+          if (stage === "download" && Number.isFinite(done) && done > 0) {
+            textEl.textContent = `${stageLabel} · ${formatBytes(done, lang)}`;
+          } else {
+            textEl.textContent = stage ? `${stageLabel}…` : stageLabel;
+          }
+        }
+        bar.setAttribute("aria-label", textEl.textContent);
+      }
+    }
+
     async function check(installId) {
       if (refresh.disabled) return;
       const focused = panel.contains(document.activeElement);
-      panel.querySelectorAll("button").forEach(btn => { btn.disabled = true; });
+      panel.querySelectorAll("button").forEach((btn) => { btn.disabled = true; });
       let result = "";
       if (installId) {
         label(notice, "installing");
+        let polling = true;
+        activeProgress = { id: installId, stage: "", done: 0, total: 0 };
+        renderProgress();
+        const pollProgress = async () => {
+          if (!polling) return;
+          try {
+            const p = await callBackend("dependency_progress");
+            if (!polling) return;
+            if (p && typeof p === "object" && p.id === installId) {
+              activeProgress = p;
+              renderProgress();
+            }
+          } catch {
+            // Optional progress polling must never interrupt installation.
+          }
+          if (polling) {
+            progressTimer = setTimeout(pollProgress, 150);
+          }
+        };
+        progressTimer = setTimeout(pollProgress, 50);
         try {
           await callBackend("install_dependency", { id: installId });
         } catch (err) {
           result = String(err) === "cancelled" ? "cancelled" : "failed";
+        } finally {
+          polling = false;
+          if (progressTimer !== null) {
+            clearTimeout(progressTimer);
+            progressTimer = null;
+          }
+          activeProgress = null;
+          renderProgress();
         }
       }
       label(notice, "checking");
@@ -1140,7 +1521,7 @@
         result = "unavailable";
       }
       for (const id of Object.keys(tools)) {
-        const item = items.find(entry => entry.id === id);
+        const item = items.find((entry) => entry.id === id);
         const row = panel.querySelector("#dep-" + id);
         const status = item?.status || "";
         row.dataset.status = status;
@@ -1151,7 +1532,7 @@
         row.querySelector(".dep-repair").hidden = status !== "invalid";
       }
       label(notice, result);
-      panel.querySelectorAll("button").forEach(btn => { btn.disabled = false; });
+      panel.querySelectorAll("button").forEach((btn) => { btn.disabled = false; });
       const install = installId && panel.querySelector("#install-" + installId);
       if (focused && document.activeElement === document.body) (install && !install.hidden ? install : refresh).focus();
     }
@@ -1160,6 +1541,7 @@
     for (const id of Object.keys(tools)) {
       panel.querySelector("#install-" + id).addEventListener("click", () => check(id));
     }
+    panel.addEventListener("dependencies-language", renderProgress);
     applyTranslations();
     check();
   }
@@ -1168,7 +1550,6 @@
     const button = document.getElementById("report-open");
     const details = document.getElementById("report-details");
     document.getElementById("report").hidden = false;
-    document.querySelector('a[href="#report"]').hidden = false;
     button.addEventListener("click", async () => {
       button.disabled = true;
       try {
@@ -1197,21 +1578,48 @@
     try {
       const initialState = await callBackend("get_state");
       applyBackendState(initialState, true);
+
+      const isWindows = state.platform === "windows";
+      const opsLink = el.navLinks.find((node) => node.dataset.view === "operations");
+      const toolsLink = el.navLinks.find((node) => node.dataset.view === "tools");
+      if (opsLink) opsLink.hidden = !isWindows;
+      if (toolsLink) toolsLink.hidden = !isWindows;
+
+      const hashRoute = resolveHash(window.location.hash);
+      let initialBatches = null;
+      if (isWindows && !hashRoute) {
+        try {
+          const list = await callBackend("activity_list");
+          if (Array.isArray(list)) initialBatches = list;
+        } catch {
+          initialBatches = null;
+        }
+      }
+
+      const hasOperations = Array.isArray(initialBatches) && initialBatches.some((b) => b && typeof b === "object");
+      const startView = hashRoute
+        ? hashRoute.view
+        : (isWindows && hasOperations ? "operations" : "conversion");
+
       initDependencies();
-      if (state.platform === "windows") {
-        const activity = document.getElementById("activity");
-        activity.hidden = false;
-        document.querySelector('a[href="#activity"]').hidden = false;
-        window.initActivity(activity, callBackend, t);
+      if (isWindows) {
+        document.getElementById("activity").hidden = false;
         const updates = document.getElementById("updates");
         updates.hidden = false;
-        document.querySelector('a[href="#updates"]').hidden = false;
         window.initUpdates(updates, callBackend, t);
+        document.getElementById("report").hidden = false;
+      }
+
+      showView(startView, { targetId: hashRoute?.targetId, updateHash: false });
+
+      if (isWindows) {
+        window.initActivity(document.getElementById("activity"), callBackend, t, initialBatches);
       }
       setBusy(false);
       setStatus("idle", "");
-      if (state.platform === "windows") initReport();
+      if (isWindows) initReport();
     } catch (err) {
+      showView("conversion");
       renderAll();
       setStatus("error", err && err.message ? err.message : String(err));
     }

@@ -6,6 +6,8 @@ const { resolve } = require("node:path");
 const { chromium } = require("playwright");
 const { map } = require("../assets/formats.json");
 
+const UI_URL = pathToFileURL(resolve(__dirname, "../fliq-settings/ui/index.html")).href;
+
 test("settings keep drafts during drag, locale preview and usage reset", async (t) => {
   const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
   t.after(() => browser.close());
@@ -22,6 +24,7 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
           return { current: "0.2.0", automatic: false, canInstall: false, due: false };
         case "get_state":
           return { defaults, config: saved, usage: { webp: { jpg: 5 } }, platform: "windows" };
+        case "activity_list":
         case "dependency_status":
           return [];
         case "preview_language":
@@ -31,7 +34,7 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
           return;
         case "save_config":
           window.writes.push(args.config);
-          return { config: args.config };
+          return { config: args.config, menu: "updated" };
         case "reregister_menu":
           window.writes.push(args.config);
           return { registered: 1, message: "Registered" };
@@ -40,12 +43,16 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
       }
     } } };
   }, map);
-  await page.goto(pathToFileURL(resolve(__dirname, "../fliq-settings/ui/index.html")).href);
+  await page.goto(UI_URL);
   const row = target => page.locator('[data-target="' + target + '"]');
   const order = () => page.locator(".target-row").evaluateAll(nodes => nodes.map(n => n.dataset.target));
-  await row("png").waitFor();
+  await page.locator("#jpeg-quality").waitFor();
+  assert.equal(await page.locator("#platform-badge").count(), 0);
+  await page.locator('a[href="#general"]').click();
   assert.equal(await page.locator("#performance-mode").inputValue(), "balanced");
   await page.locator("#performance-mode").selectOption("eco");
+  await page.locator("#notifications").press("Space");
+  await page.locator('a[href="#conversion"]').click();
   await page.locator("#profile-add").click();
   const profile = page.locator(".profile-row");
   await profile.locator('[name="name"]').fill("Çeşme & Web");
@@ -56,7 +63,8 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   assert.deepEqual(await page.evaluate(() => window.writes), []);
   await profile.locator('[name="width"]').fill("640");
   await page.locator("#jpeg-quality").press("ArrowLeft");
-  await page.locator("#notifications").press("Space");
+  await page.locator('a[href="#menu"]').click();
+  await row("png").waitFor();
   await row("gif").locator("input").uncheck();
   // Exercise native drag events in both directions, including across a disabled row.
   await row("ico").locator(".drag-handle").dragTo(row("png"), { targetPosition: { x: 33, y: 3 } });
@@ -73,9 +81,11 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
     document.querySelector(".target-row").dispatchEvent(event);
     return event.defaultPrevented;
   }), true);
+  await page.locator('a[href="#general"]').click();
   await page.locator('[data-lang="tr"]').click();
   assert.equal(await page.title(), "fliQ Ayarları");
   assert.equal(await page.locator("html").getAttribute("lang"), "tr");
+  await page.locator('a[href="#menu"]').click();
   assert.equal(await row("ico").locator(".target-badge").innerText(), "ICO");
   assert.equal(await row("gif").locator(".target-badge").innerText(), "GIF");
   const search = page.locator("#ext-search");
@@ -87,10 +97,11 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   }
   await search.fill("");
   await page.locator('.ext-item[data-ext="webp"]').click();
+  await page.locator('a[href="#general"]').click();
   await page.locator('[data-lang="en"]').click();
   assert.equal(await page.locator("html").getAttribute("lang"), "en");
   await page.locator('[data-lang="tr"]').click();
-  assert.equal(await page.locator("#platform-badge").innerText(), "WINDOWS");
+  await page.locator('a[href="#menu"]').click();
   await page.evaluate(() => { window.failReset = true; });
   await page.locator("#clear-usage-btn").click();
   assert.equal(await page.locator("#status-text").textContent(), "Reset failed");
@@ -98,10 +109,12 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   await page.evaluate(() => { window.failReset = false; });
   await page.locator("#clear-usage-btn").click();
   assert.equal(await page.locator(".has-uses").count(), 0);
-  assert.equal(await page.locator("#jpeg-quality").inputValue(), "89");
-  assert.equal(await page.locator("#notifications").isChecked(), false);
   assert.equal(await row("gif").locator("input").isChecked(), false);
   assert.deepEqual(await order(), ["ico", "jpg", "png", "gif"]);
+  await page.locator('a[href="#general"]').click();
+  assert.equal(await page.locator("#notifications").isChecked(), false);
+  await page.locator('a[href="#conversion"]').click();
+  assert.equal(await page.locator("#jpeg-quality").inputValue(), "89");
   assert.deepEqual(await page.evaluate(() => window.writes), []);
   await page.locator("#resize").fill("0%");
   await page.locator("#save-btn").click();
@@ -115,14 +128,19 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   await page.locator("#video-kb").fill("5000");
   await page.locator("#pdf-pages").fill("1, 3-5");
   await page.locator("#save-btn").click();
+  await page.locator("#save-btn:disabled").waitFor();
+  await page.locator('a[href="#menu"]').click();
   await page.locator("#reregister-btn").click();
+  await page.locator('#status-banner[data-tone="success"]').waitFor();
   const writes = await page.evaluate(() => window.writes);
   assert.equal(writes.length, 2);
   assert.match(writes[0].profiles[0].id, /^custom-[a-f0-9]{12}$/);
   assert.deepEqual(writes[0].profiles, [{ id: writes[0].profiles[0].id, name: "Çeşme & Web",
     width: 640, height: 1080, format: "png", quality: 100 }]);
+  await page.locator('a[href="#conversion"]').click();
   await profile.locator("button").click();
   await page.locator("#save-btn").click();
+  await page.locator("#save-btn:disabled").waitFor();
   assert.deepEqual(await page.evaluate(() => window.writes.at(-1).profiles), []);
   assert.equal(writes[0].performance_mode, "eco");
   assert.equal(writes[0].resize, "800x600");
@@ -151,18 +169,19 @@ test("keyboard focus survives rebuilt lists, and high contrast and large text st
       if (command === "get_state") return { defaults, config: { language: "en",
         profiles: [{ id: "custom-1", name: "", format: "webp", width: 10, height: 10, quality: 80 }] }, platform: "windows" };
       if (command === "preview_language") return { "ui-up": "Yukarı taşı" };
-      if (command === "save_config") return { config: args.config };
+      if (command === "save_config") return { config: args.config, menu: "updated" };
       if (command === "activity_list") return window.cleared ? [] : [{ id: "b", status: "completed",
-        started: 1, total: 1, done: 1, entries: [{ id: "0", name: "a.webp",
+        started: 1, total: 1, done: 1, shown: 1, entries: [{ id: "0", name: "a.webp",
           status: window.undone ? "undone" : "completed", canUndo: !window.undone }] }];
       if (command === "activity_undo") { if (window.fail) throw "x"; window.undone = true; return; }
       if (command === "activity_clear") { window.cleared = true; return; }
       return [];
     } } };
   }, map);
-  await page.goto(pathToFileURL(resolve(__dirname, "../fliq-settings/ui/index.html")).href);
+  await page.goto(UI_URL);
   const has = selector => page.waitForFunction(s => document.activeElement?.matches(s), selector);
   const press = key => page.keyboard.press(key);
+  await page.locator('a[href="#menu"]').click();
   await page.locator('.ext-item[data-ext="webp"]').click();
   assert.equal(await page.locator('.ext-item[tabindex="0"]').count(), 1);
   assert.equal(await page.locator('#ext-list > :not([role="group"])').count(), 0);
@@ -188,19 +207,25 @@ test("keyboard focus survives rebuilt lists, and high contrast and large text st
   assert.equal(await rows.first().getAttribute("aria-label"), `${target.toUpperCase()} (1/${await rows.count()})`);
   await page.locator("#reset-ext-btn").press("Enter");
   await has(".target-row:first-child");
+  await page.locator('a[href="#general"]').click();
   await page.locator('[data-lang="tr"]').press("Enter");
   await page.locator('html[lang="tr"]').waitFor();
   await has('[data-lang="tr"]');
+  await page.locator('a[href="#menu"]').click();
   assert.match(await rows.nth(1).locator(".move-up").getAttribute("aria-label"), /^Yukarı taşı: [A-Z]+ \(2\//);
+  await page.locator('a[href="#conversion"]').click();
   const name = page.locator('.profile-row [name="name"]');
   await name.fill("Kapak");
   assert.equal(await page.locator(".profile-row").getAttribute("aria-label"), "Kapak");
   await press("Control+s");
   await page.locator('#status-banner[data-tone="success"]').waitFor();
   await has('.profile-row [name="name"]');
+  // Make another change so the single Save button is enabled, then save via keyboard.
+  await page.locator("#jpeg-quality").press("ArrowLeft");
   await page.locator("#save-btn").press("Enter");
   await page.locator('#status-banner[data-tone="success"]').waitFor();
-  await has("#save-btn");
+  await has('.nav-link[aria-current="page"]');
+  await page.locator('a[href="#tools"]').click();
   await page.locator("#dep-refresh").press("Enter");
   await has("#dep-refresh:not(:disabled)");
   // Undo keeps its place after a failure, a success and a cleared history.
@@ -224,22 +249,25 @@ test("keyboard focus survives rebuilt lists, and high contrast and large text st
   assert.ok(await page.evaluate(() => document.scrollingElement.scrollHeight <= innerHeight));
   await page.emulateMedia({ forcedColors: "active" });
   // Highlighted text needs its own colors, or a plain box covers it.
-  for (const selector of ["#reregister-btn", '.ext-item[aria-selected="true"]', '[data-lang="tr"]']) {
+  for (const selector of ["#save-btn", '.nav-link[aria-current="page"]', '.ext-item[aria-selected="true"]', '[data-lang="tr"]']) {
     assert.equal(await page.locator(selector).evaluate(el => getComputedStyle(el).forcedColorAdjust), "none", selector);
   }
+  await page.locator('a[href="#conversion"]').click();
   await page.locator("#jpeg-quality").focus();
   await press("ArrowLeft");
   assert.equal(await page.locator("#jpeg-quality").evaluate(el => getComputedStyle(el).outlineStyle), "solid");
   await page.emulateMedia({ forcedColors: "none" });
-  // The smallest window at 200% leaves 360 by 280 pixels.
-  await page.setViewportSize({ width: 360, height: 280 });
-  assert.ok(await page.evaluate(() => {
-    const root = document.scrollingElement;
-    return root.scrollWidth <= innerWidth && root.scrollHeight > innerHeight;
-  }));
-  await page.locator("#reregister-btn").scrollIntoViewIfNeeded();
-  const box = await page.locator("#reregister-btn").boundingBox();
-  assert.ok(box.x >= 0 && box.x + box.width <= 360 && box.y + box.height <= 280);
+  // The smallest window at 200% leaves 360x280, and 640x400 at 200% leaves 320x200.
+  for (const [width, height] of [[360, 280], [320, 200]]) {
+    await page.setViewportSize({ width, height });
+    assert.ok(await page.evaluate(() => {
+      const root = document.scrollingElement;
+      return root.scrollWidth <= innerWidth && root.scrollHeight > innerHeight;
+    }), `${width}x${height}`);
+    await page.locator("#save-btn").scrollIntoViewIfNeeded();
+    const box = await page.locator("#save-btn").boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= width && box.y + box.height <= height, `${width}x${height}`);
+  }
 });
 
 test("optional tools verify on demand, recover from failures and keep drafts", async t => {
@@ -251,8 +279,10 @@ test("optional tools verify on demand, recover from failures and keep drafts", a
     window.calls = [];
     window.__TAURI__ = { core: { invoke: async (command, args) => {
       if (command === "update_state") return { current: "0.2.0", automatic: false };
+      if (command === "dependency_progress") return null;
       window.calls.push([command, args]);
       if (command === "get_state") return { defaults, config: { jpeg_quality: 90 }, platform: "windows" };
+      if (command === "activity_list") return [];
       if (command === "dependency_status") {
         if (window.offline) throw "failed";
         return [
@@ -267,10 +297,12 @@ test("optional tools verify on demand, recover from failures and keep drafts", a
       }
     } } };
   }, map);
-  await page.goto(pathToFileURL(resolve(__dirname, "../fliq-settings/ui/index.html")).href);
+  await page.goto(UI_URL);
+  await page.locator('a[href="#tools"]').click();
   const install = page.locator("#install-ffmpeg");
   const notice = page.locator("#dependencies [role=status]");
   await install.waitFor();
+  assert.match(await install.textContent(), /80 MB/);
   const themes = [];
   for (const colorScheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme });
@@ -288,8 +320,10 @@ test("optional tools verify on demand, recover from failures and keep drafts", a
   assert.notEqual(themes[0][1], themes[1][1]);
   assert.equal(await page.locator("#install-pdfium").isVisible(), false);
   assert.equal(await page.locator("#dep-pdfium code").textContent(), "C:/<broken>");
-  assert.deepEqual(await page.evaluate(() => window.calls.map(c => c[0])), ["get_state", "dependency_status", "report_details"]);
+  assert.deepEqual(await page.evaluate(() => window.calls.map(c => c[0])), ["get_state", "activity_list", "dependency_status", "report_details"]);
+  await page.locator('a[href="#conversion"]').click();
   await page.locator("#jpeg-quality").press("ArrowLeft");
+  await page.locator('a[href="#tools"]').click();
   await page.locator("#dep-ffmpeg summary").click();
   assert.ok(await page.locator("#app-main").evaluate(el => el.scrollWidth <= el.clientWidth));
   await page.evaluate(() => { window.failure = "cancelled"; });
@@ -308,6 +342,7 @@ test("optional tools verify on demand, recover from failures and keep drafts", a
   await page.evaluate(() => { window.offline = false; });
   await page.locator("#dep-refresh").click();
   assert.equal(await page.locator("#dep-ffmpeg .dep-status").textContent(), "Verified");
+  await page.locator('a[href="#conversion"]').click();
   assert.equal(await page.locator("#jpeg-quality").inputValue(), "89");
   const calls = await page.evaluate(() => window.calls);
   assert.deepEqual(calls.filter(([c]) => c === "install_dependency").map(c => c[1].id), Array(3).fill("ffmpeg"));
@@ -347,7 +382,9 @@ test("operation center polls visible batches, preserves confirmation and keeps r
       }];
     } } };
   }, map);
-  await page.goto(pathToFileURL(resolve(__dirname, "../fliq-settings/ui/index.html")).href);
+  await page.goto(UI_URL);
+  await page.locator(".activity-batch").first().waitFor();
+  await page.locator('a[href="#general"]').click();
   await page.locator('[data-lang="tr"]').click();
   await page.locator('a[href="#activity"]').click();
   await page.locator(".activity-batch").first().waitFor();
@@ -396,8 +433,8 @@ test("operation center polls visible batches, preserves confirmation and keeps r
   await page.waitForFunction(() => document.querySelectorAll(".activity-batch").length === 1);
   assert.ok(await page.locator("#activity-clear").isDisabled());
   assert.ok(await page.locator("#app-main").evaluate(el => el.scrollWidth <= el.clientWidth));
-  await page.locator('a[href="#section-behavior"]').click();
-  await page.waitForFunction(() => document.querySelector("#activity").getBoundingClientRect().top > innerHeight);
+  await page.locator('a[href="#general"]').click();
+  await page.locator("#activity").waitFor({ state: "hidden" });
   const count = await page.evaluate(() => window.polls);
   await new Promise(resolve => setTimeout(resolve, 1300));
   assert.equal(await page.evaluate(() => window.polls), count);
@@ -432,9 +469,9 @@ test("updates respect opt-in, channels supplied by Rust, manual installs and con
         }
       } } };
     }, { defaults: map, mode });
-    await page.goto(pathToFileURL(resolve(__dirname, "../fliq-settings/ui/index.html")).href);
+    await page.goto(UI_URL);
     await page.locator("#jpeg-quality").press("ArrowLeft");
-    await page.locator('a[href="#updates"]').click();
+    await page.locator('a[href="#tools"]').click();
     await page.locator("#update-check:enabled").waitFor();
     const calls = name => page.evaluate(n => window.calls.filter(([cmd]) => cmd === n), name);
     assert.equal((await calls("update_check")).length, mode === "automatic" ? 1 : 0);
@@ -466,6 +503,7 @@ test("updates respect opt-in, channels supplied by Rust, manual installs and con
       assert.equal((await calls("update_release")).length, 1);
       assert.equal((await calls("update_install")).length, 0);
     }
+    await page.locator('a[href="#conversion"]').click();
     assert.equal(await page.locator("#jpeg-quality").inputValue(), "89");
     assert.equal((await calls("save_config")).length, 0);
     assert.ok(await page.locator("#app-main").evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -498,21 +536,25 @@ test("problem reports show their contents first and recover from errors", async 
         }
       } } };
     }, { defaults: map, mode });
-    await page.goto(pathToFileURL(resolve(__dirname, "../fliq-settings/ui/index.html")).href);
-    await page.locator(".target-row").first().waitFor();
+    await page.goto(UI_URL);
+    await page.locator("#jpeg-quality").waitFor();
     const calls = () => page.evaluate(() => window.calls.filter(([c]) => c.startsWith("report_")));
     const open = page.locator("#report-open");
     if (mode === "linux") {
       assert.equal(await page.locator("#report").isVisible(), false);
-      assert.equal(await page.locator('a[href="#report"]').isVisible(), false);
+      assert.equal(await page.locator('a[href="#tools"]').isVisible(), false);
+      assert.equal(await page.locator('a[href="#activity"]').isVisible(), false);
       assert.deepEqual(await calls(), []);
     } else if (mode === "unavailable") {
+      await page.locator('a[href="#tools"]').click();
       await page.locator("#report-details").filter({ hasText: "Could not open" }).waitFor();
       assert.ok(await open.isDisabled());
+      await page.locator('a[href="#general"]').click();
       await page.locator('[data-lang="tr"]').click();
+      await page.locator('a[href="#tools"]').click();
       await page.locator("#report-details").filter({ hasText: "Form açılamadı" }).waitFor();
     } else {
-      await page.locator('a[href="#report"]').click();
+      await page.evaluate(() => { window.location.hash = "#report"; });
       await page.locator("#report-open:enabled").waitFor();
       const shown = "fliQ 1.0.0 (portable) · Windows 11 24H2 (build 26100.1)";
       assert.equal(await page.locator("#report-details").textContent(), shown);
@@ -524,7 +566,9 @@ test("problem reports show their contents first and recover from errors", async 
       await open.click();
       await page.locator('#status-banner[data-tone="idle"]').waitFor();
       assert.deepEqual((await calls()).map(([c]) => c), ["report_details", "report_open", "report_open"]);
+      await page.locator('a[href="#general"]').click();
       await page.locator('[data-lang="tr"]').click();
+      await page.locator('a[href="#tools"]').click();
       await page.locator("#heading-report").filter({ hasText: "Sorun bildir" }).waitFor();
       assert.equal(await page.locator("#report-details").textContent(), shown);
       assert.ok(await page.locator("#app-main").evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -586,4 +630,296 @@ test("visibility changes do not duplicate a pending operation history request", 
   assert.equal(requests, 1);
   await page.evaluate(() => window.finishLoad([{ id: "a", status: "running", total: 2, done: 1 }]));
   await page.locator('.activity-progress[value="1"]').waitFor({ timeout: 3000 });
+});
+
+test("views open on Operations when populated, Conversion when empty, and handle live hashes", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+
+  const openWith = async (batches, hash = "") => {
+    const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+    page.setDefaultTimeout(5000);
+    await page.addInitScript(({ defaults, batches }) => {
+      window.__TAURI__ = { core: { invoke: async (command) => {
+        if (command === "get_state") return { defaults, config: { language: "en" }, platform: "windows" };
+        if (command === "activity_list") return batches;
+        if (command === "update_state") return { current: "0.3.0", automatic: false };
+        if (command === "dependency_status") return [];
+        if (command === "report_details") return { version: "0.3.0", windows: "Windows 11" };
+        return [];
+      } } };
+    }, { defaults: map, batches });
+    await page.goto(UI_URL + hash);
+    return page;
+  };
+
+  // Empty operations opens on Conversion and never mentions config.toml.
+  const emptyPage = await openWith([]);
+  await emptyPage.locator('#view-conversion:not([hidden])').waitFor();
+  assert.equal(await emptyPage.locator('.nav-link[aria-current="page"]').getAttribute("data-view"), "conversion");
+  assert.equal(await emptyPage.locator(".view:not([hidden])").count(), 1);
+  assert.match(await emptyPage.locator("#app-subtitle").textContent(), /this computer/i);
+  assert.ok(!/config\.toml/i.test(await emptyPage.locator("body").textContent()));
+
+  // General view keeps max threads inside a closed Advanced details element.
+  await emptyPage.locator('a[href="#general"]').click();
+  assert.equal(await emptyPage.locator('.nav-link[aria-current="page"]').getAttribute("data-view"), "general");
+  assert.equal(await emptyPage.locator("#advanced-details").evaluate(el => el.open), false);
+  assert.equal(await emptyPage.locator("#max-threads").isVisible(), false);
+  await emptyPage.locator("#advanced-details > summary").click();
+  assert.equal(await emptyPage.locator("#max-threads").isVisible(), true);
+
+  // Hash links arriving while open switch views cleanly.
+  await emptyPage.evaluate(() => { window.location.hash = "#activity"; });
+  await emptyPage.locator('#view-operations:not([hidden])').waitFor();
+  assert.equal(await emptyPage.locator('.nav-link[aria-current="page"]').getAttribute("data-view"), "operations");
+  await emptyPage.evaluate(() => { window.location.hash = "#updates"; });
+  await emptyPage.locator('#view-tools:not([hidden])').waitFor();
+  assert.equal(await emptyPage.locator('.nav-link[aria-current="page"]').getAttribute("data-view"), "tools");
+  await emptyPage.evaluate(() => { window.location.hash = "#section-formats"; });
+  await emptyPage.locator('#view-menu:not([hidden])').waitFor();
+  assert.equal(await emptyPage.locator('.nav-link[aria-current="page"]').getAttribute("data-view"), "menu");
+  await emptyPage.close();
+
+  // Populated operations opens directly on Operations with no inner scroll areas and shows truncation note.
+  const populated = [
+    {
+      id: "big", status: "completed", started: Date.now(), total: 250, done: 250, shown: 100, failed: 3, skipped: 0,
+      entries: [{ id: "0", name: "broken.png", status: "failed", canUndo: false, detail: "bad header" }]
+    },
+    {
+      id: "small", status: "completed", started: Date.now(), total: 1, done: 1, shown: 1, failed: 0, skipped: 0,
+      entries: [{ id: "0", name: "ok.png", status: "completed", canUndo: false, detail: "ok.jpg" }]
+    }
+  ];
+  const opsPage = await openWith(populated);
+  await opsPage.locator('#view-operations:not([hidden])').waitFor();
+  assert.equal(await opsPage.locator('.nav-link[aria-current="page"]').getAttribute("data-view"), "operations");
+  assert.equal(await opsPage.locator(".view:not([hidden])").count(), 1);
+  const scrollStyles = await opsPage.evaluate(() => {
+    const list = getComputedStyle(document.querySelector(".activity-list"));
+    const entries = getComputedStyle(document.querySelector(".activity-entries"));
+    return [list.overflowY, list.maxHeight, entries.overflowY, entries.maxHeight];
+  });
+  assert.deepEqual(scrollStyles, ["visible", "none", "visible", "none"]);
+  const bigBatch = opsPage.locator('.activity-batch[data-batch-id="big"]');
+  await bigBatch.locator(".activity-truncated").waitFor({ state: "visible" });
+  assert.match(await bigBatch.locator(".activity-truncated").textContent(), /100.*250.*failed/i);
+  const smallBatch = opsPage.locator('.activity-batch[data-batch-id="small"]');
+  await smallBatch.locator("summary").click();
+  assert.equal(await smallBatch.locator(".activity-truncated").isVisible(), false);
+  await opsPage.close();
+
+  // Opening with an explicit hash overrides default Operations start view.
+  const hashPage = await openWith(populated, "#updates");
+  await hashPage.locator('#view-tools:not([hidden])').waitFor();
+  assert.equal(await hashPage.locator('.nav-link[aria-current="page"]').getAttribute("data-view"), "tools");
+  await hashPage.close();
+});
+
+test("single save tracks unsaved changes, beforeunload, Ctrl+S and every menu result", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(defaults => {
+    window.menuMode = "updated";
+    window.saveCalls = 0;
+    window.reregisterCalls = 0;
+    window.__TAURI__ = { core: { invoke: async (command, args) => {
+      if (command === "get_state") return { defaults, config: { language: "en", jpeg_quality: 90 }, platform: "windows" };
+      if (command === "activity_list" || command === "dependency_status") return [];
+      if (command === "update_state") return { current: "0.3.0", automatic: false };
+      if (command === "report_details") return { version: "0.3.0", windows: "Windows 11" };
+      if (command === "save_config") {
+        window.saveCalls++;
+        return { config: args.config, menu: window.menuMode };
+      }
+      if (command === "reregister_menu") {
+        window.reregisterCalls++;
+        return { registered: 12, message: "Context menu updated (12)" };
+      }
+      throw new Error(command);
+    } } };
+  }, map);
+  await page.goto(UI_URL);
+  await page.locator("#jpeg-quality").waitFor();
+
+  // Initially clean: Save disabled, unsaved text hidden, Ctrl+S does nothing, beforeunload not cancelled.
+  assert.equal(await page.locator("#save-btn").isDisabled(), true);
+  assert.equal(await page.locator("#unsaved-indicator").isVisible(), false);
+  await page.keyboard.press("Control+s");
+  assert.equal(await page.evaluate(() => window.saveCalls), 0);
+  const beforeClean = await page.evaluate(() => {
+    const e = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  });
+  assert.equal(beforeClean, false);
+
+  // Editing marks dirty and enables Save and beforeunload warning; reverting clears it.
+  await page.locator("#jpeg-quality").press("ArrowLeft");
+  assert.equal(await page.locator("#save-btn").isDisabled(), false);
+  assert.equal(await page.locator("#unsaved-indicator").isVisible(), true);
+  const beforeDirty = await page.evaluate(() => {
+    const e = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  });
+  assert.equal(beforeDirty, true);
+  await page.locator("#jpeg-quality").press("ArrowRight");
+  assert.equal(await page.locator("#save-btn").isDisabled(), true);
+  assert.equal(await page.locator("#unsaved-indicator").isVisible(), false);
+
+  // Exercise each menu result returned by save_config.
+  for (const [mode, tone, pattern] of [
+    ["updated", "success", /menu updated/i],
+    ["unchanged", "success", /no changes/i],
+    ["none", "success", /not installed/i],
+    ["failed", "error", /could not be updated/i]
+  ]) {
+    await page.evaluate(m => { window.menuMode = m; }, mode);
+    await page.locator("#jpeg-quality").press("ArrowLeft");
+    await page.locator("#save-btn").click();
+    await page.locator("#save-btn:disabled").waitFor();
+    await page.locator(`#status-banner[data-tone="${tone}"]`).waitFor();
+    assert.match(await page.locator("#status-text").textContent(), pattern);
+    assert.equal(await page.locator("#save-btn").isDisabled(), true);
+    assert.equal(await page.locator("#unsaved-indicator").isVisible(), false);
+    assert.equal(await page.locator("#status-retry-btn").isVisible(), mode === "failed");
+  }
+
+  // Retrying after menu="failed" invokes reregister_menu and clears the retry button.
+  await page.locator("#status-retry-btn").click();
+  await page.locator('#status-banner[data-tone="success"]').waitFor();
+  assert.equal(await page.locator("#status-retry-btn").isVisible(), false);
+  assert.equal(await page.evaluate(() => window.reregisterCalls), 1);
+  assert.equal(await page.evaluate(() => window.saveCalls), 4);
+});
+
+test("size fields accept and format KB and MB including Turkish decimals", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(defaults => {
+    window.saved = [];
+    window.__TAURI__ = { core: { invoke: async (command, args) => {
+      if (command === "get_state") {
+        return { defaults, config: { language: "en", target_kb: 1500, video_target_kb: 25000 }, platform: "windows" };
+      }
+      if (command === "activity_list" || command === "dependency_status") return [];
+      if (command === "update_state") return { current: "0.3.0", automatic: false };
+      if (command === "report_details") return { version: "0.3.0", windows: "Windows 11" };
+      if (command === "preview_language") return {};
+      if (command === "save_config") {
+        window.saved.push(args.config);
+        return { config: args.config, menu: "unchanged" };
+      }
+      throw new Error(command);
+    } } };
+  }, map);
+  await page.goto(UI_URL);
+  await page.locator("#target-kb").waitFor();
+
+  assert.equal(await page.locator("#target-kb").inputValue(), "1.5 MB");
+  assert.equal(await page.locator("#video-kb").inputValue(), "25 MB");
+
+  // Switching to Turkish formats decimal MB with a comma.
+  await page.locator('a[href="#general"]').click();
+  await page.locator('[data-lang="tr"]').click();
+  await page.locator('a[href="#conversion"]').click();
+  assert.equal(await page.locator("#target-kb").inputValue(), "1,5 MB");
+  assert.equal(await page.locator("#video-kb").inputValue(), "25 MB");
+
+  // Reject invalid sizes without calling save_config.
+  await page.locator("#target-kb").fill("0 MB");
+  await page.locator("#save-btn").click();
+  await page.locator('#status-banner[data-tone="error"]').waitFor();
+  assert.equal(await page.evaluate(() => window.saved.length), 0);
+
+  await page.locator("#target-kb").fill("500 KB");
+  await page.locator("#video-kb").fill("1,5 MB");
+  await page.locator("#save-btn").click();
+  await page.locator("#save-btn:disabled").waitFor();
+  await page.locator('#status-banner[data-tone="success"]').waitFor();
+  const first = await page.evaluate(() => window.saved.at(-1));
+  assert.equal(first.target_kb, 500);
+  assert.equal(first.video_target_kb, 1500);
+  assert.equal(await page.locator("#target-kb").inputValue(), "500 KB");
+  assert.equal(await page.locator("#video-kb").inputValue(), "1,5 MB");
+
+  // Accept fractional MB and plain KB integers and normalize display.
+  await page.locator("#target-kb").fill("0,5 MB");
+  await page.locator("#video-kb").fill("1000");
+  await page.locator("#save-btn").click();
+  await page.locator("#save-btn:disabled").waitFor();
+  await page.locator('#status-banner[data-tone="success"]').waitFor();
+  const second = await page.evaluate(() => window.saved.at(-1));
+  assert.equal(second.target_kb, 500);
+  assert.equal(second.video_target_kb, 1000);
+  assert.equal(await page.locator("#video-kb").inputValue(), "1 MB");
+});
+
+test("optional tools poll dependency_progress and show download sizes on Install buttons", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  page.setDefaultTimeout(6000);
+  await page.addInitScript(defaults => {
+    window.progress = null;
+    window.progressPolls = 0;
+    window.installed = false;
+    window.__TAURI__ = { core: { invoke: async (command) => {
+      if (command === "get_state") return { defaults, config: { language: "en" }, platform: "windows" };
+      if (command === "activity_list") return [];
+      if (command === "update_state") return { current: "0.3.0", automatic: false };
+      if (command === "report_details") return { version: "0.3.0", windows: "Windows 11" };
+      if (command === "dependency_status") {
+        return [
+          { id: "ffmpeg", status: window.installed ? "ready" : "missing", path: "C:/tools/ffmpeg" },
+          { id: "pdfium", status: "missing", path: "C:/tools/pdfium" }
+        ];
+      }
+      if (command === "dependency_progress") {
+        window.progressPolls++;
+        return window.progress;
+      }
+      if (command === "install_dependency") {
+        return new Promise(resolve => { window.finishInstall = () => { window.installed = true; resolve(); }; });
+      }
+      throw new Error(command);
+    } } };
+  }, map);
+  await page.goto(UI_URL);
+  await page.locator('a[href="#tools"]').click();
+  await page.locator("#install-ffmpeg").waitFor();
+
+  assert.match(await page.locator("#install-ffmpeg").textContent(), /80 MB/);
+  assert.match(await page.locator("#install-pdfium").textContent(), /4 MB/);
+
+  await page.locator("#install-ffmpeg").click();
+  const rowProgress = page.locator("#dep-progress-ffmpeg");
+  const text = rowProgress.locator(".dep-progress-text");
+  const bar = rowProgress.locator(".dep-progress-bar");
+  await rowProgress.waitFor({ state: "visible" });
+  assert.ok(!/notification|approve/i.test(await page.locator("#dependencies [role=status]").textContent()));
+
+  await page.evaluate(() => { window.progress = { id: "ffmpeg", stage: "download", done: 20000000, total: 80000000 }; });
+  await text.filter({ hasText: "20 MB / 80 MB" }).waitFor();
+  assert.equal(await bar.getAttribute("value"), "20000000");
+  assert.equal(await bar.getAttribute("max"), "80000000");
+
+  await page.evaluate(() => { window.progress = { id: "ffmpeg", stage: "verify", done: 1, total: 2 }; });
+  await text.filter({ hasText: /Verifying.*50%/ }).waitFor();
+
+  await page.evaluate(() => { window.progress = { id: "ffmpeg", stage: "unpack", done: 3, total: 4 }; });
+  await text.filter({ hasText: /Unpacking.*75%/ }).waitFor();
+
+  await page.evaluate(() => window.finishInstall());
+  await page.locator('#dep-ffmpeg[data-status="ready"]').waitFor();
+  assert.equal(await rowProgress.isVisible(), false);
+  const pollsAfter = await page.evaluate(() => window.progressPolls);
+  await new Promise(resolve => setTimeout(resolve, 350));
+  assert.equal(await page.evaluate(() => window.progressPolls), pollsAfter);
 });
