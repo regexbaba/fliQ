@@ -203,7 +203,7 @@ fn dispatch(
         command @ (Command::Register | Command::Unregister) => {
             let register = matches!(command, Command::Register);
             let count = if register {
-                Config::load_first();
+                Config::load();
                 shell::register()?
             } else {
                 shell::unregister()?

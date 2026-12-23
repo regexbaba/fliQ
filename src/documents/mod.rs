@@ -1,5 +1,5 @@
 pub(crate) mod edit;
-mod external;
+pub(crate) mod external;
 pub(crate) mod heif;
 mod pdf;
 mod sheets;

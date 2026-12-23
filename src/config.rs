@@ -28,6 +28,16 @@ pub enum PerformanceMode {
     Performance,
 }
 
+/// Colours of the Settings window.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -48,6 +58,7 @@ pub struct Config {
     pub max_threads: usize,
     pub notifications: bool,
     pub language: String,
+    pub theme: Theme,
     pub adaptive_ordering: bool,
     /// Enabled conversion targets per source extension, in menu order.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -73,6 +84,7 @@ impl Default for Config {
             max_threads: 0,
             notifications: true,
             language: "en".into(),
+            theme: Theme::default(),
             adaptive_ordering: true,
             formats: BTreeMap::new(),
         }
@@ -93,15 +105,6 @@ pub fn config_dir() -> Option<PathBuf> {
 
 pub fn path() -> Option<PathBuf> {
     config_dir().map(|d| d.join("config.toml"))
-}
-
-/// The display language of the Windows account, such as tr-TR.
-#[cfg(windows)]
-fn system_language() -> String {
-    let mut buf = [0u16; 85];
-    // SAFETY: The buffer has the documented maximum locale name length.
-    let len = unsafe { windows::Win32::Globalization::GetUserDefaultLocaleName(&mut buf) };
-    String::from_utf16_lossy(&buf[..usize::try_from(len).unwrap_or(0).saturating_sub(1)])
 }
 
 /// Replace `path` atomically so a crash never leaves a truncated file.
@@ -125,22 +128,6 @@ impl Config {
             return Self::default();
         };
         Self::load_from(&path, log::report)
-    }
-
-    /// Like [`Config::load`], but a new file starts in the language of Windows.
-    /// Only registration and Settings call this, before anything is chosen.
-    pub fn load_first() -> Self {
-        #[cfg(windows)]
-        if let Some(path) = path().filter(|path| matches!(path.try_exists(), Ok(false))) {
-            let config = Self {
-                language: i18n::normalize_locale(&system_language()).to_owned(),
-                ..Self::default()
-            };
-            if let Err(err) = config.save_to(&path) {
-                log::report(&format!("warning: could not save config.toml: {err}"));
-            }
-        }
-        Self::load()
     }
 
     /// Whether a change from `other` alters the Explorer menu.
@@ -213,6 +200,7 @@ impl Config {
         });
         read!(max_threads, usize, |_: &usize| true);
         read!(notifications, bool, |_: &bool| true);
+        read!(theme, Theme, |_: &Theme| true);
         read!(adaptive_ordering, bool, |_: &bool| true);
         read!(language, String, |code: &String| {
             let primary = code.trim().split(['-', '_']).next().unwrap_or_default();
@@ -344,12 +332,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(windows)]
-    fn windows_reports_a_language() {
-        assert!(system_language().len() >= 2);
-    }
-
-    #[test]
     fn missing_creates_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("fliQ/config.toml");
@@ -360,12 +342,13 @@ mod tests {
         let data = fs::read_to_string(path).unwrap();
         assert!(data.contains("compress_jpeg_quality = 82"));
         assert!(data.contains("language = \"en\""));
+        assert!(data.contains("theme = \"dark\""));
         assert!(data.contains("adaptive_ordering = true"));
         assert!(!data.contains("formats"));
         assert!(data.contains("target_kb = 1000"));
         assert!(data.contains("resize = \"1920x1080\""));
         assert!(data.contains("performance_mode = \"balanced\""));
-        assert_eq!(data.lines().count(), 14);
+        assert_eq!(data.lines().count(), 15);
         assert_eq!(Config::default().threads(4), 4);
     }
     #[test]
@@ -385,11 +368,11 @@ mod tests {
     fn bad_values_preserve_valid_keys_and_original_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        let raw="jpeg_quality=101\nwebp_quality=67\nnotifications=5\nmax_threads=-1\nperformance_mode='unknown'\ncompress_jpeg_quality=0";
+        let raw="jpeg_quality=101\nwebp_quality=67\nnotifications=5\nmax_threads=-1\nperformance_mode='unknown'\ntheme='pink'\ncompress_jpeg_quality=0";
         fs::write(&path, raw).unwrap();
         let mut warnings = Vec::new();
         let cfg = Config::load_from(&path, |s| warnings.push(s.to_owned()));
-        assert_eq!(warnings.len(), 5);
+        assert_eq!(warnings.len(), 6);
         assert_eq!(
             cfg,
             Config {
@@ -403,7 +386,7 @@ mod tests {
             Config::load_from(&path, |s| warnings.push(s.to_owned())),
             Config::default()
         );
-        assert_eq!(warnings.len(), 6);
+        assert_eq!(warnings.len(), 7);
     }
     #[test]
     fn language_and_adaptive_ordering_are_validated() {
@@ -471,6 +454,7 @@ mod tests {
         let path = dir.path().join("nested/fliQ/config.toml");
         let mut cfg = Config {
             language: "tr".into(),
+            theme: Theme::Light,
             adaptive_ordering: false,
             max_threads: 2,
             performance_mode: PerformanceMode::Eco,

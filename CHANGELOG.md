@@ -13,6 +13,9 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 - Setup and uninstall follow the Windows display language in English or Turkish. The last page explains where the menu is and offers to open fliQ instead of the README.
 - Uninstalling offers to delete the downloaded FFmpeg and PDFium tools. It also removes old notification links and, together with the settings, the browser cache of the Settings window.
 - Settings shows the download, verification and unpacking of an optional tool while it installs.
+- File names in the Operation center open the folder in File Explorer with the file selected, for the original and for the result. A file that was moved or deleted is reported. Results from earlier versions have no location. Added tests.
+- fliQ now looks for FFmpeg on the computer before it asks to download it, including copies from WinGet, Scoop and Chocolatey. It must be version 7 or newer and have every encoder that the menu offers. PDFium runs inside fliQ, so only the exact library that fliQ would download is accepted. Settings shows "Already on this computer". Added tests.
+- Settings has a theme choice under General: dark, light or the Windows setting.
 
 ### Changed
 
@@ -27,7 +30,6 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 - Selections from the Windows 11 menu start at once instead of waiting 0.3 seconds for more files. The classic menu still waits, because Explorer starts it once per file.
 - Explorer menu entries that use a saved limit show it, such as "Fit file size (1 MB)" and "Resize (1920 × 1080)".
 - Saving in Settings also updates the Explorer menu if this installation registered it, so a new language, format order or limit appears without a second step.
-- On a computer set to Turkish, fliQ now starts in Turkish when no settings exist yet.
 - Summary notifications leave out counts of zero, name the reason when all failures or all skipped files share one, and read "2 failed. The file is empty (FQ-203)" instead of "0 processed, 2 failed (FQ-203)".
 - Clicking Install under Optional tools is now the consent for the download. The second confirmation, a Windows notification, made installation impossible with notifications turned off. Explorer and the CLI still ask.
 - Settings now says where to find fliQ in the Windows 11 right-click menu, both in the empty Operations list and beside the menu repair button.
@@ -37,6 +39,9 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 - Error help and Settings use the same names for the same things in English and Turkish, and point to Report a problem where the earlier advice ended with "send us the message".
 - Settings verifies the optional tools when their section is opened, not on every start. fliQ still verifies them before each use.
 - Settings no longer starts PowerShell to check its own signature on every launch. The check runs when an update is available. Installing an update verifies the same signatures as before.
+- Settings starts in English and dark on a new installation. A saved language stays. An installation without a theme setting becomes dark.
+- Settings uses the DM Sans and Sora fonts, which are included. Their licenses are in the third-party notices.
+- Settings opens faster. The window hands the saved settings and the history to the page, has the right background from the start and no longer shows another language or a white area first.
 
 ### Security
 
@@ -54,6 +59,7 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 - After a declined or failed FFmpeg download, a later conversion in the same session asks again instead of repeating the old error. One answer still covers every file of a selection, now for PDF tools too.
 - The message for a blocked download question points to Optional tools in Settings instead of a terminal.
 - The title bar of Settings follows the chosen language instead of always reading "fliQ Settings". Added a check to the live Windows test.
+- Error codes in the Operation center show a hand pointer and change colour under the mouse, so that they look clickable.
 
 ## [0.3.0-beta.3] - 2026-12-23
 

@@ -1,4 +1,4 @@
-use super::hidden;
+use super::{hidden, system};
 use crate::{
     error::{Code, FliqError, Result},
     i18n::Translator,
@@ -75,9 +75,11 @@ struct Map {
 }
 
 pub(super) struct Pack {
-    bin: PathBuf,
+    pub(super) bin: PathBuf,
     // Hold verified files open without write/delete sharing through child exit.
-    _guards: Vec<File>,
+    /// What `-encoders` printed, when finding the pack already needed it.
+    pub(super) encoders: Option<String>,
+    pub(super) _guards: Vec<File>,
 }
 
 impl Pack {
@@ -88,7 +90,7 @@ impl Pack {
     }
 }
 
-fn checked(path: &Path, expected: &str) -> Result<File> {
+pub(super) fn checked(path: &Path, expected: &str) -> Result<File> {
     checked_with_progress(path, expected, |_| {})
 }
 
@@ -142,6 +144,7 @@ fn verify(bin: &Path, spec: &Spec) -> Result<Pack> {
     }
     Ok(Pack {
         bin: bin.to_owned(),
+        encoders: None,
         _guards: guards,
     })
 }
@@ -325,6 +328,14 @@ fn local_root() -> Result<PathBuf> {
 }
 
 impl Component {
+    /// A copy that the user already has, which saves the download.
+    fn on_computer(&self) -> Option<Pack> {
+        match self.id {
+            "ffmpeg" => system::ffmpeg(),
+            _ => system::pdfium(self.spec.files.get("pdfium.dll")?),
+        }
+    }
+
     fn inspect(&self, base: &Path) -> DependencyStatus {
         let path = base.join(self.id).join(&self.spec.sha256);
         let status = match path.try_exists() {
@@ -343,7 +354,16 @@ impl Component {
 /// Check installed files without prompting, downloading or creating folders.
 pub fn dependency_status() -> Result<[DependencyStatus; 2]> {
     let base = local_root()?;
-    Ok(components()?.map(|component| component.inspect(&base)))
+    Ok(components()?.map(|component| {
+        let mut found = component.inspect(&base);
+        if found.status == "missing" {
+            if let Some(pack) = component.on_computer() {
+                found.status = "system";
+                found.path = pack.bin;
+            }
+        }
+        found
+    }))
 }
 
 fn load_component(id: &str, mode: Consent) -> Result<Pack> {
@@ -351,12 +371,13 @@ fn load_component(id: &str, mode: Consent) -> Result<Pack> {
         .into_iter()
         .find(|c| c.id == id)
         .ok_or_else(|| FliqError::InvalidMap("Unknown dependency".into()))?;
-    install(
-        &local_root()?.join(component.id),
-        &component.spec,
-        mode,
-        component.id,
-    )
+    let root = local_root()?.join(component.id);
+    if !matches!(mode, Consent::Settings) && !root.join(&component.spec.sha256).try_exists()? {
+        if let Some(pack) = component.on_computer() {
+            return Ok(pack);
+        }
+    }
+    install(&root, &component.spec, mode, component.id)
 }
 
 /// Install an optional tool requested from Settings; the click is consent.

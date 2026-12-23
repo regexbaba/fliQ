@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use fliq::{
-    config::Config,
+    config::{Config, Theme},
     formats::Format,
     i18n::{normalize_locale, Translator},
     shell::{self, Menu},
@@ -129,7 +129,7 @@ fn clear_usage_at(config_path: &Path, usage_path: &Path) -> Result<SettingsState
 
 #[tauri::command]
 fn get_state() -> Result<SettingsState, String> {
-    build_state(Config::load_first(), Usage::load())
+    build_state(Config::load(), Usage::load())
 }
 
 /// Saved settings take effect in Explorer without a second step. A user who
@@ -174,6 +174,44 @@ fn reregister_menu() -> Result<RegisterResult, String> {
 #[tauri::command]
 fn preview_language(language: String) -> BTreeMap<String, String> {
     Translator::new(&language).ui_strings()
+}
+
+fn window_theme(theme: Theme) -> Option<tauri::Theme> {
+    match theme {
+        Theme::Dark => Some(tauri::Theme::Dark),
+        Theme::Light => Some(tauri::Theme::Light),
+        Theme::System => None,
+    }
+}
+
+#[tauri::command]
+fn preview_theme(window: tauri::WebviewWindow, theme: Theme) -> Result<(), String> {
+    window
+        .set_theme(window_theme(theme))
+        .map_err(|e| e.to_string())
+}
+
+/// What the page shows first. Sending it along saves the page from asking and
+/// from showing another language until the answer is there.
+fn first_state(config: Config) -> String {
+    const LARGEST: usize = 512 * 1024;
+    let Ok(state) = build_state(config, Usage::load()) else {
+        return String::new();
+    };
+    #[cfg(windows)]
+    let batches = fliq::activity::list().ok();
+    #[cfg(not(windows))]
+    let batches: Option<serde_json::Value> = None;
+    let script = |batches| {
+        let first = serde_json::json!({ "state": state, "batches": batches });
+        format!("window.__FLIQ_FIRST__ = {first};")
+    };
+    let whole = script(batches);
+    if whole.len() <= LARGEST {
+        whole
+    } else {
+        script(None)
+    }
 }
 
 #[tauri::command]
@@ -231,6 +269,12 @@ async fn activity_clear() -> Result<(), String> {
 #[tauri::command]
 async fn activity_undo(batch_id: String, entry_id: String) -> Result<(), String> {
     settings_work(move || fliq::activity::undo(&batch_id, &entry_id)).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn activity_show(batch_id: String, entry_id: String, output: bool) -> Result<(), String> {
+    settings_work(move || fliq::activity::show(&batch_id, &entry_id, output)).await
 }
 
 #[cfg(windows)]
@@ -294,13 +338,32 @@ fn main() {
     };
     if let Err(err) = tauri::Builder::default()
         .setup(move |app| {
-            // The page sets its title in the chosen language; the title bar follows.
-            let _window =
-                tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
-                    .on_document_title_changed(|window, title| {
-                        let _ = window.set_title(&title);
-                    })
-                    .build()?;
+            let config = Config::load();
+            let theme = window_theme(config.theme);
+            let mut window = tauri::WebviewWindowBuilder::from_config(
+                app,
+                &app.config().app.windows[0],
+            )?
+            .title(Translator::new(&config.language).text("ui-title"))
+            .theme(theme)
+            .initialization_script(first_state(config))
+            // Starting the graphics process delays the first picture by about
+            // 200 ms, and this page draws as smoothly without it. The features
+            // are the ones that Tauri turns off by default.
+            .additional_browser_args(
+                "--disable-gpu --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+            )
+            // The page changes its title with the language; the title bar follows.
+            .on_document_title_changed(|window, title| {
+                let _ = window.set_title(&title);
+            });
+            // Without this the window is white until the page is drawn.
+            window = match theme {
+                Some(tauri::Theme::Dark) => window.background_color((0x1e, 0x1e, 0x1e).into()),
+                Some(_) => window.background_color((0xff, 0xff, 0xff).into()),
+                None => window,
+            };
+            let _window = window.build()?;
             #[cfg(windows)]
             {
                 use tauri::Manager;
@@ -312,6 +375,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_state,
             preview_language,
+            preview_theme,
             save_config,
             reregister_menu,
             clear_usage,
@@ -327,6 +391,8 @@ fn main() {
             activity_clear,
             #[cfg(windows)]
             activity_undo,
+            #[cfg(windows)]
+            activity_show,
             #[cfg(windows)]
             activity_retry,
             #[cfg(windows)]
@@ -404,6 +470,7 @@ mod tests {
             performance_mode: Default::default(),
             notifications: false,
             language: "tr-TR".into(),
+            theme: Default::default(),
             adaptive_ordering: false,
             formats,
         };

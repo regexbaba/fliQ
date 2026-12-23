@@ -155,6 +155,11 @@ struct Entry {
     /// The reason in every language, so the list follows a language change.
     #[serde(default)]
     messages: BTreeMap<String, String>,
+    /// Where the file and its result are, to show them in Explorer.
+    #[serde(default)]
+    source: Option<PathBuf>,
+    #[serde(default)]
+    output: Option<PathBuf>,
     published: Option<Published>,
     /// A [`Retry`] for a failure. Kept as plain JSON so that an operation from
     /// another version cannot make the whole history unreadable.
@@ -386,6 +391,12 @@ impl Recorder {
                 partial,
                 code,
                 messages: reasons,
+                source: Some(task.file.clone()),
+                output: result
+                    .as_ref()
+                    .ok()
+                    .map(|out| out.output.clone())
+                    .filter(|output| *output != task.file),
                 published,
                 retry: result.as_ref().err().and_then(|_| Retry::describe(task)),
             });
@@ -427,6 +438,7 @@ pub fn list() -> io::Result<serde_json::Value> {
         let entries: Vec<_> = b.entries.iter().map(|e| serde_json::json!({
             "id": e.id, "name": e.name, "detail": e.detail, "status": e.status,
             "stills": e.stills, "partial": e.partial, "code": e.code, "messages": e.messages,
+            "canShow": e.source.is_some(), "canShowOutput": e.output.is_some(),
             "canUndo": status != "running" && e.published.is_some()
         })).collect();
         serde_json::json!({"id": b.id, "started": b.started, "total": b.total, "done": b.done, "shown": b.entries.len(),
@@ -578,8 +590,24 @@ pub fn undo(batch_id: &str, entry_id: &str) -> io::Result<()> {
         let dest = receipt.rename(file)?;
         entry.detail = filename(&dest);
         entry.status = "undone".into();
+        entry.output = Some(dest);
         Ok(())
     })
+}
+
+fn location(dir: &Path, batch_id: &str, entry_id: &str, output: bool) -> io::Result<PathBuf> {
+    read_batches(dir)?
+        .into_iter()
+        .find(|b| b.id == batch_id)
+        .and_then(|b| b.entries.into_iter().find(|e| e.id == entry_id))
+        .and_then(|e| if output { e.output } else { e.source })
+        .filter(|path| path.is_absolute() && path.exists())
+        .ok_or(io::ErrorKind::NotFound.into())
+}
+
+/// Select a listed file, or its result, in Explorer.
+pub fn show(batch_id: &str, entry_id: &str, output: bool) -> Result<()> {
+    crate::notify::select_in_explorer(&location(&root()?, batch_id, entry_id, output)?)
 }
 
 #[cfg(test)]
@@ -622,6 +650,31 @@ mod tests {
         assert!(receipt.undo().is_err());
         assert_eq!(fs::read(&input).unwrap(), b"original");
         assert_eq!(fs::read(input.with_extension("png")).unwrap(), b"existing");
+    }
+
+    #[test]
+    fn locations_come_from_the_history_and_must_exist() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("çalışma.webp");
+        fs::write(&file, b"original").unwrap();
+        // Saved by an earlier version, without locations.
+        let old = serde_json::json!({"id": "0", "name": "old.webp", "status": "completed", "detail": "old.png", "published": null});
+        let mut new = old.clone();
+        new["id"] = "1".into();
+        new["source"] = file.to_str().into();
+        new["output"] = tmp.path().join("çalışma.png").to_str().into();
+        let history = serde_json::json!([{"id": "batch", "started": 1, "total": 2, "done": 2, "failed": 0, "skipped": 0, "entries": [old, new]}]);
+        fs::write(tmp.path().join("history.json"), history.to_string()).unwrap();
+        let find = |batch, entry, output| location(tmp.path(), batch, entry, output).ok();
+        assert_eq!(find("batch", "1", false), Some(file));
+        for (batch, entry, output) in [
+            ("batch", "1", true),
+            ("batch", "0", false),
+            ("batch", "2", false),
+            ("other", "1", false),
+        ] {
+            assert_eq!(find(batch, entry, output), None);
+        }
     }
 
     #[test]

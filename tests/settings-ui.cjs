@@ -29,6 +29,9 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
           return [];
         case "preview_language":
           return { "ui-title": args.language === "tr" ? "fliQ Ayarları" : "fliQ Settings" };
+        case "preview_theme":
+          (window.themes ??= []).push(args.theme);
+          return;
         case "clear_usage":
           if (window.failReset) throw new Error("Reset failed");
           return;
@@ -53,6 +56,13 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   assert.equal(await page.locator("#performance-mode").inputValue(), "balanced");
   await page.locator("#performance-mode").selectOption("eco");
   await page.locator("#notifications").press("Space");
+  // Dark is the default. A choice shows at once and is saved with the rest.
+  const theme = name => page.locator(`[data-theme-choice="${name}"]`);
+  assert.equal(await theme("dark").getAttribute("aria-pressed"), "true");
+  await theme("light").click();
+  assert.equal(await theme("light").getAttribute("aria-pressed"), "true");
+  assert.equal(await theme("dark").getAttribute("aria-pressed"), "false");
+  assert.deepEqual(await page.evaluate(() => window.themes), ["light"]);
   await page.locator('a[href="#conversion"]').click();
   await page.locator("#profile-add").click();
   const profile = page.locator(".profile-row");
@@ -373,10 +383,12 @@ test("operation center polls visible batches, preserves confirmation and keeps r
       if (command === "preview_language") return { "ui-activity-title": "İşlem merkezi",
         "ui-activity-help": "Nasıl çözülür?", "ui-activity-help-failed": "Sayfa açılamadı.",
         "ui-activity-retry": "Başarısızları yeniden dene", "ui-activity-retry-started": "Deneniyor.",
+        "ui-activity-missing": "Dosya yerinde değil.", "ui-activity-show": "Göster",
         "ui-activity-retry-failed": "Başlatılamadı.", "ui-activity-stills": "yalnız ilk kare", "ui-activity-still": "Animasyon korunmadı.",
         "ui-activity-partials": "eksik", "ui-activity-partial": "Dosya eksik." };
       if (command === "activity_clear") { window.cleared = true; return; }
       if (command === "activity_retry") { if (window.offline) throw "x"; window.retried = args; return; }
+      if (command === "activity_show") { (window.shown ??= []).push(args); if (window.offline) throw "x"; return; }
       if (command === "error_page") { window.opened = args; if (window.offline) throw "x"; return; }
       if (command !== "activity_list") throw new Error(command);
       window.polls++;
@@ -388,7 +400,8 @@ test("operation center polls visible batches, preserves confirmation and keeps r
       return window.cleared ? [active] : [active, {
         id: "b", status: "completed", started: Date.now(), total: 3, done: 3,
         failed: 2, skipped: 0, stills: 1, partial: 1, retry: window.retried ? 0 : 2, entries: [
-          { id: "0", name: "sample.webp", status: "completed", canUndo: true, detail: "sample.png", stills: 1, partial: 1 }
+          { id: "0", name: "sample.webp", status: "completed", canUndo: true, detail: "sample.png", stills: 1, partial: 1,
+            canShow: true, canShowOutput: true }
         ]
       }];
     } } };
@@ -428,6 +441,27 @@ test("operation center polls visible batches, preserves confirmation and keeps r
   // A failure links to its explanation, a success and older records do not.
   assert.ok(await previous.locator(".activity-help").isHidden());
   const help = active.locator(".activity-help");
+  // Both names open the folder. Earlier results do not know where the file is.
+  assert.ok(await active.locator(".activity-name").isDisabled());
+  assert.equal(await previous.locator(".activity-name").getAttribute("title"), "Göster");
+  await previous.locator(".activity-name").click();
+  await previous.locator(".activity-output").click();
+  assert.deepEqual(await page.evaluate(() => window.shown),
+    [{ batchId: "b", entryId: "0", output: false }, { batchId: "b", entryId: "0", output: true }]);
+  await page.evaluate(() => { window.offline = true; });
+  await previous.locator(".activity-output").click();
+  await page.locator('.activity-notice[data-tone="error"]', { hasText: "Dosya yerinde değil." }).waitFor();
+  await page.evaluate(() => { window.offline = false; });
+  // The pointer and the colour show that these can be clicked.
+  for (const link of [help, previous.locator(".activity-name"), previous.locator(".activity-output")]) {
+    const look = () => link.evaluate(el => [getComputedStyle(el).cursor, getComputedStyle(el).color]);
+    await page.mouse.move(0, 0);
+    const before = await look();
+    await link.hover();
+    const after = await look();
+    assert.equal(after[0], "pointer");
+    assert.notEqual(after[1], before[1]);
+  }
   assert.equal(await help.innerText(), "FQ-103 · Nasıl çözülür?");
   await help.click();
   assert.deepEqual(await page.evaluate(() => window.opened), { language: "tr", code: "FQ-103" });
@@ -586,6 +620,35 @@ test("problem reports show their contents first and recover from errors", async 
     }
     await page.close();
   }
+});
+
+test("the first page uses what the window hands over, a reload asks again", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(defaults => {
+    const state = quality => ({ defaults, config: { language: "en", jpeg_quality: quality, formats: {} }, platform: "windows" });
+    window.calls = [];
+    window.__FLIQ_FIRST__ = { state: state(71), batches: [] };
+    window.__TAURI__ = { core: { invoke: async command => {
+      window.calls.push(command);
+      return command === "get_state" ? state(72) : command === "activity_list" ? [] : {};
+    } } };
+  }, map);
+  await page.goto(UI_URL);
+  await page.locator("#jpeg-quality").waitFor();
+  assert.equal(await page.locator("#jpeg-quality").inputValue(), "71");
+  assert.ok(!(await page.evaluate(() => window.calls)).includes("get_state"));
+  // The local font files load. Everything else would fall back silently.
+  for (const font of ["400 13px 'DM Sans'", "500 13px 'DM Sans'", "600 13px 'DM Sans'", "400 13px Sora"]) {
+    assert.equal(await page.evaluate(f => document.fonts.load(f, "ığşĞİŞ").then(list => list.length), font), 1, font);
+  }
+  assert.deepEqual(await page.evaluate(() => [...new Set([...document.querySelectorAll("body *")]
+    .map(el => getComputedStyle(el).fontFamily.split(",")[0].replace(/"/g, "")))].sort()), ["DM Sans", "Sora"]);
+  await page.reload();
+  await page.locator("#jpeg-quality").waitFor();
+  assert.equal(await page.locator("#jpeg-quality").inputValue(), "72");
 });
 
 test("operation center only mounts expanded rows and refreshes them from the latest snapshot", async t => {

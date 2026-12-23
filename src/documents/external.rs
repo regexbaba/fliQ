@@ -43,6 +43,12 @@ fn installed(name: &str, _subdir: &str) -> Option<PathBuf> {
 
 #[cfg(windows)]
 fn installed(name: &str, subdir: &str) -> Option<PathBuf> {
+    places(name, subdir).next()
+}
+
+/// Every copy of a program or library in the usual places and on PATH.
+#[cfg(windows)]
+pub(crate) fn places(name: &str, subdir: &str) -> impl Iterator<Item = PathBuf> {
     let mut paths = Vec::new();
     for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
         let key = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{name}");
@@ -63,7 +69,7 @@ fn installed(name: &str, subdir: &str) -> Option<PathBuf> {
     if let Some(path) = env::var_os("PATH") {
         paths.extend(env::split_paths(&path).map(|dir| dir.join(name)));
     }
-    paths.into_iter().find(|p| p.is_absolute() && p.is_file())
+    paths.into_iter().filter(|p| p.is_absolute() && p.is_file())
 }
 
 const PANDOC: (&str, &str) = ("Pandoc", "https://pandoc.org/installing.html");

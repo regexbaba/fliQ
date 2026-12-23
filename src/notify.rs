@@ -91,18 +91,22 @@ fn resolve(dir: &Path, uri: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-pub(crate) fn reveal(uri: &str) -> Result<()> {
+/// Open the folder of `path` in Explorer with the file selected.
+pub(crate) fn select_in_explorer(path: &Path) -> Result<()> {
     use std::os::windows::process::CommandExt;
-    if uri == DETAILS_URI {
-        Command::new(settings_program().ok_or(FliqError::InvalidAction)?).spawn()?;
-        return Ok(());
-    }
-    let path = resolve(&action_dir()?, uri)?;
     let windows = env::var_os("SystemRoot").ok_or(FliqError::InvalidAction)?;
     Command::new(PathBuf::from(windows).join("explorer.exe"))
         .raw_arg(format!(r#"/select,"{}""#, path.display()))
         .spawn()?;
     Ok(())
+}
+
+pub(crate) fn reveal(uri: &str) -> Result<()> {
+    if uri == DETAILS_URI {
+        Command::new(settings_program().ok_or(FliqError::InvalidAction)?).spawn()?;
+        return Ok(());
+    }
+    select_in_explorer(&resolve(&action_dir()?, uri)?)
 }
 
 fn toast(xml: &str) -> WinResult<ToastNotification> {

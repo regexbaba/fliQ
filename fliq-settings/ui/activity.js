@@ -177,8 +177,13 @@
       const li = el("li", "activity-entry");
       li.dataset.entryId = entryId;
       const main = el("div", "activity-entry-main");
-      const name = el("span", "activity-name");
+      const name = el("button", "activity-name");
+      name.type = "button";
       const detail = el("p", "activity-detail");
+      const reason = el("span");
+      const output = el("button", "activity-output");
+      output.type = "button";
+      detail.append(reason, output);
       const warning = el("p", "activity-detail activity-warning");
       const help = el("button", "activity-help");
       help.type = "button";
@@ -189,7 +194,7 @@
       const actions = el("div", "activity-entry-actions");
       side.append(badge, actions);
       li.append(main, side);
-      return { li, name, detail, warning, help, badge, actions, mode: "none", btns: {} };
+      return { li, name, detail, reason, output, warning, help, badge, actions, mode: "none", btns: {} };
     }
 
     function setBtn(btn, suffix, fileName, busy, forceLabels) {
@@ -385,11 +390,16 @@
             eRec.li.dataset.status = eStatus;
             const fileName = String(entry.name || "");
             eRec.name.textContent = fileName;
-            eRec.name.title = fileName;
+            eRec.name.disabled = !entry.canShow;
+            eRec.name.title = entry.canShow ? tr("show") : fileName;
 
             const reason = entry.messages?.[document.documentElement.lang] ?? entry.detail;
             const detailText = typeof reason === "string" ? reason.trim() : "";
-            eRec.detail.textContent = detailText;
+            const isOutput = Boolean(entry.canShowOutput);
+            eRec.reason.textContent = isOutput ? "" : detailText;
+            eRec.output.textContent = isOutput ? detailText : "";
+            eRec.output.title = isOutput ? tr("show") : "";
+            eRec.output.hidden = !isOutput;
             eRec.detail.hidden = !detailText;
 
             const warnings = [["stills", "still"], ["partial", "partial"]]
@@ -598,6 +608,15 @@
       }
     }
 
+    async function showFile(batchId, entryId, output) {
+      try {
+        await callBackend("activity_show", { batchId, entryId, output });
+        if (notice.source === "action") setNotice("", "idle", "");
+      } catch {
+        setNotice("missing", "error", "action");
+      }
+    }
+
     async function clearFinished() {
       if (clearing || inFlightUndo.size > 0) return;
       clearing = true;
@@ -654,6 +673,10 @@
       }
       if (!li) return;
       const entryId = li.dataset.entryId;
+      if (btn.classList.contains("activity-name") || btn.classList.contains("activity-output")) {
+        showFile(batchId, entryId, btn.classList.contains("activity-output"));
+        return;
+      }
       const key = entryKey(batchId, entryId);
 
       if (btn.classList.contains("activity-undo")) {

@@ -96,6 +96,7 @@
 }
 
 .activity-time {
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: 12px;
   color: var(--text-muted);
@@ -111,16 +112,18 @@
 }
 
 .activity-fraction {
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: 400;
   color: var(--text);
 }
 
 .activity-count {
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .activity-count[data-tone="failed"] {
@@ -227,6 +230,42 @@
   flex: 1;
 }
 
+.activity-name,
+.activity-output,
+.activity-help {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.activity-name:hover,
+.activity-output:hover,
+.activity-help:hover {
+  color: var(--accent);
+}
+
+.activity-name:hover,
+.activity-output:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Results of earlier versions do not say where the file is. */
+.activity-name:disabled,
+.activity-output:disabled {
+  color: inherit;
+  text-decoration: none;
+  cursor: default;
+}
+
+.activity-output {
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
 .activity-name {
   display: block;
   font-size: 13px;
@@ -251,11 +290,7 @@
 
 .activity-help {
   margin: 4px 0 0;
-  padding: 0;
-  border: 0;
-  background: none;
   color: var(--text);
-  font: inherit;
   font-size: 12px;
   text-decoration: underline;
   text-underline-offset: 3px;

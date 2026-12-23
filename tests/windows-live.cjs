@@ -14,6 +14,8 @@ const fixtures = resolve(__dirname, "fixtures");
 function profile(t) {
   const cwd = fs.mkdtempSync(join(os.tmpdir(), "fliQ şehir ışıkları "));
   const env = { ...process.env, APPDATA: cwd, LOCALAPPDATA: cwd, FLIQ_TEST_SESSION: require("node:crypto").randomUUID() };
+  // A tool that this computer already has would count as installed.
+  for (const key of Object.keys(env)) if (/^path$/i.test(key)) env[key] = join(process.env.SystemRoot, "System32");
   t.after(() => fs.promises.rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   return { env, cwd, windowsHide: true };
 }
@@ -81,6 +83,8 @@ async function settings(options, check) {
     const context = browser.contexts()[0];
     const page = context.pages()[0] || await context.waitForEvent("page", { timeout: 15000 });
     page.setDefaultTimeout(10000);
+    // Playwright forces a light page. Follow the window instead.
+    await page.emulateMedia({ colorScheme: null });
     await page.locator('.nav-link[aria-current="page"]').waitFor();
     await check(page, app);
   } finally {
@@ -201,6 +205,13 @@ test("WebView2 retries only the failed file after it is repaired", async t => {
     await batches.first().locator('.activity-badge[data-status="completed"]').first().waitFor();
     assert.equal(await batches.first().locator(".activity-fraction").textContent(), "1/1");
     assert.equal(await page.locator(".activity-retry:visible").count(), 0);
+    // A result that was moved away is reported instead of opening some folder.
+    const output = join(opts.cwd, "bozuk & boş.png");
+    fs.renameSync(output, output + ".moved");
+    if (!(await batches.first().evaluate(el => el.open))) await batches.first().locator("summary").click();
+    await batches.first().locator(".activity-output").click();
+    await page.locator('.activity-notice[data-tone="error"]').waitFor();
+    fs.renameSync(output + ".moved", output);
   });
   assert.ok(fs.existsSync(join(opts.cwd, "bozuk & boş.png")));
   assert.deepEqual(fs.readdirSync(opts.cwd).filter(name => name.startsWith("sağlam")).sort(), ["sağlam.png", "sağlam.webp"]);
@@ -242,7 +253,13 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
   const row = (page, fmt) => page.locator('[data-target="' + fmt + '"]');
   await settings(opts, async (page, app) => {
     const original = fs.readFileSync(config, "utf8");
+    // A new installation starts in English and dark, whatever Windows uses.
     await windowTitle(app, "fliQ Settings");
+    const dark = () => page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches);
+    assert.equal(await dark(), true);
+    await view(page, "general");
+    await page.locator('[data-theme-choice="light"]').click();
+    await page.waitForFunction(() => !matchMedia("(prefers-color-scheme: dark)").matches);
     await view(page, "tools");
     await page.locator('#dep-ffmpeg[data-status="missing"]').waitFor();
     await page.locator('#dep-pdfium[data-status="missing"]').waitFor();
@@ -298,6 +315,7 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
     await page.locator("#save-btn").click();
     await page.locator('[data-tone="success"]').waitFor({ state: "attached" });
     assert.match(fs.readFileSync(config, "utf8"), /jpeg_quality = 89/);
+    assert.match(fs.readFileSync(config, "utf8"), /theme = "light"/);
   });
   await settings(opts, async (page, app) => {
     assert.equal(await page.title(), "fliQ Ayarları");

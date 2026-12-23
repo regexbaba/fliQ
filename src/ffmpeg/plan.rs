@@ -3,7 +3,14 @@ use crate::formats::Format;
 use serde::Deserialize;
 use std::collections::HashSet;
 
-const H264_ENCODERS: [&str; 4] = ["h264_nvenc", "h264_qsv", "h264_amf", "libopenh264"];
+// libx264 comes only with an FFmpeg that was already on the computer.
+const H264_ENCODERS: [&str; 5] = [
+    "h264_nvenc",
+    "h264_qsv",
+    "h264_amf",
+    "libx264",
+    "libopenh264",
+];
 // Below this size starting the GPU decoder costs more than it saves.
 const MIN_GPU_DECODE_PIXELS: u64 = 1280 * 720;
 // NVENC accepts no larger H.264 frames, so decoding them first is wasted work.
@@ -242,7 +249,7 @@ fn plan_h264_container(
     if video_encoders.is_empty() {
         return Err(FliqError::media(
             Code::NoEncoder,
-            "no supported H.264 encoder available (tried h264_nvenc, h264_qsv, h264_amf, libopenh264)",
+            "no supported H.264 encoder available (tried h264_nvenc, h264_qsv, h264_amf, libx264, libopenh264)",
         ));
     }
 
@@ -364,6 +371,12 @@ fn push_h264_encoder_args(args: &mut Vec<String>, encoder: &str, fast: bool) {
             &[
                 "-c:v", "h264_amf", "-quality", "balanced", "-rc", "cqp", "-qp_i", "23", "-qp_p",
                 "23", "-pix_fmt", "yuv420p",
+            ],
+        ),
+        "libx264" => push_args(
+            args,
+            &[
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
             ],
         ),
         "libopenh264" => push_args(

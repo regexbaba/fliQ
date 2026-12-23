@@ -67,6 +67,8 @@
     "ui-activity-partials": "incomplete source",
     "ui-activity-partial": "The source file is incomplete, so part of the picture may be missing.",
     "ui-activity-help": "How to fix",
+    "ui-activity-show": "Show in File Explorer",
+    "ui-activity-missing": "This file is no longer there. It may have been moved, renamed or deleted.",
     "ui-activity-help-failed": "Could not open the page. Visit fliqconvert.vercel.app/en/errors in your browser.",
     "ui-activity-retry": "Retry failed files",
     "ui-activity-retry-started": "Retrying. The new operation appears at the top.",
@@ -98,6 +100,7 @@
     "ui-dep-stage-download": "Downloading",
     "ui-dep-stage-verify": "Verifying",
     "ui-dep-stage-unpack": "Unpacking",
+    "ui-dep-system": "Already on this computer",
     "ui-dep-checking": "Checking local files…",
     "ui-dep-installing": "Installing…",
     "ui-dep-cancelled": "Installation cancelled.",
@@ -151,6 +154,10 @@
     "ui-menu-repair": "Install or repair the menu",
     "ui-menu-repair-hint": "Saving updates the right-click menu automatically. On Windows 11, look under Show more options (Shift+F10) first. If fliQ is missing there too, use this.",
     "ui-language": "Language",
+    "ui-theme": "Theme",
+    "ui-theme-dark": "Dark",
+    "ui-theme-light": "Light",
+    "ui-theme-system": "System",
     "ui-language-hint": "Previews in this window immediately. Click Save to also update the right-click menu.",
     "ui-section-formats": "Formats & order",
     "ui-formats-hint": "Choose an extension, pick which targets appear, and drag to reorder.",
@@ -200,6 +207,8 @@
 
   const PERFORMANCE_MODES = new Set(["eco", "balanced", "performance"]);
 
+  const THEMES = new Set(["dark", "light", "system"]);
+
   const state = {
     config: {
       jpeg_quality: 90,
@@ -216,6 +225,7 @@
       max_threads: 0,
       notifications: true,
       language: "en",
+      theme: "dark",
       adaptive_ordering: false,
       formats: {}
     },
@@ -261,6 +271,7 @@
     notifications: document.getElementById("notifications"),
     adaptiveOrdering: document.getElementById("adaptive-ordering"),
     clearUsageBtn: document.getElementById("clear-usage-btn"),
+    themeGroup: document.getElementById("theme-group"),
     languageGroup: document.getElementById("language-group"),
     extSearch: document.getElementById("ext-search"),
     extList: document.getElementById("ext-list"),
@@ -482,6 +493,7 @@
       max_threads: Number(state.config.max_threads),
       notifications: Boolean(state.config.notifications),
       language: normalizeLangCode(state.config.language),
+      theme: state.config.theme,
       adaptive_ordering: Boolean(state.config.adaptive_ordering),
       formats: cleanFormats
     });
@@ -696,6 +708,7 @@
       max_threads: clampInt(state.config.max_threads, 0, 64, 0),
       notifications: Boolean(state.config.notifications),
       language: state.config.language || "en",
+      theme: state.config.theme,
       adaptive_ordering: Boolean(state.config.adaptive_ordering),
       formats: cleanFormats
     };
@@ -728,6 +741,7 @@
         ...state.config,
         ...payload.config,
         performance_mode: normalizePerformanceMode(payload.config.performance_mode ?? state.config.performance_mode),
+        theme: THEMES.has(payload.config.theme) ? payload.config.theme : "dark",
         profiles: payload.config.profiles || [],
         formats: payload.config.formats ? { ...payload.config.formats } : {}
       };
@@ -791,6 +805,9 @@
     el.languageGroup.querySelectorAll(".segmented-btn").forEach((btn) => {
       const isSelected = btn.dataset.lang === activeLang;
       btn.setAttribute("aria-pressed", String(isSelected));
+    });
+    el.themeGroup.querySelectorAll(".segmented-btn").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.themeChoice === state.config.theme));
     });
 
     updateDirtyUI();
@@ -1396,6 +1413,20 @@
       });
     });
 
+    el.themeGroup.querySelectorAll(".segmented-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const theme = btn.dataset.themeChoice;
+        if (state.busy || state.config.theme === theme) return;
+        state.config.theme = theme;
+        renderControls();
+        try {
+          await callBackend("preview_theme", { theme });
+        } catch (err) {
+          setStatus("error", err && err.message ? err.message : String(err));
+        }
+      });
+    });
+
     el.clearUsageBtn.addEventListener("click", () => {
       clearUsageHistory();
     });
@@ -1638,11 +1669,20 @@
     }
   }
 
+  // The window hands over what the page shows first. After a reload that copy is
+  // old, so the page asks again.
+  function firstState() {
+    const first = window.__FLIQ_FIRST__;
+    delete window.__FLIQ_FIRST__;
+    return performance.getEntriesByType("navigation")[0]?.type === "navigate" ? first : undefined;
+  }
+
   async function init() {
     setBusy(true);
     bindEvents();
     try {
-      const initialState = await callBackend("get_state");
+      const first = firstState();
+      const initialState = first?.state ?? await callBackend("get_state");
       applyBackendState(initialState, true);
 
       const isWindows = state.platform === "windows";
@@ -1655,7 +1695,7 @@
       let initialBatches = null;
       if (isWindows && !hashRoute) {
         try {
-          const list = await callBackend("activity_list");
+          const list = first?.batches ?? await callBackend("activity_list");
           if (Array.isArray(list)) initialBatches = list;
         } catch {
           initialBatches = null;

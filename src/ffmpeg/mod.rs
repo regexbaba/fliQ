@@ -1,6 +1,7 @@
 pub(crate) mod compress;
 pub(crate) mod manager;
 mod plan;
+mod system;
 
 use crate::{
     error::{Code, FliqError, Result},
@@ -35,6 +36,9 @@ fn encoders(pack: &manager::Pack) -> Result<&'static str> {
     static CACHE: OnceLock<std::result::Result<String, String>> = OnceLock::new();
     CACHE
         .get_or_init(|| {
+            if let Some(listing) = &pack.encoders {
+                return Ok(listing.clone());
+            }
             let result = pack
                 .command("ffmpeg.exe")
                 .args(["-hide_banner", "-encoders"])
