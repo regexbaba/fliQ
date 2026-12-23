@@ -410,6 +410,7 @@
     }
 
     document.getElementById("activity")?.dispatchEvent(new Event("activity-visibility"));
+    if (resolved === "tools") document.getElementById("dependencies").dispatchEvent(new Event("dependencies-show"));
 
     const main = document.getElementById("app-main");
     if (targetId) {
@@ -1546,7 +1547,8 @@
     }
     panel.addEventListener("dependencies-language", renderProgress);
     applyTranslations();
-    check();
+    // Verifying the tools reads about 100 MB, so wait until they are in view.
+    panel.addEventListener("dependencies-show", () => check(), { once: true });
   }
 
   async function initReport() {

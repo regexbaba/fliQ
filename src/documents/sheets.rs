@@ -67,7 +67,10 @@ fn xlsx_to_csv(input: &Path) -> Result<PathBuf> {
         let mut writer = csv::Writer::from_writer(file);
         for row in range.rows() {
             writer
-                .write_record(row.iter().map(cell_to_csv_string))
+                .write_record(row.iter().map(|cell| match cell {
+                    Data::String(text) => plain_text(text),
+                    other => cell_to_csv_string(other),
+                }))
                 .map_err(csv_write_err)?;
         }
         writer.flush()?;
@@ -206,6 +209,33 @@ fn is_formula_like(raw: &str) -> bool {
         raw.as_bytes().first(),
         Some(b'=' | b'+' | b'-' | b'@' | b'\t' | b'\r')
     ) || matches!(trimmed.as_bytes().first(), Some(b'=' | b'+' | b'-' | b'@'))
+}
+
+/// A CSV cannot mark a cell as text, so a spreadsheet program would run one
+/// that looks like a formula. An apostrophe prevents that. After + - and @ only
+/// a function call or an external command (`+cmd|'/c calc'!A1`) counts, so that
+/// phone numbers, lists and user names stay as they are.
+fn plain_text(text: &str) -> String {
+    let start = text.trim_start();
+    let runs = match start.as_bytes().first() {
+        Some(b'=') => true,
+        Some(b'+' | b'-' | b'@') => {
+            (start.contains('|') && start.contains('!'))
+                || start.match_indices('(').any(|(end, _)| {
+                    start[..end]
+                        .chars()
+                        .rev()
+                        .take_while(|c| c.is_alphanumeric() || matches!(c, '.' | '_'))
+                        .any(char::is_alphabetic)
+                })
+        }
+        _ => false,
+    };
+    if runs {
+        format!("'{text}")
+    } else {
+        text.to_owned()
+    }
 }
 
 fn has_leading_zero_digits(raw: &str) -> bool {
@@ -407,6 +437,49 @@ mod tests {
             Data::Float(value) => assert_eq!(*value, expected),
             Data::Int(value) => assert_eq!(*value as f64, expected),
             other => panic!("expected numeric cell {expected}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn exported_text_cannot_run_as_a_formula() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("cells.xlsx");
+        let runs = [
+            "=1+1",
+            " =HYPERLINK(\"http://example.com\")",
+            "+cmd|'/c calc'!A1",
+            "@SUM(A1:A9)",
+            "-LOG10(5)",
+        ];
+        let harmless = [
+            "+90 (532) 000 00 00",
+            "+90(532)0000000",
+            "-5 (yaklaşık)",
+            "- madde",
+            "@fliq",
+            "a=b",
+        ];
+        let mut workbook = Workbook::new();
+        let sheet = workbook.add_worksheet();
+        for (row, text) in runs.iter().chain(&harmless).enumerate() {
+            sheet.write_string(row as u32, 0, *text).unwrap();
+            sheet.write_number(row as u32, 1, -5.0).unwrap();
+        }
+        workbook.save(&input).unwrap();
+        let output = convert(&input, Format::Xlsx, Format::Csv).unwrap();
+        let rows: Vec<_> = csv::ReaderBuilder::new()
+            .has_headers(false)
+            .from_path(output)
+            .unwrap()
+            .into_records()
+            .map(|row| row.unwrap())
+            .collect();
+        for (row, text) in rows.iter().zip(runs) {
+            assert_eq!(row[0], format!("'{text}"));
+            assert_eq!(&row[1], "-5");
+        }
+        for (row, text) in rows[runs.len()..].iter().zip(harmless) {
+            assert_eq!(&row[0], text);
         }
     }
 

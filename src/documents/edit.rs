@@ -7,6 +7,7 @@ use crate::{
 use pdfium_render::prelude::PdfDocument;
 use std::{
     fs::File,
+    io::{BufWriter, Write},
     path::{Path, PathBuf},
 };
 
@@ -92,10 +93,16 @@ pub(crate) fn merge(files: &[PathBuf], windowed: bool) -> Result<PathBuf> {
                 .and_then(|src| append(&mut dest, &src, 0..=src.pages().len() - 1))
                 .map_err(|e| e.in_group(path))?;
         }
-        write_variant_with(&files[0], Format::Pdf, "-merged", |file| {
-            dest.save_to_writer(file).map_err(pdf_error)
-        })
+        write_variant_with(&files[0], Format::Pdf, "-merged", |file| save(&dest, file))
     })
+}
+
+// PDFium writes in small pieces and needs a writer that owns its file.
+fn save(pdf: &PdfDocument, file: &File) -> Result<()> {
+    let mut writer = BufWriter::new(file.try_clone()?);
+    pdf.save_to_writer(&mut writer).map_err(pdf_error)?;
+    writer.flush()?;
+    Ok(())
 }
 
 pub(crate) fn extract(input: &Path, pages: &str, windowed: bool) -> Result<PathBuf> {
@@ -107,9 +114,7 @@ pub(crate) fn extract(input: &Path, pages: &str, windowed: bool) -> Result<PathB
         for range in selection {
             append(&mut dest, &src, range)?;
         }
-        write_variant_with(input, Format::Pdf, "-extracted", |file| {
-            dest.save_to_writer(file).map_err(pdf_error)
-        })
+        write_variant_with(input, Format::Pdf, "-extracted", |file| save(&dest, file))
     })
 }
 
@@ -126,8 +131,8 @@ pub(crate) fn split(input: &Path, windowed: bool) -> Result<PathBuf> {
             for i in 0..count {
                 let mut dest = engine.create_new_pdf().map_err(pdf_error)?;
                 append(&mut dest, &src, i..=i)?;
-                let mut file = File::create_new(dir.join(format!("page-{:0width$}.pdf", i + 1)))?;
-                dest.save_to_writer(&mut file).map_err(pdf_error)?;
+                let file = File::create_new(dir.join(format!("page-{:0width$}.pdf", i + 1)))?;
+                save(&dest, &file)?;
                 file.sync_all()?;
             }
             Ok(())

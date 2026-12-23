@@ -81,7 +81,7 @@ async function settings(options, check) {
     const context = browser.contexts()[0];
     const page = context.pages()[0] || await context.waitForEvent("page", { timeout: 15000 });
     page.setDefaultTimeout(10000);
-    await page.locator('[data-target="png"]').waitFor();
+    await page.locator('.nav-link[aria-current="page"]').waitFor();
     await check(page);
   } finally {
     try { await browser?.close(); } finally {
@@ -94,6 +94,8 @@ async function settings(options, check) {
   }
 }
 
+const view = (page, name) => page.locator('a[href="#' + name + '"]').click();
+
 test("WebView2 rejects damaged PDFium without overwriting it and refreshes after recovery", async t => {
   const opts = profile(t);
   const { pdfium } = require("../assets/formats.json");
@@ -102,6 +104,7 @@ test("WebView2 rejects damaged PDFium without overwriting it and refreshes after
   const dll = join(folder, "pdfium.dll");
   fs.writeFileSync(dll, "damaged");
   await settings(opts, async page => {
+    await view(page, "tools");
     await page.locator('#dep-pdfium[data-status="invalid"]').waitFor();
     assert.equal(await page.locator("#install-pdfium").isVisible(), false);
     assert.equal(await page.locator("#dep-pdfium code").textContent(), folder);
@@ -194,18 +197,20 @@ test("WebView2 persists update consent separately and refuses installation from 
   const opts = profile(t);
   const prefs = join(opts.cwd, "fliQ", "updates.json");
   await settings(opts, async page => {
+    await view(page, "tools");
     await page.locator("#update-auto:enabled").waitFor();
     assert.equal(await page.locator("#update-auto").isChecked(), false);
     await assert.rejects(page.evaluate(() => window.__TAURI__.core.invoke("update_check", {automatic: true})), /not due/);
     assert.equal(fs.existsSync(prefs), false);
+    await view(page, "general");
     await page.locator('[data-lang="tr"]').click();
     await page.locator('html[lang="tr"]').waitFor();
+    await view(page, "tools");
     await page.locator("#report-open:enabled").waitFor();
     assert.equal(await page.locator("#heading-report").textContent(), "Sorun bildir");
     const report = await page.locator("#report-details").textContent();
     assert.match(report, /^fliQ \d+\.\d+\.\d+\S* \(portable\) · Windows 1[01] .*\(build \d+(\.\d+)?\)$/);
     assert.ok(!report.includes(os.userInfo().username));
-    await page.locator('a[href="#updates"]').click();
     assert.equal(await page.locator("#updates-title").textContent(), "Güncellemeler");
     await page.locator('label[for="update-auto"]').click();
     await page.locator("#update-auto:enabled").waitFor();
@@ -223,10 +228,12 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
   const row = (page, fmt) => page.locator('[data-target="' + fmt + '"]');
   await settings(opts, async page => {
     const original = fs.readFileSync(config, "utf8");
+    await view(page, "tools");
     await page.locator('#dep-ffmpeg[data-status="missing"]').waitFor();
     await page.locator('#dep-pdfium[data-status="missing"]').waitFor();
     assert.equal(fs.existsSync(join(opts.cwd, "fliQ", "ffmpeg")), false);
     assert.equal(fs.existsSync(join(opts.cwd, "fliQ", "pdfium")), false);
+    await view(page, "conversion");
     await page.locator("#profile-add").click();
     await page.locator('.profile-row [name="name"]').fill("Özel & Küçük");
     await page.locator('.profile-row [name="width"]').fill("321");
@@ -237,15 +244,20 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
     await page.locator("#pdf-pages").fill("1, 3-5");
     await page.locator("#jpeg-quality").fill("89");
     assert.equal(await page.locator("#jpeg-quality-value").textContent(), "89");
+    await view(page, "general");
     await page.locator('label[for="notifications"]').click();
     assert.equal(await page.locator("#notifications").isChecked(), false);
     await page.locator("#performance-mode").selectOption("performance");
+    await page.locator("#advanced-details summary").click();
     await page.locator("#max-threads").fill("2");
+    await view(page, "menu");
     await row(page, "gif").locator("input").uncheck();
     await row(page, "ico").locator(".drag-handle").dragTo(row(page, "png"), { targetPosition: { x: 33, y: 3 } });
     assert.equal(await page.locator(".target-row").first().getAttribute("data-target"), "ico");
+    await view(page, "general");
     await page.locator('[data-lang="tr"]').click();
     await page.locator('html[lang="tr"]').waitFor();
+    await view(page, "menu");
     assert.equal(await page.title(), "fliQ Ayarları");
     assert.equal(fs.readFileSync(config, "utf8"), original);
     assert.equal(await page.locator("#dep-title").textContent(), "İsteğe bağlı araçlar");
@@ -276,9 +288,9 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
     assert.equal(await page.locator('.profile-row [name="name"]').inputValue(), "Özel & Küçük");
     assert.equal(await page.locator('.profile-row [name="width"]').inputValue(), "321");
     assert.equal(await page.locator("#resize").inputValue(), "50%");
-    assert.equal(await page.locator("#target-kb").inputValue(), "500");
+    assert.equal(await page.locator("#target-kb").inputValue(), "500 KB");
     assert.equal(await page.locator("#video-quality").inputValue(), "high");
-    assert.equal(await page.locator("#video-kb").inputValue(), "5000");
+    assert.equal(await page.locator("#video-kb").inputValue(), "5 MB");
     assert.equal(await page.locator("#pdf-pages").inputValue(), "1,3-5");
     assert.equal(await page.locator("#jpeg-quality").inputValue(), "89");
     assert.equal(await page.locator("#notifications").isChecked(), false);

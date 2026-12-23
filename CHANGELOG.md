@@ -28,7 +28,12 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 - On a computer set to Turkish, fliQ now starts in Turkish when no settings exist yet.
 - Summary notifications leave out counts of zero, name the reason when all failures or all skipped files share one, and read "2 failed. The file is empty (FQ-203)" instead of "0 processed, 2 failed (FQ-203)".
 - Clicking Install under Optional tools is now the consent for the download. The second confirmation, a Windows notification, made installation impossible with notifications turned off. Explorer and the CLI still ask.
+- Settings verifies the optional tools when their section is opened, not on every start. fliQ still verifies them before each use.
 - Settings no longer starts PowerShell to check its own signature on every launch. The check runs when an update is available. Installing an update verifies the same signatures as before.
+
+### Security
+
+- XLSX to CSV now keeps text cells such as `=HYPERLINK(...)` or `+cmd|...` from running as formulas when the CSV is opened in a spreadsheet program. They get a leading apostrophe. Numbers, phone numbers and other text are unchanged. Added tests.
 
 ### Fixed
 

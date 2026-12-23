@@ -226,7 +226,7 @@ test("keyboard focus survives rebuilt lists, and high contrast and large text st
   await page.locator('#status-banner[data-tone="success"]').waitFor();
   await has('.nav-link[aria-current="page"]');
   await page.locator('a[href="#tools"]').click();
-  await page.locator("#dep-refresh").press("Enter");
+  await page.locator("#dep-refresh:enabled").press("Enter");
   await has("#dep-refresh:not(:disabled)");
   // Undo keeps its place after a failure, a success and a cleared history.
   await page.locator('a[href="#activity"]').click();
@@ -298,6 +298,11 @@ test("optional tools verify on demand, recover from failures and keep drafts", a
     } } };
   }, map);
   await page.goto(UI_URL);
+  await page.locator("#jpeg-quality").waitFor();
+  const names = () => page.evaluate(() => window.calls.map(c => c[0]));
+  await page.waitForFunction(() => window.calls.some(c => c[0] === "report_details"));
+  // Opening Settings does not read the installed tools.
+  assert.deepEqual(await names(), ["get_state", "activity_list", "report_details"]);
   await page.locator('a[href="#tools"]').click();
   const install = page.locator("#install-ffmpeg");
   const notice = page.locator("#dependencies [role=status]");
@@ -320,10 +325,11 @@ test("optional tools verify on demand, recover from failures and keep drafts", a
   assert.notEqual(themes[0][1], themes[1][1]);
   assert.equal(await page.locator("#install-pdfium").isVisible(), false);
   assert.equal(await page.locator("#dep-pdfium code").textContent(), "C:/<broken>");
-  assert.deepEqual(await page.evaluate(() => window.calls.map(c => c[0])), ["get_state", "activity_list", "dependency_status", "report_details"]);
+  assert.deepEqual(await names(), ["get_state", "activity_list", "report_details", "dependency_status"]);
   await page.locator('a[href="#conversion"]').click();
   await page.locator("#jpeg-quality").press("ArrowLeft");
   await page.locator('a[href="#tools"]').click();
+  assert.equal((await names()).filter(name => name === "dependency_status").length, 1);
   await page.locator("#dep-ffmpeg summary").click();
   assert.ok(await page.locator("#app-main").evaluate(el => el.scrollWidth <= el.clientWidth));
   await page.evaluate(() => { window.failure = "cancelled"; });
