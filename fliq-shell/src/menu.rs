@@ -826,10 +826,7 @@ format="png"
             "resize = \"50%\"\ntarget_kb = 1500\nvideo_target_kb = 500\npdf_pages = \"2-4\"\n",
         )
         .unwrap();
-        assert_eq!(
-            title(Verb::FitSize, "tr"),
-            "Hedef boyuta sıkıştır (1,5 MB)"
-        );
+        assert_eq!(title(Verb::FitSize, "tr"), "Hedef boyuta sıkıştır (1,5 MB)");
         assert_eq!(title(Verb::Resize, "tr"), "Boyutlandır (50%)");
         assert_eq!(title(Verb::FitVideo, "en"), "Fit video to size (500 KB)");
         assert_eq!(
