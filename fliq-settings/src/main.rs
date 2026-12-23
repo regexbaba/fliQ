@@ -290,7 +290,22 @@ async fn report_open() -> Result<(), String> {
 }
 
 fn main() {
+    #[cfg(windows)]
+    let Some(mut only) = fliq::settings_window::Only::claim() else {
+        return;
+    };
     if let Err(err) = tauri::Builder::default()
+        .setup(move |_app| {
+            #[cfg(windows)]
+            {
+                use tauri::Manager;
+                if let Some(window) = _app.get_webview_window("main") {
+                    only.opened(window.hwnd()?.0 as isize);
+                }
+                _app.manage(std::sync::Mutex::new(only));
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_state,
             preview_language,

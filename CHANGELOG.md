@@ -28,6 +28,8 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 - On a computer set to Turkish, fliQ now starts in Turkish when no settings exist yet.
 - Summary notifications leave out counts of zero, name the reason when all failures or all skipped files share one, and read "2 failed. The file is empty (FQ-203)" instead of "0 processed, 2 failed (FQ-203)".
 - Clicking Install under Optional tools is now the consent for the download. The second confirmation, a Windows notification, made installation impossible with notifications turned off. Explorer and the CLI still ask.
+- Settings now says where to find fliQ in the Windows 11 right-click menu, both in the empty Operations list and beside the menu repair button.
+- Starting Settings again, for example through **Details** in a notification, shows the window that is already open. Two windows could overwrite each other's changes before. Added tests.
 - Settings verifies the optional tools when their section is opened, not on every start. fliQ still verifies them before each use.
 - Settings no longer starts PowerShell to check its own signature on every launch. The check runs when an update is available. Installing an update verifies the same signatures as before.
 

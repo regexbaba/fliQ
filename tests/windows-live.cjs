@@ -104,6 +104,8 @@ test("WebView2 rejects damaged PDFium without overwriting it and refreshes after
   const dll = join(folder, "pdfium.dll");
   fs.writeFileSync(dll, "damaged");
   await settings(opts, async page => {
+    // A second start shows the open window and ends.
+    execFileSync(join(bin, "fliq-settings.exe"), [], { ...opts, stdio: "ignore", timeout: 10000 });
     await view(page, "tools");
     await page.locator('#dep-pdfium[data-status="invalid"]').waitFor();
     assert.equal(await page.locator("#install-pdfium").isVisible(), false);

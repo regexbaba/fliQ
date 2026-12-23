@@ -27,6 +27,8 @@ pub mod profiles;
 #[cfg(any(windows, test))]
 mod queue;
 mod resources;
+#[cfg(windows)]
+pub mod settings_window;
 pub mod shell;
 #[cfg(windows)]
 pub mod updates;
