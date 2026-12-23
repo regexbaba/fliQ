@@ -209,6 +209,12 @@ async fn activity_undo(batch_id: String, entry_id: String) -> Result<(), String>
 
 #[cfg(windows)]
 #[tauri::command]
+async fn activity_retry(batch_id: String) -> Result<(), String> {
+    settings_work(move || fliq::activity::retry(&batch_id)).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
 async fn error_page(language: String, code: String) -> Result<(), String> {
     settings_work(move || fliq::updates::error_page(&language, &code)).await
 }
@@ -273,6 +279,8 @@ fn main() {
             activity_clear,
             #[cfg(windows)]
             activity_undo,
+            #[cfg(windows)]
+            activity_retry,
             #[cfg(windows)]
             error_page,
             #[cfg(windows)]

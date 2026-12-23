@@ -1,11 +1,11 @@
 //! Bounded, local history for Windows Explorer batches. Only files witnessed
 //! at atomic publication are eligible for a non-destructive undo.
 use crate::{
-    config,
-    convert::RunOutput,
+    config::{self, Config},
+    convert::{Action, Operation, RunOutput},
     error::Result,
     i18n::{Translator, SUPPORTED_LOCALES},
-    queue::Task,
+    queue::{Job, Task},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -152,6 +152,51 @@ struct Entry {
     #[serde(default)]
     messages: BTreeMap<String, String>,
     published: Option<Published>,
+    /// A [`Retry`] for a failure. Kept as plain JSON so that an operation from
+    /// another version cannot make the whole history unreadable.
+    #[serde(default)]
+    retry: Option<serde_json::Value>,
+}
+
+/// What a failed entry needs to run again with the current settings.
+#[derive(Serialize, Deserialize, PartialEq)]
+struct Retry {
+    files: Vec<PathBuf>,
+    to: Operation,
+    profile: Option<String>,
+}
+
+impl Retry {
+    fn describe(task: &Task) -> Option<serde_json::Value> {
+        let files = if task.group.is_empty() {
+            vec![task.file.clone()]
+        } else {
+            task.group.clone()
+        };
+        let retry = Self {
+            files,
+            to: task.to,
+            profile: task.opts.profile.as_ref().map(|p| p.id.clone()),
+        };
+        // Keep the history small. A larger group has to be selected again.
+        (retry.files.len() <= DETAILS)
+            .then(|| serde_json::to_value(retry).ok())
+            .flatten()
+    }
+
+    fn job(self, config: &Config) -> Option<Job> {
+        let mut config = config.clone();
+        if let Some(id) = self.profile {
+            // A profile deleted since then cannot run again.
+            let profile = crate::profiles::all(&config.profiles).find(|p| p.id == id)?;
+            config.active_profile = Some(profile);
+        }
+        Some(Job {
+            files: self.files,
+            to: self.to,
+            opts: self.to.options(&config),
+        })
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -184,6 +229,13 @@ fn filename(path: &Path) -> String {
 }
 
 impl Batch {
+    fn retries(&self, dir: &Path) -> usize {
+        if self.status(dir) == "running" {
+            return 0;
+        }
+        self.entries.iter().filter(|e| e.retry.is_some()).count()
+    }
+
     fn status(&self, dir: &Path) -> &'static str {
         if self.done == self.total {
             "completed"
@@ -324,6 +376,7 @@ impl Recorder {
                 code,
                 messages: reasons,
                 published,
+                retry: result.as_ref().err().and_then(|_| Retry::describe(task)),
             });
         }
         if batch.done == batch.total {
@@ -366,7 +419,7 @@ pub fn list() -> io::Result<serde_json::Value> {
             "canUndo": status != "running" && e.published.is_some()
         })).collect();
         serde_json::json!({"id": b.id, "started": b.started, "total": b.total, "done": b.done,
-            "failed": b.failed, "skipped": b.skipped, "stills": b.stills, "status": status, "entries": entries})
+            "failed": b.failed, "skipped": b.skipped, "stills": b.stills, "status": status, "retry": b.retries(&dir), "entries": entries})
     }).collect()))
 }
 
@@ -394,6 +447,71 @@ fn find_entry<'a>(
                 .find(|e| e.id == entry_id && e.status == "completed")
         })
         .ok_or(io::ErrorKind::NotFound.into())
+}
+
+/// Claim the failed files of a finished batch. Each can be claimed once, and
+/// files that succeeded are never part of it.
+pub(crate) fn take_failed(batch_id: &str, config: &Config) -> io::Result<Vec<Job>> {
+    take_failed_in(&root()?, batch_id, config)
+}
+
+fn take_failed_in(dir: &Path, batch_id: &str, config: &Config) -> io::Result<Vec<Job>> {
+    let claimed = update(dir, |batches| {
+        let batch = batches
+            .iter_mut()
+            .find(|b| b.id == batch_id && b.retries(dir) > 0)
+            .ok_or(io::ErrorKind::NotFound)?;
+        Ok(batch
+            .entries
+            .iter_mut()
+            .filter_map(|e| serde_json::from_value::<Retry>(e.retry.take()?).ok())
+            .collect::<Vec<_>>())
+    })?;
+    // One request per operation, except that each PDF group stays its own.
+    let mut merged: Vec<Retry> = Vec::new();
+    for retry in claimed {
+        let grouped = matches!(
+            retry.to,
+            Operation::Action(Action::Combine | Action::MergePdf)
+        );
+        match merged
+            .iter_mut()
+            .find(|m| !grouped && m.to == retry.to && m.profile == retry.profile)
+        {
+            Some(same) => same.files.extend(retry.files),
+            None => merged.push(retry),
+        }
+    }
+    let jobs: Vec<_> = merged.into_iter().filter_map(|r| r.job(config)).collect();
+    if jobs.is_empty() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    Ok(jobs)
+}
+
+/// Start the worker for the failed files and wait until it has claimed them.
+pub fn retry(batch_id: &str) -> Result<()> {
+    let dir = root()?;
+    let left = || -> io::Result<usize> {
+        let batches = read_batches(&dir)?;
+        let batch = batches.iter().find(|b| b.id == batch_id);
+        Ok(batch.map_or(0, |b| b.retries(&dir)))
+    };
+    if left()? == 0 {
+        return Err(io::Error::from(io::ErrorKind::NotFound).into());
+    }
+    let program = crate::shell::registration_program()?;
+    std::process::Command::new(program)
+        .args(["retry", batch_id])
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while left()? > 0 {
+        if Instant::now() >= deadline {
+            return Err(io::Error::from(io::ErrorKind::TimedOut).into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
 }
 
 pub fn undo(batch_id: &str, entry_id: &str) -> io::Result<()> {
@@ -547,6 +665,84 @@ mod tests {
     }
 
     #[test]
+    fn only_failed_files_can_be_claimed_again_and_only_once() {
+        use crate::{error::FliqError, formats::Format};
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let png = Operation::Convert(Format::Png);
+        let merge = Operation::Action(Action::MergePdf);
+        let profile = Operation::Action(Action::Profile);
+        let task = |name: &str, to: Operation, group: &[&str]| Task {
+            file: dir.join(name),
+            group: group.iter().map(|name| dir.join(name)).collect(),
+            to,
+            opts: Default::default(),
+        };
+        let mut with_profile = task("p.png", profile, &[]);
+        with_profile.opts.profile = crate::profiles::all(&[]).find(|p| p.id == "web");
+        let mut deleted = task("q.png", profile, &[]);
+        deleted.opts.profile = with_profile.opts.profile.clone();
+        deleted.opts.profile.as_mut().unwrap().id = "deleted".into();
+        let tasks = [
+            task("a.webp", png, &[]),
+            task("good.webp", png, &[]),
+            task("b.webp", png, &[]),
+            task("1.pdf", merge, &["1.pdf", "2.pdf"]),
+            with_profile,
+            deleted,
+        ];
+        let mut job = Recorder::new(dir.to_owned(), tasks.len()).unwrap();
+        let id = job.batch.id.clone();
+        for (index, task) in tasks.iter().enumerate() {
+            let result = if index == 1 {
+                Ok(RunOutput {
+                    output: dir.join("good.png"),
+                    remux: false,
+                    source: None,
+                    stills: 0,
+                })
+            } else {
+                Err(FliqError::EmptyFile)
+            };
+            if index == 1 {
+                job.flush();
+                assert!(take_failed_in(dir, &id, &Config::default()).is_err());
+            }
+            job.record(index, task, &result, None);
+        }
+        drop(job);
+        // An operation this version does not know is skipped, not fatal.
+        update(dir, |batches| {
+            assert_eq!(batches[0].retries(dir), 5);
+            let mut unknown = batches[0].entries[0].clone();
+            unknown.retry = Some(serde_json::json!({"files": [], "to": "future"}));
+            batches[0].entries.push(unknown);
+            Ok(())
+        })
+        .unwrap();
+        // The current settings apply, so a changed limit takes effect.
+        let config = Config {
+            jpeg_quality: 41,
+            ..Config::default()
+        };
+        let jobs = take_failed_in(dir, &id, &config).unwrap();
+        let files: Vec<_> = jobs.iter().map(|job| (job.to, job.files.clone())).collect();
+        let paths = |names: &[&str]| names.iter().map(|n| dir.join(n)).collect::<Vec<_>>();
+        assert_eq!(
+            files,
+            [
+                (png, paths(&["a.webp", "b.webp"])),
+                (merge, paths(&["1.pdf", "2.pdf"])),
+                (profile, paths(&["p.png"])),
+            ]
+        );
+        assert_eq!(jobs[0].opts.jpeg_quality, 41);
+        assert_eq!(jobs[2].opts.profile.as_ref().unwrap().id, "web");
+        assert!(take_failed_in(dir, &id, &config).is_err());
+        assert_eq!(read_batches(dir).unwrap()[0].failed, 5);
+    }
+
+    #[test]
     fn reasons_are_saved_in_every_language_and_older_history_loads() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
@@ -576,12 +772,15 @@ mod tests {
 
         let mut old = serde_json::to_value(&saved).unwrap();
         for entry in old[0]["entries"].as_array_mut().unwrap() {
-            entry.as_object_mut().unwrap().remove("messages").unwrap();
+            let entry = entry.as_object_mut().unwrap();
+            entry.remove("messages").unwrap();
+            entry.remove("retry").unwrap();
         }
         fs::write(dir.join("history.json"), old.to_string()).unwrap();
         let loaded = read_batches(dir).unwrap();
         assert!(loaded[0].entries[0].messages.is_empty());
         assert_eq!(loaded[0].entries[0].detail, "the file is empty");
+        assert_eq!(loaded[0].retries(dir), 0);
     }
 
     #[test]

@@ -82,8 +82,11 @@ pub enum Command {
     Reveal { uri: String },
     #[cfg(windows)]
     #[command(hide = true)]
+    Retry { batch: String },
+    #[cfg(windows)]
+    #[command(hide = true)]
     ShellBatch,
-    /// Combine images into one PDF, sorted by file name.
+    /// Combine images into one PDF, sorted by file name with numbers in order.
     CombinePdf {
         #[arg(required=true,num_args=1..)]
         files: Vec<PathBuf>,

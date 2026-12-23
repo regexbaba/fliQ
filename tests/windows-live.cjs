@@ -160,6 +160,36 @@ test("WebView2 tracks Explorer results and only undoes unchanged outputs", async
   });
 });
 
+test("WebView2 retries only the failed file after it is repaired", async t => {
+  const opts = profile(t);
+  const sample = fs.readFileSync(join(fixtures, "sample.webp"));
+  const good = join(opts.cwd, "sağlam.webp");
+  const broken = join(opts.cwd, "bozuk & boş.webp");
+  fs.writeFileSync(good, sample);
+  fs.writeFileSync(broken, "");
+  fs.mkdirSync(join(opts.cwd, "fliQ"));
+  fs.writeFileSync(join(opts.cwd, "fliQ", "config.toml"), 'notifications = false\nlanguage = "tr"\n');
+  // The worker reports the failed file in its exit code.
+  assert.throws(() => execFileSync(join(bin, "fliqw.exe"), ["convert", good, broken, "--to", "png"], { ...opts, timeout: 30000 }));
+  fs.writeFileSync(broken, sample);
+  await settings(opts, async page => {
+    await page.locator('a[href="#activity"]').click();
+    const batches = page.locator(".activity-batch");
+    await batches.first().waitFor();
+    if (!(await batches.first().evaluate(el => el.open))) await batches.first().locator("summary").click();
+    assert.equal(await batches.first().locator(".activity-detail").filter({ hasText: "Dosya boş" }).count(), 1);
+    await page.locator(".activity-retry").click();
+    await page.locator('.activity-notice[data-tone="success"]').waitFor();
+    await batches.nth(1).waitFor();
+    await batches.first().locator('.activity-badge[data-status="completed"]').first().waitFor();
+    assert.equal(await batches.first().locator(".activity-fraction").textContent(), "1/1");
+    assert.equal(await page.locator(".activity-retry:visible").count(), 0);
+  });
+  assert.ok(fs.existsSync(join(opts.cwd, "bozuk & boş.png")));
+  assert.deepEqual(fs.readdirSync(opts.cwd).filter(name => name.startsWith("sağlam")).sort(), ["sağlam.png", "sağlam.webp"]);
+  assert.deepEqual(fs.readFileSync(broken), sample);
+});
+
 test("WebView2 persists update consent separately and refuses installation from a portable build", async t => {
   const opts = profile(t);
   const prefs = join(opts.cwd, "fliQ", "updates.json");

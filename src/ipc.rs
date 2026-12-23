@@ -50,12 +50,12 @@ fn pipe_name() -> Result<String> {
     Ok(name)
 }
 
-pub(crate) fn submit(job: Job, config: Config) -> Result<ExitCode> {
+pub(crate) fn submit(jobs: Vec<Job>, config: Config) -> Result<ExitCode> {
     tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
         .build()?
-        .block_on(elect(pipe_name()?, job, config))
+        .block_on(elect(pipe_name()?, jobs, config))
 }
 
 fn listener(name: &str, first: bool) -> io::Result<NamedPipeServer> {
@@ -65,29 +65,40 @@ fn listener(name: &str, first: bool) -> io::Result<NamedPipeServer> {
         .create(name)
 }
 
-async fn elect(name: String, job: Job, config: Config) -> Result<ExitCode> {
-    let mut bytes = serde_json::to_vec(&job)?;
-    bytes.push(b'\n');
-    if bytes.len() > MAX_MESSAGE {
-        return Err(FliqError::Ipc("request exceeds 1 MiB".into()));
+async fn elect(name: String, mut jobs: Vec<Job>, config: Config) -> Result<ExitCode> {
+    while let Some(job) = jobs.last() {
+        let mut bytes = serde_json::to_vec(job)?;
+        bytes.push(b'\n');
+        if bytes.len() > MAX_MESSAGE {
+            return Err(FliqError::Ipc("request exceeds 1 MiB".into()));
+        }
+        if let Some(pipe) = deliver(&name, &bytes).await? {
+            return serve(&name, pipe, jobs, config).await;
+        }
+        jobs.pop();
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Hand a request to the running worker, or return the pipe if there is none.
+async fn deliver(name: &str, bytes: &[u8]) -> Result<Option<NamedPipeServer>> {
     let deadline = Instant::now() + TIMEOUT;
     loop {
-        match listener(&name, true) {
-            Ok(pipe) => return serve(&name, pipe, job, config).await,
+        match listener(name, true) {
+            Ok(pipe) => return Ok(Some(pipe)),
             Err(e) if e.kind() == ErrorKind::PermissionDenied || e.raw_os_error() == Some(231) => {}
             Err(e) => return Err(e.into()),
         }
         let result = tokio::time::timeout_at(deadline, async {
-            let mut client = ClientOptions::new().open(&name)?;
-            client.write_all(&bytes).await?;
+            let mut client = ClientOptions::new().open(name)?;
+            client.write_all(bytes).await?;
             let mut ack = [0; 2];
             client.read_exact(&mut ack).await?;
             Ok::<_, io::Error>(ack)
         })
         .await;
         match result {
-            Ok(Ok(ack)) if ack == *b"ok" => return Ok(ExitCode::SUCCESS),
+            Ok(Ok(ack)) if ack == *b"ok" => return Ok(None),
             Ok(Ok(_)) => return Err(FliqError::Ipc("job rejected".into())),
             Ok(Err(e))
                 if matches!(
@@ -140,7 +151,7 @@ fn execute(task: &Task, notifications: bool) -> Result<RunOutput> {
     let mut files = task.group.clone();
     let mut stills = 0;
     let output = if task.to == crate::convert::Operation::Action(crate::convert::Action::MergePdf) {
-        files.sort();
+        crate::documents::sort_by_name(&mut files);
         crate::documents::edit::merge(&files, true)?
     } else {
         let output = crate::documents::combine(files)?;
@@ -158,12 +169,14 @@ fn execute(task: &Task, notifications: bool) -> Result<RunOutput> {
 async fn serve(
     name: &str,
     mut pipe: NamedPipeServer,
-    own: Job,
+    own: Vec<Job>,
     config: Config,
 ) -> Result<ExitCode> {
     let start = Instant::now();
     let mut queue = Queue::default();
-    queue.push(own, start.elapsed());
+    for job in own {
+        queue.push(job, start.elapsed());
+    }
     let pool = crate::pool(&config)?;
     let notifications = config.notifications;
     let mut used = Vec::new();

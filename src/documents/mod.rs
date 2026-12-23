@@ -69,16 +69,32 @@ fn picture(path: &Path) -> Result<DynamicImage> {
     }
 }
 
-pub(crate) fn combine(mut files: Vec<PathBuf>) -> Result<PathBuf> {
-    files.sort_by_cached_key(|p| {
-        (
-            p.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_lowercase(),
-            p.clone(),
-        )
+/// Sort by file name the way file managers list it, so page 2 precedes page 10.
+pub(crate) fn sort_by_name(files: &mut [PathBuf]) {
+    files.sort_by_cached_key(|path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        (natural_key(&name.to_lowercase()), path.clone())
     });
+}
+
+/// Digit runs compare by value. The digits stay as text, so any length works.
+fn natural_key(name: &str) -> Vec<(bool, usize, String)> {
+    name.as_bytes()
+        .chunk_by(|a, b| a.is_ascii_digit() == b.is_ascii_digit())
+        .map(|run| {
+            let text = String::from_utf8_lossy(run);
+            if run[0].is_ascii_digit() {
+                let digits = text.trim_start_matches('0');
+                (false, digits.len(), digits.to_owned())
+            } else {
+                (true, 0, text.into_owned())
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn combine(mut files: Vec<PathBuf>) -> Result<PathBuf> {
+    sort_by_name(&mut files);
     let first = files.first().ok_or(FliqError::UnsupportedFormat)?;
     write_atomic(first, Format::Pdf, |file| pdf::write(&files, file))
 }
@@ -104,5 +120,32 @@ pub(crate) fn convert(
         (f, Pdf) if f.is_picture() => combine(vec![input.to_owned()]),
         (a, b) if a == b => Ok(input.to_owned()),
         _ => Err(FliqError::UnsupportedFormat),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_sort_by_number_like_the_file_manager() {
+        let sorted = [
+            "10.png",
+            "photo.png",
+            "Sayfa 1.png",
+            "sayfa 02.png",
+            "Sayfa 2b.png",
+            "sayfa 10.png",
+            "sayfa 99999999999999999999999.png",
+            "çizim 3.png",
+            "çizim 20.png",
+        ];
+        let mut files: Vec<PathBuf> = sorted.iter().rev().map(PathBuf::from).collect();
+        sort_by_name(&mut files);
+        assert_eq!(files, sorted.map(PathBuf::from));
+        // The folder decides only between equal names.
+        let mut files = ["b/1.png", "a/2.png", "a/1.png"].map(PathBuf::from);
+        sort_by_name(&mut files);
+        assert_eq!(files, ["a/1.png", "b/1.png", "a/2.png"].map(PathBuf::from));
     }
 }

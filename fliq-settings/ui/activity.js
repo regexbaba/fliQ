@@ -93,6 +93,7 @@
     let clearing = false;
     let reconciling = false;
     let hasLoaded = false;
+    let retrying = null;
 
     function setNotice(suffix, tone, source) {
       notice = { suffix, tone, source };
@@ -138,8 +139,11 @@
 
       const progress = el("progress", "activity-progress");
       summary.append(top, progress);
+      const retry = el("button", "btn btn-subtle btn-sm activity-retry");
+      retry.type = "button";
+      retry.hidden = true;
       const entriesList = el("ul", "activity-entries");
-      details.append(summary, entriesList);
+      details.append(summary, retry, entriesList);
 
       details.addEventListener("toggle", () => {
         // Ignore queued events from initial expansion or a removed batch.
@@ -147,7 +151,7 @@
         if (details.open !== openBatches.has(batchId)) render();
       });
 
-      return { details, badge, time, failedChip, skippedChip, stillsChip, fraction, progress, entriesList, entryNodes: new Map() };
+      return { details, badge, time, failedChip, skippedChip, stillsChip, fraction, progress, retry, entriesList, entryNodes: new Map() };
     }
 
     function createEntryNode(entryId) {
@@ -300,6 +304,11 @@
           const stills = Math.max(0, Number(batch.stills) || 0);
           rec.stillsChip.hidden = stills === 0;
           if (stills > 0) rec.stillsChip.textContent = `${stills} ${tr("stills")}`;
+
+          const retryable = Math.max(0, Number(batch.retry) || 0);
+          rec.retry.hidden = retryable === 0;
+          rec.retry.disabled = retrying !== null || clearing;
+          rec.retry.textContent = `${tr("retry")} (${retryable})`;
 
           const pLabel = progressText(done, total);
           rec.fraction.textContent = `${done}/${total}`;
@@ -474,6 +483,23 @@
       }
     }
 
+    async function retryFailed(batchId) {
+      if (retrying || clearing) return;
+      retrying = batchId;
+      render(false);
+      try {
+        await callBackend("activity_retry", { batchId });
+        setNotice("retry-started", "success", "action");
+        // The button disappears, so keep the keyboard in the same batch.
+        batchNodes.get(batchId)?.details.querySelector("summary")?.focus();
+      } catch {
+        setNotice("retry-failed", "error", "action");
+      } finally {
+        retrying = null;
+        await load(false, true);
+      }
+    }
+
     async function openHelp(code) {
       try {
         await callBackend("error_page", { language: document.documentElement.lang || "en", code });
@@ -511,6 +537,10 @@
       if (!btn || btn.disabled) return;
       if (btn.classList.contains("activity-help")) {
         openHelp(btn.dataset.code);
+        return;
+      }
+      if (btn.classList.contains("activity-retry")) {
+        retryFailed(btn.closest(".activity-batch").dataset.batchId);
         return;
       }
       const li = btn.closest(".activity-entry");

@@ -223,8 +223,10 @@ test("operation center polls visible batches, preserves confirmation and keeps r
       if (command === "dependency_status") return [];
       if (command === "preview_language") return { "ui-activity-title": "İşlem merkezi",
         "ui-activity-help": "Nasıl çözülür?", "ui-activity-help-failed": "Sayfa açılamadı.",
-        "ui-activity-stills": "yalnız ilk kare", "ui-activity-still": "Animasyon korunmadı." };
+        "ui-activity-retry": "Başarısızları yeniden dene", "ui-activity-retry-started": "Deneniyor.",
+        "ui-activity-retry-failed": "Başlatılamadı.", "ui-activity-stills": "yalnız ilk kare", "ui-activity-still": "Animasyon korunmadı." };
       if (command === "activity_clear") { window.cleared = true; return; }
+      if (command === "activity_retry") { if (window.offline) throw "x"; window.retried = args; return; }
       if (command === "error_page") { window.opened = args; if (window.offline) throw "x"; return; }
       if (command !== "activity_list") throw new Error(command);
       window.polls++;
@@ -234,8 +236,8 @@ test("operation center polls visible batches, preserves confirmation and keeps r
             messages: { en: "file in use", tr: "Dosya kullanımda" }, code: "FQ-103" }
         ] };
       return window.cleared ? [active] : [active, {
-        id: "b", status: "completed", started: Date.now(), total: 1, done: 1,
-        failed: 0, skipped: 0, stills: 1, entries: [
+        id: "b", status: "completed", started: Date.now(), total: 3, done: 3,
+        failed: 2, skipped: 0, stills: 1, retry: window.retried ? 0 : 2, entries: [
           { id: "0", name: "sample.webp", status: "completed", canUndo: true, detail: "sample.png", stills: 1 }
         ]
       }];
@@ -258,6 +260,19 @@ test("operation center polls visible batches, preserves confirmation and keeps r
   // The reason follows the language. Records without translations keep their text.
   assert.equal(await active.locator(".activity-detail").first().innerText(), "Dosya kullanımda");
   assert.equal(await previous.locator(".activity-detail").first().innerText(), "sample.png");
+  // Only a finished batch offers a retry, once, and focus stays in the batch.
+  assert.ok(await active.locator(".activity-retry").isHidden());
+  const retry = previous.locator(".activity-retry");
+  assert.equal(await retry.innerText(), "Başarısızları yeniden dene (2)");
+  await page.evaluate(() => { window.offline = true; });
+  await retry.click();
+  await page.locator('.activity-notice[data-tone="error"]', { hasText: "Başlatılamadı." }).waitFor();
+  await page.evaluate(() => { window.offline = false; });
+  await retry.press("Enter");
+  await page.locator('.activity-notice[data-tone="success"]', { hasText: "Deneniyor." }).waitFor();
+  await retry.waitFor({ state: "hidden" });
+  assert.deepEqual(await page.evaluate(() => window.retried), { batchId: "b" });
+  assert.ok(await previous.locator("summary").evaluate(el => el === document.activeElement));
   // A failure links to its explanation, a success and older records do not.
   assert.ok(await previous.locator(".activity-help").isHidden());
   const help = active.locator(".activity-help");

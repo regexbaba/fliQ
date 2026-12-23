@@ -188,6 +188,12 @@ fn dispatch(
             notify::reveal(&uri)?;
             Ok(ExitCode::SUCCESS)
         }
+        #[cfg(windows)]
+        Command::Retry { batch } => {
+            let config = Config::load();
+            let jobs = activity::take_failed(&batch, &config)?;
+            ipc::submit(jobs, config)
+        }
         command @ (Command::Register | Command::Unregister) => {
             let register = matches!(command, Command::Register);
             let count = if register {
@@ -255,14 +261,14 @@ fn process_config(
     if windowed {
         let to = target.ok_or(FliqError::UnsupportedFormat)?;
         return ipc::submit(
-            queue::Job {
+            vec![queue::Job {
                 files: files
                     .into_iter()
                     .map(std::path::absolute)
                     .collect::<std::io::Result<_>>()?,
                 to,
                 opts: to.options(&config),
-            },
+            }],
             config,
         );
     }

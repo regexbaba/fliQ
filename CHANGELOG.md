@@ -4,6 +4,14 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Added
+
+- The Operation center can retry only the failed files of a finished batch with the current settings. Files that succeeded are left alone, each failure can be retried once from its batch, and PDF groups run again as a whole. Added tests for claiming files, changed settings, deleted profiles, unknown operations, older history and the Settings button.
+
+### Changed
+
+- Combining images and merging PDFs from Explorer now order numbers in file names by value, so page 2 comes before page 10. Added tests for leading zeros, mixed case, long numbers and equal names in different folders.
+
 ## [0.3.0-beta.3] - 2026-12-23
 
 This Windows x64 beta keeps animations between GIF, WebP and PNG, gives every failure a code with an explanation on the website, and shows messages and notifications in English or Turkish. Large videos convert faster on supported NVIDIA cards.
