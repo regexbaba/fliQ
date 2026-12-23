@@ -4,28 +4,9 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
-### Added
-
-- The Operation center can retry only the failed files of a finished batch with the current settings. Files that succeeded are left alone, each failure can be retried once from its batch, and PDF groups run again as a whole. Added tests for claiming files, changed settings, deleted profiles, unknown operations, older history and the Settings button.
-
-### Changed
-
-- Combining images and merging PDFs from Explorer now order numbers in file names by value, so page 2 comes before page 10. Added tests for leading zeros, mixed case, long numbers and equal names in different folders.
-- The Settings window works better with a keyboard and a screen reader. Focus stays in place after a list is rebuilt, settings are saved or an operation is undone. The extension list is one Tab stop with arrow keys, and rows, buttons and tools announce what they belong to.
-- Clearer Turkish texts in Settings. **Menüyü güncelle** replaces a label that read like saving again, and the undo confirmation now says **Geri al**.
-
-### Fixed
-
-- Text on highlighted buttons and the selected extension was invisible in Windows high contrast. Slider tracks, slider focus and progress bars were missing there too. Added a browser test for keyboard focus, high contrast and a window at 200% zoom.
-- Settings could not be used at 200% zoom in a small window, and long messages in the footer were cut off.
-- Animated PNG delays such as 1/60 second no longer lose their fraction, so the converted animation keeps its length. Delays above 65 seconds keep hundredths in animated PNG, and a delay above the GIF maximum no longer slows down the next frame. Added timing tests.
-- A full disk during a video conversion stops at once and is reported as such, instead of trying every other encoder first.
-- Compressing a video file without a picture reports FQ-503 instead of FQ-202.
-- A running Explorer worker follows a changed language, notification or adaptive ordering setting from the next batch. Extended the worker test to cover it.
-
 ## [0.3.0-beta.3] - 2026-12-23
 
-This Windows x64 beta keeps animations between GIF, WebP and PNG, gives every failure a code with an explanation on the website, and shows messages and notifications in English or Turkish. Large videos convert faster on supported NVIDIA cards.
+This Windows x64 beta keeps animations between GIF, WebP and PNG, gives every failure a code with an explanation on the website, and shows messages and notifications in English or Turkish. Failed files can be retried from the Operation center. Large videos convert faster on supported NVIDIA cards.
 
 Install manually or extract the portable ZIP. This build is unsigned. SmartScreen may warn about the publisher. Check the download against SHA256SUMS.txt before running it. On Windows 11, press Shift+F10 for the classic menu.
 
@@ -35,6 +16,7 @@ Issues are public. Remove private paths and personal data before posting.
 
 ### Added
 
+- The Operation center can retry only the failed files of a finished batch with the current settings. Files that succeeded are left alone, each failure can be retried once from its batch, and PDF groups run again as a whole. Added tests for claiming files, changed settings, deleted profiles, unknown operations, older history and the Settings button.
 - Settings on Windows can open a prefilled GitHub bug report. It shows the fliQ and Windows versions before opening the form and adds no file names, paths or logs. Added tests for URL encoding, form field names, the live values, translations and browser launch failures.
 - Documented the code signing policy, release roles and network use in the README.
 - Added a benchmark script that compares two builds on images. It alternates runs, reads CPU time and peak memory from the operating system and checks that output bytes match.
@@ -45,6 +27,9 @@ Issues are public. Remove private paths and personal data before posting.
 
 ### Changed
 
+- Combining images and merging PDFs from Explorer now order numbers in file names by value, so page 2 comes before page 10. Added tests for leading zeros, mixed case, long numbers and equal names in different folders.
+- The Settings window works better with a keyboard and a screen reader. Focus stays in place after a list is rebuilt, settings are saved or an operation is undone. The extension list is one Tab stop with arrow keys, and rows, buttons and tools announce what they belong to.
+- Clearer Turkish texts in Settings. **Menüyü güncelle** replaces a label that read like saving again, and the undo confirmation now says **Geri al**.
 - Prepared the Windows x64 beta.3 installer, portable archive, download links and bilingual release notes. Extended the update tests to cover the step from beta.2.
 - Large H.264, HEVC, VP9 and AV1 videos now stay on the NVIDIA GPU from decoding to H.264 encoding. On a GeForce RTX 4060, 12-second 4K clips converted in about half the time with over 80% less CPU time and identical video and audio packets. Rotated, cropped, interlaced, 10-bit, odd-sized and oversized videos keep the software decoder, and every earlier fallback remains. Added tests for input selection, hidden frame edges, encoder settings and fallback order.
 - Lossy WebP export no longer makes a full-size ARGB copy of the image. Peak memory for a 24-megapixel photo fell from 222 to 112 MiB with byte-identical files. Added parity tests for sizes, transparency and quality levels, and for unsupported dimensions.
@@ -54,6 +39,12 @@ Issues are public. Remove private paths and personal data before posting.
 
 ### Fixed
 
+- Text on highlighted buttons and the selected extension was invisible in Windows high contrast. Slider tracks, slider focus and progress bars were missing there too. Added a browser test for keyboard focus, high contrast and a window at 200% zoom.
+- Settings could not be used at 200% zoom in a small window, and long messages in the footer were cut off.
+- Animated PNG delays such as 1/60 second no longer lose their fraction, so the converted animation keeps its length. Delays above 65 seconds keep hundredths in animated PNG, and a delay above the GIF maximum no longer slows down the next frame. Added timing tests.
+- A full disk during a video conversion stops at once and is reported as such, instead of trying every other encoder first.
+- Compressing a video file without a picture reports FQ-503 instead of FQ-202.
+- A running Explorer worker follows a changed language, notification or adaptive ordering setting from the next batch. Extended the worker test to cover it.
 - The Settings executable now names fliQ contributors as its publisher in Windows file properties. Packaging checks the value.
 
 ## [0.3.0-beta.2] - 2026-12-22
