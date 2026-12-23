@@ -1,3 +1,4 @@
+use super::icc;
 use super::image::{decode, ImageOptions};
 use crate::{
     error::{FliqError, Result},
@@ -5,14 +6,18 @@ use crate::{
     output::write_variant,
 };
 use image::{
-    codecs::{jpeg::JpegEncoder, png::PngDecoder, webp::WebPDecoder},
+    codecs::{
+        jpeg::JpegEncoder,
+        png::{PngDecoder, PngEncoder},
+        webp::WebPDecoder,
+    },
     imageops::FilterType,
-    DynamicImage, ImageFormat,
+    DynamicImage,
 };
 use std::{
     fmt,
     fs::{self, File},
-    io::{BufReader, Cursor},
+    io::BufReader,
     path::{Path, PathBuf},
     str::FromStr,
 };
@@ -71,17 +76,29 @@ impl Resize {
     }
 }
 
-fn encode(image: &DynamicImage, format: Format, quality: u8, lossless: bool) -> Result<Vec<u8>> {
+fn encode(
+    image: &DynamicImage,
+    format: Format,
+    quality: u8,
+    lossless: bool,
+    profile: Option<&[u8]>,
+) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     match format {
-        Format::Jpeg => JpegEncoder::new_with_quality(&mut bytes, quality).encode_image(image)?,
-        Format::Png => image.write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)?,
+        Format::Jpeg => icc::tagged(JpegEncoder::new_with_quality(&mut bytes, quality), profile)?
+            .encode_image(image)?,
+        Format::Png => {
+            image.write_with_encoder(icc::tagged(PngEncoder::new(&mut bytes), profile)?)?
+        }
         Format::Webp => {
-            bytes = if lossless {
-                super::webp::encode_lossless(image, quality)?
-            } else {
-                super::webp::Picture::import(image)?.encode(quality)?
-            };
+            bytes = icc::webp(
+                if lossless {
+                    super::webp::encode_lossless(image, quality)?
+                } else {
+                    super::webp::Picture::import(image)?.encode(quality)?
+                },
+                profile,
+            )?;
         }
         _ => return Err(FliqError::UnsupportedFormat),
     }
@@ -90,9 +107,14 @@ fn encode(image: &DynamicImage, format: Format, quality: u8, lossless: bool) -> 
 
 // Measure actual encoded bytes. Keep a passing candidate even when encoder
 // sizes fluctuate between adjacent quality settings.
-fn fit(image: &DynamicImage, format: Format, cap: usize) -> Result<Option<Vec<u8>>> {
+fn fit(
+    image: &DynamicImage,
+    format: Format,
+    cap: usize,
+    profile: Option<&[u8]>,
+) -> Result<Option<Vec<u8>>> {
     if format == Format::Png {
-        let bytes = encode(image, format, 100, true)?;
+        let bytes = encode(image, format, 100, true, profile)?;
         return Ok((bytes.len() <= cap).then_some(bytes));
     }
     let mut low = 45;
@@ -104,7 +126,7 @@ fn fit(image: &DynamicImage, format: Format, cap: usize) -> Result<Option<Vec<u8
         } else {
             low + (high - low) / 2
         };
-        let bytes = encode(image, format, q, false)?;
+        let bytes = encode(image, format, q, false, profile)?;
         if bytes.len() <= cap {
             best = Some(bytes);
             low = q + 1;
@@ -115,6 +137,17 @@ fn fit(image: &DynamicImage, format: Format, cap: usize) -> Result<Option<Vec<u8
         }
     }
     Ok(best)
+}
+
+#[test]
+fn fit_rejects_a_cap_that_only_covers_pixels() {
+    let image = DynamicImage::new_rgb8(16, 16);
+    let data = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+    for format in [Format::Jpeg, Format::Webp, Format::Png] {
+        let cap = encode(&image, format, 45, false, None).unwrap().len();
+        assert!(fit(&image, format, cap, None).unwrap().is_some());
+        assert!(fit(&image, format, cap, Some(&data)).unwrap().is_none());
+    }
 }
 
 fn static_format(path: &Path) -> Result<Format> {
@@ -164,7 +197,7 @@ pub(super) fn profile(path: &Path, opts: &ImageOptions) -> Result<PathBuf> {
     }
     let to = Format::from_extension_str(&p.format).ok_or(FliqError::InvalidProfile)?;
     static_format(path)?;
-    let mut image = decode(path)?;
+    let (mut image, profile) = decode(path)?;
     let (w, h) = (image.width(), image.height());
     let (x, y) = Resize::Box(p.width.into(), p.height.into()).dimensions(w, h)?;
     if (x, y) != (w, h) {
@@ -177,7 +210,7 @@ pub(super) fn profile(path: &Path, opts: &ImageOptions) -> Result<PathBuf> {
         ..Default::default()
     };
     crate::output::write_variant_with(path, to, &format!("-{}", p.id), |file| {
-        super::image::encode(image, to, &options, file)
+        super::image::encode(image, profile.as_deref(), to, &options, file)
     })
 }
 
@@ -190,7 +223,7 @@ pub(super) fn transform(path: &Path, opts: &ImageOptions, limit: bool) -> Result
     if limit && fs::metadata(path)?.len() <= cap as u64 {
         return Ok(path.to_owned());
     }
-    let image = decode(path)?;
+    let (image, profile) = decode(path)?;
     let (w, h) = (image.width(), image.height());
     if w == 0 || h == 0 {
         return Err(FliqError::InvalidDimensions);
@@ -211,7 +244,13 @@ pub(super) fn transform(path: &Path, opts: &ImageOptions, limit: bool) -> Result
         } else {
             opts.webp_quality
         };
-        let bytes = encode(&scaled, format, quality, opts.webp_lossless)?;
+        let bytes = encode(
+            &scaled,
+            format,
+            quality,
+            opts.webp_lossless,
+            profile.as_deref(),
+        )?;
         return write_variant(path, format, "-resized", &bytes);
     }
     // Prefer original resolution. Stop at 320px on the long edge, or the
@@ -225,7 +264,7 @@ pub(super) fn transform(path: &Path, opts: &ImageOptions, limit: bool) -> Result
             scaled = image.resize(edge, edge, FilterType::Lanczos3);
             &scaled
         };
-        if let Some(bytes) = fit(candidate, format, cap)? {
+        if let Some(bytes) = fit(candidate, format, cap, profile.as_deref())? {
             return write_variant(path, format, "-fitted", &bytes);
         }
         if edge <= 320 {

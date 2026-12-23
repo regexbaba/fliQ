@@ -1,4 +1,6 @@
+use crate::convert::image::Decoded;
 use crate::error::{Code, FliqError, Result};
+#[cfg(windows)]
 use image::DynamicImage;
 use std::path::Path;
 #[cfg(windows)]
@@ -22,7 +24,7 @@ use windows::{
 };
 
 #[cfg(not(windows))]
-pub(super) fn decode(_path: &Path) -> Result<DynamicImage> {
+pub(super) fn decode(_path: &Path) -> Result<Decoded> {
     Err(FliqError::document(
         Code::WindowsOnly,
         "HEIF decoding requires Windows WIC HEIF Image Extensions",
@@ -83,7 +85,14 @@ fn orientation(frame: &IWICBitmapFrameDecode) -> Option<image::metadata::Orienta
 /// The first frame with its size. Bind the apartment first: locals drop in
 /// reverse order, and it must outlive the frame.
 #[cfg(windows)]
-fn open(path: &Path) -> Result<(Apartment, IWICBitmapFrameDecode, (u32, u32))> {
+fn open(
+    path: &Path,
+) -> Result<(
+    Apartment,
+    IWICImagingFactory,
+    IWICBitmapFrameDecode,
+    (u32, u32),
+)> {
     let path = path.canonicalize()?;
     // SAFETY: every object is created and used on this thread, and all locals
     // are released before the apartment.
@@ -111,14 +120,14 @@ fn open(path: &Path) -> Result<(Apartment, IWICBitmapFrameDecode, (u32, u32))> {
         if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 128_000_000 {
             return Err(FliqError::InvalidDimensions);
         }
-        Ok((apartment, frame, (w, h)))
+        Ok((apartment, factory, frame, (w, h)))
     }
 }
 
 /// Reads the size without decoding pixels.
 #[cfg(windows)]
 pub(crate) fn dimensions(path: &Path) -> Option<(u32, u32)> {
-    let (_apartment, _frame, size) = open(path).ok()?;
+    let (_apartment, _factory, _frame, size) = open(path).ok()?;
     Some(size)
 }
 
@@ -128,8 +137,59 @@ pub(crate) fn dimensions(_path: &Path) -> Option<(u32, u32)> {
 }
 
 #[cfg(windows)]
-pub(super) fn decode(path: &Path) -> Result<DynamicImage> {
-    let (_apartment, frame, (w, h)) = open(path)?;
+fn profile(factory: &IWICImagingFactory, frame: &IWICBitmapFrameDecode) -> Option<Vec<u8>> {
+    use crate::convert::icc;
+    use windows::core::Interface;
+    use windows::Win32::Graphics::Imaging::WICColorContextProfile;
+    // SAFETY: WIC fills caller-created contexts. Bound both counts before allocating.
+    unsafe {
+        let mut count = 0;
+        // Empty Rust slices have non-null pointers. WIC requires NULL for size queries.
+        (frame.vtable().GetColorContexts)(frame.as_raw(), 0, std::ptr::null_mut(), &mut count)
+            .ok()
+            .ok()?;
+        if !(1..=16).contains(&count) {
+            return None;
+        }
+        let mut contexts = Vec::with_capacity(count as usize);
+        for _ in 0..count {
+            contexts.push(Some(factory.CreateColorContext().ok()?));
+        }
+        frame.GetColorContexts(&mut contexts, &mut count).ok()?;
+        if count as usize != contexts.len() {
+            return None;
+        }
+        for context in contexts {
+            let context = context?;
+            if context.GetType().ok()? != WICColorContextProfile {
+                continue;
+            }
+            let mut size = 0;
+            (context.vtable().GetProfileBytes)(
+                context.as_raw(),
+                0,
+                std::ptr::null_mut(),
+                &mut size,
+            )
+            .ok()
+            .ok()?;
+            if size == 0 || size as usize > icc::MAX_SIZE {
+                return None;
+            }
+            let mut bytes = vec![0; size as usize];
+            context.GetProfileBytes(&mut bytes, &mut size).ok()?;
+            if size as usize != bytes.len() {
+                return None;
+            }
+            return icc::keep(bytes);
+        }
+        None
+    }
+}
+
+#[cfg(windows)]
+pub(super) fn decode(path: &Path) -> Result<Decoded> {
+    let (_apartment, factory, frame, (w, h)) = open(path)?;
     // SAFETY: the backing slice has exactly height * stride bytes and lives
     // through CopyPixels.
     unsafe {
@@ -143,7 +203,26 @@ pub(super) fn decode(path: &Path) -> Result<DynamicImage> {
         if let Some(o) = orientation(&frame) {
             image.apply_orientation(o);
         }
-        Ok(image)
+        Ok((image, profile(&factory, &frame)))
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn wic_reads_frame_profile_without_heif_extension() {
+    use image::{codecs::jpeg::JpegEncoder, ImageEncoder};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.jpg");
+    let profile = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+    for data in [None, Some(profile)] {
+        let mut encoder = JpegEncoder::new(std::fs::File::create(&path).unwrap());
+        if let Some(bytes) = &data {
+            encoder.set_icc_profile(bytes.clone()).unwrap();
+        }
+        image::RgbImage::new(8, 8)
+            .write_with_encoder(encoder)
+            .unwrap();
+        assert_eq!(decode(&path).unwrap().1, data);
     }
 }
 

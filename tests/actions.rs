@@ -245,3 +245,36 @@ fn web_profile_clears_metadata_after_orientation_and_keeps_original() {
     let after = DynImage::from_bytes(clean.into()).unwrap().unwrap();
     assert!(after.exif().is_none() && after.icc_profile().is_none());
 }
+
+#[test]
+fn still_operations_keep_display_p3_and_count_it_in_the_cap() {
+    let profile = Bytes::from(moxcms::ColorProfile::new_display_p3().encode().unwrap());
+    for ext in ["jpg", "png", "webp"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut img = DynImage::from_bytes(metadata_fixture(ext))
+            .unwrap()
+            .unwrap();
+        img.set_icc_profile(Some(profile.clone()));
+        let name = format!("photo.{ext}");
+        fs::write(root.join(&name), img.encoder().bytes()).unwrap();
+        for (mut command, suffix) in [
+            (vec!["compress"], "compressed"),
+            (vec!["resize", "--size", "50%"], "resized"),
+            (vec!["fit-size", "--kb", "4"], "fitted"),
+            (vec!["profile", "--id", "web"], "web"),
+        ] {
+            command.push(&name);
+            cli(root, &command);
+            let out = if suffix == "web" { "webp" } else { ext };
+            let path = root.join(format!("photo-{suffix}.{out}"));
+            let data = fs::read(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+            if suffix == "fitted" {
+                assert!(data.len() <= 4000);
+            }
+            let img = DynImage::from_bytes(data.into()).unwrap().unwrap();
+            assert_eq!(img.icc_profile().as_ref(), Some(&profile), "{path:?}");
+            image::open(path).unwrap();
+        }
+    }
+}
