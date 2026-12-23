@@ -153,10 +153,17 @@ impl Operation {
         notifications: Option<bool>,
     ) -> Result<RunOutput> {
         use crate::resources::Reservation;
+        // Decoded copies: the picture with a rotated or converted second one
+        // and encoder buffers. Resampling also keeps floating point rows.
         let _reservation = match self {
             Self::Convert(
                 Format::Jpeg | Format::Png | Format::Webp | Format::Bmp | Format::Tiff,
-            ) => Reservation::conversion(path),
+            )
+            | Self::Action(Action::Compress) => Reservation::image(path, 3),
+            Self::Action(Action::Profile | Action::Resize | Action::FitSize) => {
+                Reservation::image(path, 8)
+            }
+            Self::Action(Action::Strip) => Reservation::image(path, 0),
             _ => Reservation::exclusive(),
         };
         #[cfg(windows)]

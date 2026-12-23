@@ -26,7 +26,7 @@ pub(crate) fn note(stills: usize, text: &Translator) -> String {
     text.fill("animation-note", &[("count", stills.into())])
 }
 
-pub(super) fn is_animated(path: &Path, format: Format) -> bool {
+pub(crate) fn is_animated(path: &Path, format: Format) -> bool {
     let scan = match format {
         Format::Gif => gif,
         Format::Png => png,

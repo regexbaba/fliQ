@@ -31,62 +31,91 @@ fn budget(mode: PerformanceMode, cpus: usize, free: Option<usize>) -> (usize, us
 pub(crate) fn workers(config: &Config) -> std::io::Result<usize> {
     let cpus = std::thread::available_parallelism()?.get();
     let (threads, ram) = budget(config.performance_mode, cpus, available_mib());
-    // Up to four small conversions may share the process budget.
-    Ok(config
-        .threads(cpus)
-        .min(threads)
-        .min((ram / 128).clamp(1, 4)))
+    // Without a reading, assume what a modest computer can spare.
+    let shared = if ram == usize::MAX { 2048 } else { ram as u64 };
+    LIMIT.store(shared << 20, Ordering::Relaxed);
+    Ok(config.threads(cpus).min(threads).min((ram / 128).max(1)))
 }
 
-// Take the entire budget for media, PDF, unknown inputs and expensive actions.
-// Only small, bounded raster conversions can run side by side. Acquire once
-// per outer task, never from nested Rayon work.
-use std::sync::{Condvar, Mutex, PoisonError};
-static USED: Mutex<usize> = Mutex::new(0);
+// Take the entire budget for media, PDF and unknown inputs. Still images run
+// side by side while their estimated memory fits. Acquire once per outer task,
+// never from nested Rayon work.
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Condvar, Mutex, PoisonError,
+};
+/// Bytes that images may use together, set with the size of the worker pool.
+static LIMIT: AtomicU64 = AtomicU64::new(0);
+/// Bytes and tasks in flight.
+static USED: Mutex<(u64, usize)> = Mutex::new((0, 0));
 static READY: Condvar = Condvar::new();
-const CAPACITY: usize = 4;
 
-pub(crate) struct Reservation(usize);
+pub(crate) struct Reservation(u64);
 
-impl Reservation {
-    pub(crate) fn exclusive() -> Self {
-        Self::reserve(CAPACITY)
-    }
-
-    pub(crate) fn conversion(path: &std::path::Path) -> Self {
-        use image::{ImageFormat, ImageReader};
-        let small = || {
-            if path.metadata().ok()?.len() > 8_000_000 {
+/// Rough peak memory of an image task, or `None` when it should run alone.
+/// `copies` counts decoded copies of the image that the task may hold.
+fn estimate(path: &std::path::Path, copies: u64) -> Option<u64> {
+    use crate::formats::Format;
+    use image::{ImageDecoder, ImageReader};
+    let format = crate::formats::detect(path).ok()?;
+    let decoded = match format {
+        Format::Heic => {
+            let (w, h) = crate::documents::heif::dimensions(path)?;
+            u64::from(w) * u64::from(h) * 4
+        }
+        Format::Jpeg | Format::Png | Format::Webp | Format::Bmp | Format::Tiff => {
+            if crate::convert::animation::is_animated(path, format) {
                 return None;
             }
             let reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
-            if !matches!(reader.format(), Some(ImageFormat::Png | ImageFormat::Jpeg)) {
-                return None;
-            }
-            let (w, h) = reader.into_dimensions().ok()?;
-            (u64::from(w) * u64::from(h) <= 2_100_000).then_some(())
-        };
-        if small().is_some() {
-            Self::reserve(1)
-        } else {
-            Self::exclusive()
+            reader.into_decoder().ok()?.total_bytes()
+        }
+        _ => return None,
+    };
+    // Some encoders read the whole file, and all of them need some buffers.
+    let file = path.metadata().ok()?.len();
+    Some(
+        decoded
+            .saturating_mul(copies)
+            .saturating_add(file * 2)
+            .saturating_add(16 << 20),
+    )
+}
+
+impl Reservation {
+    pub(crate) fn exclusive() -> Self {
+        Self::reserve(u64::MAX)
+    }
+
+    pub(crate) fn image(path: &std::path::Path, copies: u64) -> Self {
+        // No worker pool was set up, so nothing is known about the budget.
+        match LIMIT.load(Ordering::Relaxed) {
+            0 => Self::exclusive(),
+            _ => Self::reserve(estimate(path, copies).unwrap_or(u64::MAX)),
         }
     }
 
-    fn reserve(units: usize) -> Self {
+    fn reserve(bytes: u64) -> Self {
+        let limit = LIMIT.load(Ordering::Relaxed);
         let used = USED.lock().unwrap_or_else(PoisonError::into_inner);
         let mut used = READY
-            .wait_while(used, |n| *n + units > CAPACITY)
+            .wait_while(used, |(sum, tasks)| {
+                // An image above the limit still runs, but alone.
+                *tasks > 0 && sum.saturating_add(bytes) > limit
+            })
             .unwrap_or_else(PoisonError::into_inner);
-        *used += units;
-        Self(units)
+        used.0 = used.0.saturating_add(bytes);
+        used.1 += 1;
+        Self(bytes)
     }
 }
 
 impl Drop for Reservation {
     fn drop(&mut self) {
         let mut used = USED.lock().unwrap_or_else(PoisonError::into_inner);
-        *used -= self.0;
+        used.1 -= 1;
+        // Nothing can join a task that took everything, so no sum saturates.
+        used.0 -= self.0;
         READY.notify_all();
     }
 }

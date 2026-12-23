@@ -80,17 +80,19 @@ fn orientation(frame: &IWICBitmapFrameDecode) -> Option<image::metadata::Orienta
     None
 }
 
+/// The first frame with its size. Bind the apartment first: locals drop in
+/// reverse order, and it must outlive the frame.
 #[cfg(windows)]
-pub(super) fn decode(path: &Path) -> Result<DynamicImage> {
+fn open(path: &Path) -> Result<(Apartment, IWICBitmapFrameDecode, (u32, u32))> {
     let path = path.canonicalize()?;
-    // SAFETY: WIC objects are local to this COM apartment, the backing slice
-    // has exactly height * stride bytes and lives through CopyPixels.
+    // SAFETY: every object is created and used on this thread, and all locals
+    // are released before the apartment.
     unsafe {
         let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
         if hr != RPC_E_CHANGED_MODE {
             hr.ok().map_err(failure)?;
         }
-        let _apartment = Apartment(hr.is_ok());
+        let apartment = Apartment(hr.is_ok());
         let factory: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
                 .map_err(failure)?;
@@ -109,6 +111,28 @@ pub(super) fn decode(path: &Path) -> Result<DynamicImage> {
         if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 128_000_000 {
             return Err(FliqError::InvalidDimensions);
         }
+        Ok((apartment, frame, (w, h)))
+    }
+}
+
+/// Reads the size without decoding pixels.
+#[cfg(windows)]
+pub(crate) fn dimensions(path: &Path) -> Option<(u32, u32)> {
+    let (_apartment, _frame, size) = open(path).ok()?;
+    Some(size)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn dimensions(_path: &Path) -> Option<(u32, u32)> {
+    None
+}
+
+#[cfg(windows)]
+pub(super) fn decode(path: &Path) -> Result<DynamicImage> {
+    let (_apartment, frame, (w, h)) = open(path)?;
+    // SAFETY: the backing slice has exactly height * stride bytes and lives
+    // through CopyPixels.
+    unsafe {
         let source =
             WICConvertBitmapSource(&GUID_WICPixelFormat32bppRGBA, &frame).map_err(failure)?;
         let mut pixels = image::RgbaImage::new(w, h);
