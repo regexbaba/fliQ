@@ -19,6 +19,8 @@ struct SettingsState {
     usage: BTreeMap<String, BTreeMap<String, u64>>,
     strings: BTreeMap<String, String>,
     platform: &'static str,
+    /// What saving did to the Explorer menu: updated, unchanged, none or failed.
+    menu: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -95,6 +97,7 @@ fn build_state(config: Config, usage: Usage) -> Result<SettingsState, String> {
         defaults,
         usage: usage.counts,
         platform: current_platform(),
+        menu: "unchanged",
     })
 }
 
@@ -126,15 +129,34 @@ fn clear_usage_at(config_path: &Path, usage_path: &Path) -> Result<SettingsState
 
 #[tauri::command]
 fn get_state() -> Result<SettingsState, String> {
-    build_state(Config::load(), Usage::load())
+    build_state(Config::load_first(), Usage::load())
+}
+
+/// Saved settings take effect in Explorer without a second step. A user who
+/// never installed the menu does not get one by saving.
+fn update_menu(previous: &Config, config: &Config) -> &'static str {
+    if !shell::registered() {
+        return "none";
+    }
+    if config.same_menu(previous) {
+        return "unchanged";
+    }
+    match shell::register() {
+        Ok(_) => "updated",
+        Err(_) => "failed",
+    }
 }
 
 #[tauri::command]
 fn save_config(config: Config) -> Result<SettingsState, String> {
     let defaults = shell::default_menu().map_err(|e| e.to_string())?;
     let config = sanitize_config(config, &defaults);
+    let previous = Config::load();
     config.save().map_err(|e| e.to_string())?;
-    build_state(config, Usage::load())
+    let menu = update_menu(&previous, &config);
+    let mut state = build_state(config, Usage::load())?;
+    state.menu = menu;
+    Ok(state)
 }
 
 #[tauri::command]

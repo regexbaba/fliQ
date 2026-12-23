@@ -98,7 +98,7 @@ impl fmt::Display for Code {
 
 impl Code {
     /// The title in assets/errors.json, the same words as on the website.
-    fn title(self, locale: &str) -> &'static str {
+    pub(crate) fn title(self, locale: &str) -> &'static str {
         #[derive(serde::Deserialize)]
         struct Help {
             groups: Vec<Group>,

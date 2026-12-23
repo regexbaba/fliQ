@@ -2,6 +2,7 @@ mod animated;
 pub(crate) mod animation;
 mod compress;
 pub mod image;
+pub(crate) mod jpeg_end;
 pub mod size;
 mod strip;
 mod webp;
@@ -62,6 +63,8 @@ pub(crate) struct RunOutput {
     pub(crate) source: Option<Format>,
     /// Animated inputs that kept only their first frame.
     pub(crate) stills: usize,
+    /// Inputs that ended early, so part of the picture may be missing.
+    pub(crate) partial: usize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
@@ -93,6 +96,7 @@ fn convert_detected(
         remux: false,
         source: Some(source),
         stills: usize::from(still),
+        partial: 0,
     })
 }
 
@@ -142,8 +146,13 @@ impl Operation {
         opts: &ImageOptions,
         notifications: Option<bool>,
     ) -> Result<RunOutput> {
-        self.perform(path, opts, notifications)
-            .map_err(|error| error.for_file(path))
+        let mut outcome = self
+            .perform(path, opts, notifications)
+            .map_err(|error| error.for_file(path))?;
+        if outcome.output != path {
+            outcome.partial = usize::from(jpeg_end::is_cut_short(path));
+        }
+        Ok(outcome)
     }
 
     fn perform(
@@ -177,6 +186,7 @@ impl Operation {
                             remux: false,
                             source: Some(source),
                             stills: 0,
+                            partial: 0,
                         });
                     }
                     Self::Convert(to)
@@ -194,6 +204,7 @@ impl Operation {
                         remux,
                         source: Some(source),
                         stills: 0,
+                        partial: 0,
                     },
                 );
             }
@@ -246,6 +257,7 @@ impl Operation {
             remux: false,
             source: None,
             stills: 0,
+            partial: 0,
         })
     }
 

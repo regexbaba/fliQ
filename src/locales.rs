@@ -24,6 +24,28 @@ pub fn source(locale: &str) -> &'static str {
     }
 }
 
+/// A decimal size as people write it: 500 KB, 25 MB, 1.5 MB or 1,5 MB.
+pub fn size(locale: &str, kb: u32) -> String {
+    if kb < 1000 {
+        return format!("{kb} KB");
+    }
+    let mb = (f64::from(kb) / 1000.0).to_string();
+    if locale == "tr" {
+        format!("{} MB", mb.replace('.', ","))
+    } else {
+        format!("{mb} MB")
+    }
+}
+
+/// Menu entries that depend on a saved limit show it, so nobody has to guess.
+pub fn with_value(label: &str, value: &str) -> String {
+    // A long page list would push the other entries off the screen.
+    if value.is_empty() || value.chars().count() > 24 {
+        return label.to_owned();
+    }
+    format!("{label} ({value})")
+}
+
 // Menu enumeration asks for each title separately. Parse each language once.
 pub fn format(locale: &str, key: &str, args: Option<&FluentArgs>) -> String {
     static ENGLISH: OnceLock<FluentBundle<FluentResource>> = OnceLock::new();

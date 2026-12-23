@@ -95,6 +95,15 @@ pub fn path() -> Option<PathBuf> {
     config_dir().map(|d| d.join("config.toml"))
 }
 
+/// The display language of the Windows account, such as tr-TR.
+#[cfg(windows)]
+fn system_language() -> String {
+    let mut buf = [0u16; 85];
+    // SAFETY: The buffer has the documented maximum locale name length.
+    let len = unsafe { windows::Win32::Globalization::GetUserDefaultLocaleName(&mut buf) };
+    String::from_utf16_lossy(&buf[..usize::try_from(len).unwrap_or(0).saturating_sub(1)])
+}
+
 /// Replace `path` atomically so a crash never leaves a truncated file.
 pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     let parent = path
@@ -116,6 +125,35 @@ impl Config {
             return Self::default();
         };
         Self::load_from(&path, log::report)
+    }
+
+    /// Like [`Config::load`], but a new file starts in the language of Windows.
+    /// Only registration and Settings call this, before anything is chosen.
+    pub fn load_first() -> Self {
+        #[cfg(windows)]
+        if let Some(path) = path().filter(|path| matches!(path.try_exists(), Ok(false))) {
+            let config = Self {
+                language: i18n::normalize_locale(&system_language()).to_owned(),
+                ..Self::default()
+            };
+            if let Err(err) = config.save_to(&path) {
+                log::report(&format!("warning: could not save config.toml: {err}"));
+            }
+        }
+        Self::load()
+    }
+
+    /// Whether a change from `other` alters the Explorer menu.
+    pub fn same_menu(&self, other: &Self) -> bool {
+        let parts = |c: &Self| {
+            let limits = (c.target_kb, c.video_target_kb);
+            (
+                (c.language.clone(), c.adaptive_ordering, c.formats.clone()),
+                (c.resize.clone(), c.pdf_pages.clone(), limits),
+                c.profiles.clone(),
+            )
+        };
+        parts(self) == parts(other)
     }
 
     pub fn load_from(path: &Path, mut warn: impl FnMut(&str)) -> Self {
@@ -278,6 +316,39 @@ fn read_or_create(path: &Path) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_menu_settings_count_as_a_menu_change() {
+        let base = Config::default();
+        let quality = Config {
+            jpeg_quality: 50,
+            notifications: false,
+            ..base.clone()
+        };
+        assert!(base.same_menu(&quality));
+        for changed in [
+            Config {
+                language: "tr".into(),
+                ..base.clone()
+            },
+            Config {
+                target_kb: 2000,
+                ..base.clone()
+            },
+            Config {
+                resize: "50%".into(),
+                ..base.clone()
+            },
+        ] {
+            assert!(!base.same_menu(&changed));
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn windows_reports_a_language() {
+        assert!(system_language().len() >= 2);
+    }
+
     #[test]
     fn missing_creates_defaults() {
         let dir = tempfile::tempdir().unwrap();

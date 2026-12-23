@@ -11,6 +11,7 @@ ui-action-merge-pdf = { menu-merge-pdf }
 menu-split-pdf = PDF dosyasını böl
 ui-action-split-pdf = { menu-split-pdf }
 menu-extract-pages = PDF sayfalarını çıkar
+menu-pages = sayfa { $pages }
 ui-action-extract-pages = { menu-extract-pages }
 menu-compress = Sıkıştır
 menu-strip = Konum ve meta verileri kaldır
@@ -184,6 +185,7 @@ skip-audio = ses yok
 # Command line
 cli-warning = uyarı
 cli-still = hareketli görsel, yalnızca ilk karesi dönüştürüldü
+cli-partial = kaynak dosya eksik, görselin bir bölümü boş kalmış olabilir
 cli-signature = dosya imzası tanınmadı, uzantısına göre { $format } kabul edildi
 cli-combined = Birleştirildi: { $path }
 cli-remuxed = yeniden kodlanmadı (kayıpsız)
@@ -193,6 +195,7 @@ cli-unregistered = { $count } uzantının kaydı kaldırıldı.
 cli-download = İndirilsin mi? [e/H]
 
 # Windows notifications
+partial-note = { $count } kaynak dosya eksik, sonucu kontrol edin
 animation-note = { $count } hareketli dosyanın yalnızca ilk karesi alındı
 tool-ffmpeg = Video paketi gerekiyor (yaklaşık 80 MB)
 tool-pdfium = PDF aracı gerekiyor (yaklaşık 4 MB)
@@ -200,6 +203,7 @@ notify-ask = İndirilsin mi?
 notify-download = İndir
 notify-cancel = İptal
 notify-open = Klasörü aç
+notify-details = Ayrıntılar
 notify-install = { $tool } gerekli. Kurduktan sonra yeniden deneyin.
 notify-converting = Dönüştürülüyor
 notify-converting-files = Dosyalar dönüştürülüyor

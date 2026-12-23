@@ -15,22 +15,32 @@ use windows::{
     core::{IInspectable, Interface, Result as WinResult, HSTRING},
     Foundation::TypedEventHandler,
     UI::Notifications::{
-        NotificationSetting, ToastActivatedEventArgs, ToastNotification, ToastNotificationManager,
-        ToastNotifier,
+        NotificationSetting, NotificationUpdateResult, ToastActivatedEventArgs, ToastNotification,
+        ToastNotificationManager, ToastNotifier,
     },
 };
 
-// Both dialogs exist only while the owning job is alive. Hold the toast and
+// Every dialog exists only while the owning job is alive. Hold the toast and
 // callback until the decision arrives or the worker finishes.
-struct Dialog {
+pub(super) struct Dialog {
     item: ToastNotification,
     notifier: ToastNotifier,
     token: i64,
-    events: Receiver<String>,
 }
 
 impl Dialog {
-    fn show(item: ToastNotification) -> WinResult<Self> {
+    fn show(item: ToastNotification) -> WinResult<(Self, Receiver<String>)> {
+        let (tx, events) = mpsc::channel();
+        let dialog = Self::with(item, move |action| {
+            let _ = tx.send(action);
+        })?;
+        Ok((dialog, events))
+    }
+
+    pub(super) fn with(
+        item: ToastNotification,
+        chosen: impl Fn(String) + Send + Sync + 'static,
+    ) -> WinResult<Self> {
         let notifier = ToastNotificationManager::CreateToastNotifierWithId(&APP_ID.into())?;
         if notifier.Setting()? != NotificationSetting::Enabled {
             return Err(windows::core::Error::new(
@@ -38,12 +48,11 @@ impl Dialog {
                 "Notifications disabled",
             ));
         }
-        let (tx, events) = mpsc::channel();
         let token = item.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(
             move |_, arg| {
                 if let Some(arg) = arg.as_ref() {
                     let action = arg.cast::<ToastActivatedEventArgs>()?.Arguments()?;
-                    let _ = tx.send(action.to_string_lossy());
+                    chosen(action.to_string_lossy());
                 }
                 Ok(())
             },
@@ -53,8 +62,19 @@ impl Dialog {
             item,
             notifier,
             token,
-            events,
         })
+    }
+
+    pub(super) fn update(&self, done: usize, total: usize) -> WinResult<()> {
+        let data = progress_data(done, total)?;
+        let result = self.notifier.UpdateWithTag(&data, &self.item.Tag()?)?;
+        if result == NotificationUpdateResult::Succeeded {
+            return Ok(());
+        }
+        Err(windows::core::Error::new(
+            windows::core::HRESULT(0x80004005u32 as i32),
+            "Progress notification unavailable",
+        ))
     }
 }
 impl Drop for Dialog {
@@ -75,7 +95,7 @@ fn request(question: &str, text: &Translator) -> WinResult<ToastNotification> {
 
 pub(crate) fn download_consent(label: &str, text: &Translator) -> Result<bool> {
     let question = format!("{label}. {}", text.text("notify-ask"));
-    let prompt =
+    let (_prompt, events) =
         request(&question, text)
             .and_then(Dialog::show)
             .map_err(|e| {
@@ -84,14 +104,13 @@ pub(crate) fn download_consent(label: &str, text: &Translator) -> Result<bool> {
             format!("Cannot ask for download permission ({e}). Run fliq convert from a terminal."),
         )
             })?;
-    Ok(prompt
-        .events
+    Ok(events
         .recv_timeout(Duration::from_secs(90))
         .is_ok_and(|action| action == "download"))
 }
 
 pub(crate) struct MediaProgress {
-    dialog: Option<Dialog>,
+    dialog: Option<(Dialog, Receiver<String>)>,
     percent: usize,
 }
 
@@ -126,16 +145,16 @@ impl MediaProgress {
     pub(crate) fn cancelled(&self) -> bool {
         self.dialog
             .as_ref()
-            .is_some_and(|d| d.events.try_iter().any(|event| event == "cancel"))
+            .is_some_and(|(_, events)| events.try_iter().any(|event| event == "cancel"))
     }
     pub(crate) fn update(&mut self, percent: usize) {
         if percent <= self.percent {
             return;
         }
         self.percent = percent;
-        if let Some(d) = &self.dialog {
-            let _ = progress_data(percent, 100)
-                .and_then(|data| d.notifier.UpdateWithTag(&data, &d.item.Tag()?));
+        // The user may have closed it. The conversion goes on.
+        if let Some((dialog, _)) = &self.dialog {
+            let _ = dialog.update(percent, 100);
         }
     }
 }

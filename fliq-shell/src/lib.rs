@@ -2,7 +2,7 @@
 #![allow(non_snake_case)]
 
 mod menu;
-use menu::{common_for_session, Verb};
+use menu::{common_for_session, default_config_dir, Verb};
 use std::{
     ffi::{c_void, OsString},
     io::Write,
@@ -251,10 +251,10 @@ impl IExplorerCommand_Impl for Explorer_Impl {
         if self.verb.is_none() && !items.is_null() {
             self.refresh(items);
         }
-        let title = self
-            .verb
-            .as_ref()
-            .map_or_else(|| "fliQ".to_owned(), |v| v.title_for(&self.locale));
+        let title = self.verb.as_ref().map_or_else(
+            || "fliQ".to_owned(),
+            |v| v.title_with(&self.locale, default_config_dir().as_deref()),
+        );
         // SAFETY: SHStrDupW returns a task-allocated string to the caller.
         unsafe { SHStrDupW(&HSTRING::from(title)) }
     }

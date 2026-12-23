@@ -92,11 +92,11 @@ impl Queue {
                 self.classic_pdf.push((task, now + PDF_QUIET));
             } else {
                 self.pending.push(task);
-                self.ready_at = now + DEBOUNCE;
+                self.settle(false, now);
             }
             return;
         }
-        self.ready_at = now + DEBOUNCE;
+        self.settle(job.files.len() == 1, now);
         for file in job.files {
             if self
                 .known
@@ -110,6 +110,16 @@ impl Queue {
                 });
             }
         }
+    }
+
+    // The classic menu starts one process per file, so wait for the others. A
+    // selection that arrives as one request is complete already.
+    fn settle(&mut self, single: bool, now: Duration) {
+        self.ready_at = if single {
+            now + DEBOUNCE
+        } else {
+            self.ready_at.max(now)
+        };
     }
 
     pub fn start(&mut self, now: Duration) -> Option<Vec<Task>> {
@@ -175,7 +185,7 @@ mod tests {
     use Duration as D;
     fn job(to: Format) -> Job {
         Job {
-            files: vec!["one.png".into(), "one.png".into()],
+            files: vec!["one.png".into()],
             to: Operation::Convert(to),
             opts: ImageOptions::default(),
         }
@@ -236,6 +246,24 @@ mod tests {
         assert_eq!(tasks.len(), 2);
         assert_eq!(tasks[0].opts.jpeg_quality, 73);
         assert_eq!(q.deadline(), None);
+    }
+
+    #[test]
+    fn a_complete_selection_starts_without_waiting() {
+        let mut q = Queue::default();
+        let mut selection = job(Format::Jpeg);
+        selection.files = ["a.png", "b.png", "a.png"].map(PathBuf::from).into();
+        q.push(selection, D::from_millis(20));
+        assert_eq!(q.deadline(), Some(D::from_millis(20)));
+        assert_eq!(q.start(D::from_millis(20)).unwrap().len(), 2);
+        q.finish(D::from_millis(30));
+        // It does not cut short the wait for files that arrive one by one.
+        q.push(job(Format::Png), D::from_millis(40));
+        let mut selection = job(Format::Webp);
+        selection.files.push("c.png".into());
+        q.push(selection, D::from_millis(50));
+        assert!(q.start(D::from_millis(339)).is_none());
+        assert_eq!(q.start(D::from_millis(340)).unwrap().len(), 3);
     }
 
     #[test]

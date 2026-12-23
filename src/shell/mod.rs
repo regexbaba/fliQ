@@ -190,6 +190,14 @@ pub fn register() -> Result<usize> {
     update(true)
 }
 
+/// Whether the classic menu belongs to this installation.
+pub fn registered() -> bool {
+    #[cfg(windows)]
+    return registry::registered();
+    #[cfg(not(windows))]
+    false
+}
+
 pub fn unregister() -> Result<usize> {
     let _lock = menu_lock()?;
     update(false)

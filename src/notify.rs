@@ -1,8 +1,9 @@
 #[path = "notify_media.rs"]
 mod media;
 use crate::{
-    convert::{animation, Action, Operation, RunOutput},
+    convert::{animation, jpeg_end, Action, Operation, RunOutput},
     error::{Code, FliqError, Result},
+    formats::Format,
     i18n::Translator,
     log,
     queue::Task,
@@ -13,6 +14,10 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::Command,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 use tauri_winrt_notification::Toast;
@@ -20,8 +25,7 @@ use windows::{
     core::{Result as WinResult, HSTRING},
     Data::Xml::Dom::XmlDocument,
     UI::Notifications::{
-        NotificationData, NotificationSetting, NotificationUpdateResult, ToastNotification,
-        ToastNotificationManager,
+        NotificationData, NotificationSetting, ToastNotification, ToastNotificationManager,
     },
 };
 
@@ -89,6 +93,10 @@ fn resolve(dir: &Path, uri: &str) -> Result<PathBuf> {
 
 pub(crate) fn reveal(uri: &str) -> Result<()> {
     use std::os::windows::process::CommandExt;
+    if uri == DETAILS_URI {
+        Command::new(settings_program().ok_or(FliqError::InvalidAction)?).spawn()?;
+        return Ok(());
+    }
     let path = resolve(&action_dir()?, uri)?;
     let windows = env::var_os("SystemRoot").ok_or(FliqError::InvalidAction)?;
     Command::new(PathBuf::from(windows).join("explorer.exe"))
@@ -118,27 +126,21 @@ fn progress_data(done: usize, total: usize) -> WinResult<NotificationData> {
 fn progress_toast(data: &NotificationData, text: &Translator) -> WinResult<ToastNotification> {
     // Bind both values so UpdateWithTag changes the existing toast in place.
     let status = xml_escape(&text.text("notify-converting-files"));
+    let cancel = xml_escape(&text.text("notify-cancel"));
     let item = toast(&format!(
-        r#"<toast><visual><binding template="ToastGeneric"><text>fliQ</text><progress status="{status}" value="{{fraction}}" valueStringOverride="{{count}}"/></binding></visual><audio silent="true"/></toast>"#
+        r#"<toast><visual><binding template="ToastGeneric"><text>fliQ</text><progress status="{status}" value="{{fraction}}" valueStringOverride="{{count}}"/></binding></visual><actions><action content="{cancel}" arguments="cancel"/></actions><audio silent="true"/></toast>"#
     ))?;
     item.SetTag(&PROGRESS_TAG.into())?;
     item.SetData(data)?;
     Ok(item)
 }
 
-fn progress(done: usize, total: usize, text: &Translator) -> WinResult<()> {
-    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&APP_ID.into())?;
-    let tag = HSTRING::from(PROGRESS_TAG);
-    let data = progress_data(done, total)?;
-    if done == 0 {
-        notifier.Show(&progress_toast(&data, text)?)?;
-    } else if notifier.UpdateWithTag(&data, &tag)? != NotificationUpdateResult::Succeeded {
-        return Err(windows::core::Error::new(
-            windows::core::HRESULT(0x80004005u32 as i32),
-            "Progress notification unavailable",
-        ));
-    }
-    Ok(())
+/// Settings opens on the Operation center when there is something to show.
+const DETAILS_URI: &str = "fliq-open:activity";
+
+fn settings_program() -> Option<PathBuf> {
+    let program = env::current_exe().ok()?.with_file_name("fliq-settings.exe");
+    program.is_file().then_some(program)
 }
 
 fn xml_escape(text: &str) -> String {
@@ -165,18 +167,29 @@ fn missing_tool_toast(name: &str, url: &str, text: &Translator) -> WinResult<Toa
     ))
 }
 
-fn action_toast(message: &str, uri: &str, text: &Translator) -> WinResult<ToastNotification> {
+fn action_toast(
+    message: &str,
+    actions: &[(&str, &str)],
+    text: &Translator,
+) -> WinResult<ToastNotification> {
     // Tauri's foreground callbacks cannot survive the three-second idle exit.
     let message = xml_escape(message);
-    let button = xml_escape(&text.text("notify-open"));
+    let actions: String = actions
+        .iter()
+        .map(|(label, uri)| {
+            let label = xml_escape(&text.text(label));
+            format!(r#"<action content="{label}" activationType="protocol" arguments="{uri}"/>"#)
+        })
+        .collect();
     toast(&format!(
-        r#"<toast><visual><binding template="ToastGeneric"><text>fliQ</text><text>{message}</text></binding></visual><actions><action content="{button}" activationType="protocol" arguments="{uri}"/></actions></toast>"#
+        r#"<toast><visual><binding template="ToastGeneric"><text>fliQ</text><text>{message}</text></binding></visual><actions>{actions}</actions></toast>"#
     ))
 }
 
 fn summary(
     message: &str,
     output: Option<&Path>,
+    details: bool,
     text: &Translator,
 ) -> std::result::Result<(), String> {
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(&APP_ID.into())
@@ -184,14 +197,22 @@ fn summary(
     if notifier.Setting().map_err(|e| e.to_string())? != NotificationSetting::Enabled {
         return Err("Windows notifications are disabled".into());
     }
-    if let Some(output) = output {
-        let uri = action_dir()
-            .and_then(|dir| save_action(&dir, output))
-            .map_err(|e| e.to_string())?;
-        let result = action_toast(message, &uri, text).and_then(|item| notifier.Show(&item));
+    let mut actions = Vec::new();
+    if details && settings_program().is_some() {
+        actions.push(("notify-details", DETAILS_URI));
+    }
+    let uri = output
+        .map(|output| action_dir().and_then(|dir| save_action(&dir, output)))
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    if let Some(uri) = &uri {
+        actions.push(("notify-open", uri));
+    }
+    if !actions.is_empty() {
+        let result = action_toast(message, &actions, text).and_then(|item| notifier.Show(&item));
         match result {
             Ok(()) => return Ok(()),
-            Err(error) => log::report(&format!("Folder action unavailable: {error}")),
+            Err(error) => log::report(&format!("Notification actions unavailable: {error}")),
         }
     }
     Toast::new(APP_ID)
@@ -211,10 +232,14 @@ pub(crate) struct Batch {
     codes: Vec<Code>,
     remuxed: usize,
     stills: usize,
+    partial: usize,
     skipped: usize,
+    reasons: Vec<String>,
     first: Option<(usize, PathBuf, Operation)>,
     mixed: bool,
-    progress: bool,
+    progress: Option<media::Dialog>,
+    cancel: Arc<AtomicBool>,
+    started: Option<Instant>,
     enabled: bool,
     last_update: Option<Instant>,
     text: Translator,
@@ -225,16 +250,41 @@ impl Batch {
         let mut batch = Self {
             total,
             enabled,
+            started: Some(Instant::now()),
             text: Translator::new(locale),
             ..Self::default()
         };
-        if enabled && total > 20 && env::var_os("FLIQ_TEST_SESSION").is_none() {
-            match progress(0, total, &batch.text) {
-                Ok(()) => batch.progress = true,
-                Err(err) => log::report(&format!("Progress unavailable: {err}")),
-            }
+        if total > 20 {
+            batch.show_progress();
         }
         batch
+    }
+
+    /// Set when the user cancels. Files that have not started yet are skipped.
+    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
+        self.cancel.clone()
+    }
+
+    fn show_progress(&mut self) {
+        // One attempt is enough when notifications are unavailable.
+        self.started = None;
+        if !self.enabled || env::var_os("FLIQ_TEST_SESSION").is_some() {
+            return;
+        }
+        let cancel = self.cancel.clone();
+        let shown = progress_data(self.done, self.total)
+            .and_then(|data| progress_toast(&data, &self.text))
+            .and_then(|item| {
+                media::Dialog::with(item, move |action| {
+                    if action == "cancel" {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                })
+            });
+        match shown {
+            Ok(dialog) => self.progress = Some(dialog),
+            Err(err) => log::report(&format!("Progress unavailable: {err}")),
+        }
     }
 
     pub fn complete(&self) -> bool {
@@ -245,6 +295,7 @@ impl Batch {
         let result = result.map(|outcome| {
             self.remuxed += usize::from(outcome.remux);
             self.stills += outcome.stills;
+            self.partial += outcome.partial;
             outcome.output
         });
         self.done += 1;
@@ -261,12 +312,11 @@ impl Batch {
             }
             Ok(out) if out == task.file => {
                 self.skipped += 1;
-                let _ = writeln!(
-                    std::io::stdout(),
-                    "✓ {}: {}",
-                    out.display(),
-                    task.to.skip_reason(&self.text)
-                );
+                let reason = task.to.skip_reason(&self.text);
+                let _ = writeln!(std::io::stdout(), "✓ {}: {reason}", out.display());
+                if !self.reasons.contains(&reason) {
+                    self.reasons.push(reason);
+                }
             }
             Ok(out) => {
                 if matches!(
@@ -293,14 +343,33 @@ impl Batch {
                 }
             }
         }
-        if self.progress
+        // A slow selection of any size gets a progress bar. Video and audio
+        // files show their own.
+        let media = task
+            .file
+            .extension()
+            .and_then(|ext| Format::from_extension_str(&ext.to_string_lossy()))
+            .is_some_and(|f| f.is_video() || f.is_audio());
+        if !media
+            && !self.complete()
+            && self
+                .started
+                .is_some_and(|t| t.elapsed() >= Duration::from_secs(2))
+        {
+            self.show_progress();
+        }
+        if self.progress.is_some()
             && (self.complete()
                 || self
                     .last_update
                     .is_none_or(|t| t.elapsed() >= Duration::from_millis(150)))
         {
-            if let Err(e) = progress(self.done, self.total, &self.text) {
-                self.progress = false;
+            if let Some(Err(e)) = self
+                .progress
+                .as_ref()
+                .map(|p| p.update(self.done, self.total))
+            {
+                self.progress = None;
                 log::report(&e.to_string());
             }
             self.last_update = Some(Instant::now());
@@ -340,16 +409,24 @@ impl Batch {
             let files = number("notify-files", count);
             return format!("{files} {}", text.fill("notify-work", &args));
         }
-        let part = text.fill("notify-part", &args);
-        let failed = number("notify-failed", self.failed);
-        let mut message = format!("{count} {part}, {failed}");
-        // One shared reason fits here. The Operation center lists the rest.
-        if let [code] = self.codes.as_slice() {
-            message.push_str(&format!(" ({code})"));
+        let mut parts = Vec::new();
+        if succeeded > 0 {
+            parts.push(format!("{count} {}", text.fill("notify-part", &args)));
+        }
+        if self.failed > 0 {
+            parts.push(number("notify-failed", self.failed));
         }
         if self.skipped > 0 {
             let skipped = number("notify-skipped", self.skipped);
-            message.push_str(&format!(", {skipped}"));
+            parts.push(match self.reasons.as_slice() {
+                [reason] => format!("{skipped} ({reason})"),
+                _ => skipped,
+            });
+        }
+        let mut message = parts.join(", ");
+        // One shared reason fits here. The Operation center lists the rest.
+        if let [code] = self.codes.as_slice() {
+            message.push_str(&format!(". {} ({code})", code.title(text.locale())));
         }
         message
     }
@@ -368,10 +445,13 @@ impl Batch {
         if self.stills > 0 {
             message.push_str(&format!(". {}", animation::note(self.stills, text)));
         }
+        if self.partial > 0 {
+            message.push_str(&format!(". {}", jpeg_end::note(self.partial, text)));
+        }
         message
     }
 
-    pub fn summarize(&self) {
+    pub fn summarize(&mut self) {
         if !self.enabled {
             return;
         }
@@ -390,21 +470,14 @@ impl Batch {
                 log::report(&format!("Install {name} from {url}: {e}"));
             }
         }
-        if self.progress {
-            let _ = ToastNotificationManager::History().and_then(|history| {
-                history.RemoveGroupedTagWithId(
-                    &PROGRESS_TAG.into(),
-                    &HSTRING::new(),
-                    &APP_ID.into(),
-                )
-            });
-        }
+        self.progress = None;
         if self.failed == self.done && !self.missing.is_empty() {
             return;
         }
         if let Err(e) = summary(
             &message,
             self.first.as_ref().map(|(_, path, _)| path.as_path()),
+            self.failed > 0,
             &self.text,
         ) {
             let message = self.message_in(&Translator::default());
@@ -423,6 +496,7 @@ mod tests {
             remux: false,
             source: None,
             stills: 0,
+            partial: 0,
         }
     }
 
@@ -442,11 +516,17 @@ mod tests {
         assert_eq!(item.Tag()?.to_string_lossy(), PROGRESS_TAG);
         let summary = action_toast(
             "50 files converted to PNG",
-            "fliq-open:example",
+            &[
+                ("notify-details", DETAILS_URI),
+                ("notify-open", "fliq-open:example"),
+            ],
             &Translator::default(),
         )?;
         let xml = summary.Content()?.GetXml()?.to_string_lossy();
         assert!(xml.contains("Open folder") && xml.contains("fliq-open:example"));
+        assert!(xml.contains("Details") && xml.contains(DETAILS_URI));
+        let progress = item.Content()?.GetXml()?.to_string_lossy();
+        assert!(progress.contains("arguments=\"cancel\""), "{progress}");
         Ok(())
     }
     #[test]
@@ -457,6 +537,7 @@ mod tests {
         let uri = save_action(dir.path(), &path).unwrap();
         assert_eq!(resolve(dir.path(), &uri).unwrap(), path);
         for bad in [
+            DETAILS_URI,
             "fliq-open:../test",
             "fliq-open:C:/file.png",
             "https://example.com",
@@ -516,9 +597,9 @@ mod tests {
         };
         batch.record(0, &task, Err(FliqError::EmptyFile));
         batch.record(1, &task, Err(FliqError::EmptyFile));
-        assert_eq!(batch.message(), "0 processed, 2 failed (FQ-203)");
+        assert_eq!(batch.message(), "2 failed. The file is empty (FQ-203)");
         batch.record(2, &task, Err(FliqError::SizeLimit));
-        assert_eq!(batch.message(), "0 processed, 3 failed");
+        assert_eq!(batch.message(), "3 failed");
     }
 
     #[test]
@@ -585,6 +666,27 @@ mod tests {
     }
 
     #[test]
+    fn a_skipped_selection_says_why() {
+        let task = |to| Task {
+            group: vec![],
+            file: "a.png".into(),
+            to,
+            opts: Default::default(),
+        };
+        let mut batch = Batch::new(3, false, "en");
+        let png = task(Operation::Convert(Format::Png));
+        batch.record(0, &png, Ok(done("a.png")));
+        batch.record(1, &png, Ok(done("a.png")));
+        assert_eq!(batch.message(), "2 skipped (already PNG)");
+        batch.record(
+            2,
+            &task(Operation::Action(Action::Strip)),
+            Ok(done("a.png")),
+        );
+        assert_eq!(batch.message(), "3 skipped");
+    }
+
+    #[test]
     fn combine_summary_counts_grouped_files() {
         let mut batch = Batch::new(1, true, "en");
         let task = Task {
@@ -604,7 +706,11 @@ mod tests {
         let xml = |item: ToastNotification| -> WinResult<String> {
             Ok(item.Content()?.GetXml()?.to_string_lossy())
         };
-        let open = xml(action_toast("a & b", "fliq-open:example", &tr)?)?;
+        let open = xml(action_toast(
+            "a & b",
+            &[("notify-open", "fliq-open:example")],
+            &tr,
+        )?)?;
         assert!(open.contains("Klasörü aç") && open.contains("a &amp; b"));
         let tool = xml(missing_tool_toast("Pandoc", "https://pandoc.org", &tr)?)?;
         assert!(tool.contains("Pandoc gerekli.") && tool.contains("İndir"));
@@ -622,11 +728,14 @@ mod tests {
         batch.record(0, &png, Ok(done("a.png")));
         assert_eq!(batch.message(), "1 dosya PNG biçimine dönüştürüldü");
         batch.record(1, &png, Err(FliqError::EmptyFile));
-        assert_eq!(batch.message(), "1 dönüştürüldü, 1 başarısız (FQ-203)");
+        assert_eq!(
+            batch.message(),
+            "1 dönüştürüldü, 1 başarısız. Dosya boş (FQ-203)"
+        );
         batch.record(2, &png, Ok(done("input.webp")));
         assert_eq!(
             batch.message(),
-            "1 dönüştürüldü, 1 başarısız (FQ-203), 1 atlandı"
+            "1 dönüştürüldü, 1 başarısız, 1 atlandı (zaten PNG). Dosya boş (FQ-203)"
         );
 
         let mut batch = Batch::new(1, false, "tr");

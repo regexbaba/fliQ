@@ -32,7 +32,7 @@ pub mod usage;
 use clap::Parser;
 use cli::{Cli, Command};
 use config::Config;
-use convert::{Action, Operation, RunOutput};
+use convert::{Action, Operation};
 use error::{FliqError, Result};
 use formats::Format;
 use i18n::Translator;
@@ -191,12 +191,14 @@ fn dispatch(
         #[cfg(windows)]
         Command::Retry { batch } => {
             let config = Config::load();
-            let jobs = activity::take_failed(&batch, &config)?;
-            ipc::submit(jobs, config)
+            let (jobs, claim) = activity::take_failed(&batch, &config)?;
+            // The files must stay available when no worker accepted them.
+            ipc::submit(jobs, config).inspect_err(|_| claim.restore())
         }
         command @ (Command::Register | Command::Unregister) => {
             let register = matches!(command, Command::Register);
             let count = if register {
+                Config::load_first();
                 shell::register()?
             } else {
                 shell::unregister()?
@@ -276,20 +278,23 @@ fn process_config(
     let _ = windowed;
     let text = Translator::new(&config.language);
     if let Some(Operation::Action(action @ (Action::Combine | Action::MergePdf))) = target {
-        let mut stills = 0;
+        let (mut stills, mut partial) = (0, 0);
         let result = if action == Action::MergePdf {
             documents::edit::merge(&files, false)
         } else {
-            documents::combine(files.clone())
-                .inspect(|_| stills = convert::animation::count(&files))
+            documents::combine(files.clone()).inspect(|_| {
+                stills = convert::animation::count(&files);
+                partial = convert::jpeg_end::count(&files);
+            })
         };
-        if stills > 0 {
-            writeln!(
-                std::io::stderr(),
-                "{}: {}",
-                text.text("cli-warning"),
-                convert::animation::note(stills, &text)
-            )?;
+        for note in [
+            (stills > 0).then(|| convert::animation::note(stills, &text)),
+            (partial > 0).then(|| convert::jpeg_end::note(partial, &text)),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            writeln!(std::io::stderr(), "{}: {note}", text.text("cli-warning"))?;
         }
         return match result {
             Ok(path) => {
@@ -354,14 +359,21 @@ fn console(
     let mut used = Vec::new();
     for (index, result) in results {
         let input = &files[index];
-        if let Ok((RunOutput { stills: 1.., .. }, _)) = &result {
-            writeln!(
-                std::io::stderr(),
-                "{}: {}: {}",
-                text.text("cli-warning"),
-                input.display(),
-                text.text("cli-still")
-            )?;
+        if let Ok((outcome, _)) = &result {
+            for (count, key) in [
+                (outcome.stills, "cli-still"),
+                (outcome.partial, "cli-partial"),
+            ] {
+                if count > 0 {
+                    writeln!(
+                        std::io::stderr(),
+                        "{}: {}: {}",
+                        text.text("cli-warning"),
+                        input.display(),
+                        text.text(key)
+                    )?;
+                }
+            }
         }
         match result {
             Ok((outcome, to)) if &outcome.output == input => writeln!(

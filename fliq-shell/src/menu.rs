@@ -49,6 +49,29 @@ impl Verb {
         translate_verb(locale, self)
     }
 
+    /// The title followed by the saved limit this entry will use.
+    pub(crate) fn title_with(&self, locale: &str, config_dir: Option<&Path>) -> String {
+        let title = self.title_for(locale);
+        if !matches!(
+            self,
+            Self::Resize | Self::FitSize | Self::FitVideo | Self::ExtractPages
+        ) {
+            return title;
+        }
+        let prefs = config_dir.map(load_prefs).unwrap_or_default();
+        let value = match self {
+            Self::Resize => prefs.resize.replace('x', " × "),
+            Self::FitSize => locales::size(locale, prefs.target_kb),
+            Self::FitVideo => locales::size(locale, prefs.video_target_kb),
+            _ => {
+                let mut args = FluentArgs::new();
+                args.set("pages", prefs.pdf_pages);
+                locales::format(normalize_locale(locale), "menu-pages", Some(&args))
+            }
+        };
+        locales::with_value(&title, &value)
+    }
+
     pub(crate) fn args(&self, paths: &[PathBuf]) -> Vec<OsString> {
         match self {
             Self::Profile(id, _) => {
@@ -165,6 +188,10 @@ struct UserPrefs {
     language: String,
     adaptive_ordering: bool,
     formats: BTreeMap<String, Vec<String>>,
+    resize: String,
+    target_kb: u32,
+    video_target_kb: u32,
+    pdf_pages: String,
 }
 
 impl Default for UserPrefs {
@@ -174,6 +201,10 @@ impl Default for UserPrefs {
             language: String::from("en"),
             adaptive_ordering: true,
             formats: BTreeMap::new(),
+            resize: String::from("1920x1080"),
+            target_kb: 1000,
+            video_target_kb: 25_000,
+            pdf_pages: String::from("1"),
         }
     }
 }
@@ -375,6 +406,23 @@ fn load_prefs(config_dir: &Path) -> UserPrefs {
     {
         prefs.adaptive_ordering = adaptive;
     }
+    let text = |key: &str| table.get(key).and_then(toml::Value::as_str);
+    let number = |key: &str| {
+        let value = table.get(key).and_then(toml::Value::as_integer);
+        value.and_then(|n| u32::try_from(n).ok()).filter(|&n| n > 0)
+    };
+    if let Some(resize) = text("resize") {
+        prefs.resize = resize.to_owned();
+    }
+    if let Some(pages) = text("pdf_pages") {
+        prefs.pdf_pages = pages.to_owned();
+    }
+    if let Some(kb) = number("target_kb") {
+        prefs.target_kb = kb;
+    }
+    if let Some(kb) = number("video_target_kb") {
+        prefs.video_target_kb = kb;
+    }
     if let Some(formats) = table.get("formats").and_then(toml::Value::as_table) {
         for (ext, value) in formats {
             let Some(items) = value.as_array() else {
@@ -398,7 +446,7 @@ fn load_usage(config_dir: &Path) -> UsageCounts {
         .unwrap_or_default()
 }
 
-fn default_config_dir() -> Option<PathBuf> {
+pub(crate) fn default_config_dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA")
         .filter(|p| !p.is_empty())
         .map(|base| PathBuf::from(base).join("fliQ"))

@@ -1,5 +1,6 @@
 use super::{current_menu, load, Menu, EMBEDDED};
 use crate::{
+    config::Config,
     error::{FliqError, Result},
     i18n::Translator,
 };
@@ -51,7 +52,13 @@ fn update_protocol(hkcu: &RegKey, exe: &str, register: bool) -> Result<()> {
     Ok(())
 }
 
-fn entries(ext: &str, menu: &Menu, exe: &str, translator: &Translator) -> Vec<Entry> {
+fn entries(
+    ext: &str,
+    menu: &Menu,
+    exe: &str,
+    translator: &Translator,
+    config: &Config,
+) -> Vec<Entry> {
     use Value::{Dword, Text};
     let base = root(ext);
     let mut values = vec![
@@ -71,7 +78,7 @@ fn entries(ext: &str, menu: &Menu, exe: &str, translator: &Translator) -> Vec<En
         let verb = action.verb();
         (
             verb,
-            translator.action_label(*action),
+            translator.menu_label(*action, config),
             format!(r#""{exe}" {verb} "%1""#),
         )
     });
@@ -238,9 +245,9 @@ pub(crate) fn update(register: bool) -> Result<usize> {
     let exe = exe.to_str().ok_or(FliqError::InvalidExecutablePath)?;
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let count = if register {
-        let config = crate::config::Config::load();
+        let config = Config::load();
         let (menu, translator) = current_menu(&config)?;
-        register_in(&hkcu, exe, &menu, &translator, &config.profiles)?
+        register_in(&hkcu, exe, &menu, &translator, &config)?
     } else {
         unregister_in(&hkcu, exe)?
     };
@@ -248,12 +255,31 @@ pub(crate) fn update(register: bool) -> Result<usize> {
     Ok(count)
 }
 
+/// Whether this installation owns the classic menu now.
+pub(super) fn registered() -> bool {
+    let Ok(exe) = super::registration_program() else {
+        return false;
+    };
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    exe.to_str().is_some_and(|exe| registered_in(&hkcu, exe))
+}
+
+fn registered_in(hkcu: &RegKey, exe: &str) -> bool {
+    load(EMBEDDED).is_ok_and(|menu| {
+        menu.keys().any(|ext| {
+            hkcu.open_subkey(root(ext))
+                .and_then(|key| key.get_value::<String, _>("Icon"))
+                .is_ok_and(|icon| icon == format!("{exe},0"))
+        })
+    })
+}
+
 fn register_in(
     hkcu: &RegKey,
     exe: &str,
     menu: &super::Menus,
     translator: &Translator,
-    profiles: &[crate::profiles::Profile],
+    config: &Config,
 ) -> Result<usize> {
     let mut count = 0;
     for (ext, entry) in menu {
@@ -262,16 +288,15 @@ fn register_in(
         if entry.targets.is_empty() && entry.actions.is_empty() {
             continue;
         }
-        for (key, name, value) in
-            entries(ext, entry, exe, translator)
-                .into_iter()
-                .chain(profile_entries(
-                    ext,
-                    entry,
-                    exe,
-                    translator.locale(),
-                    profiles,
-                ))
+        for (key, name, value) in entries(ext, entry, exe, translator, config)
+            .into_iter()
+            .chain(profile_entries(
+                ext,
+                entry,
+                exe,
+                translator.locale(),
+                &config.profiles,
+            ))
         {
             let key = hkcu.create_subkey(key)?.0;
             match value {
@@ -323,7 +348,7 @@ mod tests {
             |key: &str| -> String { hive.open_subkey(key).unwrap().get_value("").unwrap() };
         let png = format!(r"{}\shell\01_png\command", root("webp"));
         let protocol = format!(r"{PROTOCOL}\shell\open\command");
-        let count = register_in(&hive, old, &menu, &en(), &[]).unwrap();
+        let count = register_in(&hive, old, &menu, &en(), &Config::default()).unwrap();
         assert_eq!(count, menu.len());
         assert_eq!(command(&png), format!(r#""{old}" convert "%1" --to png"#));
         assert_eq!(command(&protocol), protocol_command(old));
@@ -331,7 +356,10 @@ mod tests {
         // Re-register at another path with one target disabled and a new locale.
         menu.get_mut("webp").unwrap().targets.remove(0);
         let tr = Translator::new("tr");
-        assert_eq!(register_in(&hive, new, &menu, &tr, &[]).unwrap(), count);
+        assert_eq!(
+            register_in(&hive, new, &menu, &tr, &Config::default()).unwrap(),
+            count
+        );
         assert!(hive.open_subkey(&png).is_err());
         let jpg = format!(r"{}\shell\01_jpg", root("webp"));
         let label: String = hive
@@ -354,7 +382,9 @@ mod tests {
                 .unwrap();
             assert_eq!(icon, format!("{new},0"));
         }
+        assert!(registered_in(&hive, new) && !registered_in(&hive, old));
         assert_eq!(unregister_in(&hive, new).unwrap(), count);
+        assert!(!registered_in(&hive, new));
         assert!(hive.open_subkey(PROTOCOL).is_err());
         assert!(menu.keys().all(|ext| hive.open_subkey(root(ext)).is_err()));
         assert_eq!(unregister_in(&hive, new).unwrap(), 0);
@@ -373,7 +403,7 @@ mod tests {
         assert!(!refresh_in(&hive, exe, &old, &new));
         assert_eq!(hive.enum_keys().count(), 0);
         for (ext, bin) in [("webp", exe), ("jpeg", exe), ("jpg", "foreign.exe")] {
-            for (name, key, value) in entries(ext, &old[ext], bin, &en()) {
+            for (name, key, value) in entries(ext, &old[ext], bin, &en(), &Config::default()) {
                 let k = hive.create_subkey(name).unwrap().0;
                 match value {
                     Value::Text(s) => k.set_value(key, &s).unwrap(),
@@ -420,7 +450,7 @@ mod tests {
     #[test]
     fn video_actions_follow_conversion_verbs() {
         let menu = load(EMBEDDED).unwrap();
-        let values = entries("mp4", &menu["mp4"], "fliqw.exe", &en());
+        let values = entries("mp4", &menu["mp4"], "fliqw.exe", &en(), &Config::default());
         assert!(values
             .iter()
             .any(|(key, _, value)| key.ends_with(r"05_extract-audio\command")
@@ -449,7 +479,13 @@ mod tests {
     #[test]
     fn webp_registry_snapshot() {
         let menu = load(EMBEDDED).unwrap();
-        let values = entries("webp", &menu["webp"], r"C:\Test App\fliqw.exe", &en());
+        let values = entries(
+            "webp",
+            &menu["webp"],
+            r"C:\Test App\fliqw.exe",
+            &en(),
+            &Config::default(),
+        );
         let snapshot = values
             .iter()
             .map(|(path, name, value)| match value {
@@ -470,7 +506,13 @@ mod tests {
     fn turkish_registry_labels() {
         let menu = load(EMBEDDED).unwrap();
         let exe = r"C:\Test App\fliqw.exe";
-        let values = entries("webp", &menu["webp"], exe, &Translator::new("tr"));
+        let values = entries(
+            "webp",
+            &menu["webp"],
+            exe,
+            &Translator::new("tr"),
+            &Config::default(),
+        );
         let labels: Vec<_> = values
             .iter()
             .filter(|(path, name, _)| *name == "MUIVerb" && path.contains(r"\shell\0"))
@@ -484,8 +526,8 @@ mod tests {
                 "GIF biçimine dönüştür",
                 "ICO biçimine dönüştür",
                 "Sıkıştır",
-                "Boyutlandır",
-                "Hedef boyuta sıkıştır",
+                "Boyutlandır (1920 × 1080)",
+                "Hedef boyuta sıkıştır (1 MB)",
                 "Konum ve meta verileri kaldır",
                 "PDF olarak birleştir",
             ]
@@ -502,7 +544,7 @@ mod tests {
         let mut menu = load(EMBEDDED).unwrap()["webp"].clone();
         menu.targets.retain(|t| t.extension() != "gif");
         menu.targets.rotate_right(1);
-        let values = entries("webp", &menu, "fliqw.exe", &en());
+        let values = entries("webp", &menu, "fliqw.exe", &en(), &Config::default());
         assert!(values
             .iter()
             .any(|(path, name, value)| path.ends_with(r"\01_ico")
@@ -519,8 +561,8 @@ mod tests {
         let menu = load(EMBEDDED).unwrap();
         let exe = r"C:\Masaüstü\Test App\fliqw.exe";
         for (alias, source) in [("jfif", "jpg"), ("jpeg", "jpg"), ("tif", "tiff")] {
-            let alias_values = entries(alias, &menu[alias], exe, &en());
-            let expected = entries(source, &menu[source], exe, &en());
+            let alias_values = entries(alias, &menu[alias], exe, &en(), &Config::default());
+            let expected = entries(source, &menu[source], exe, &en(), &Config::default());
             assert_eq!(alias_values.len(), expected.len());
             for ((path, name, value), (original, expected_name, expected_value)) in
                 alias_values.into_iter().zip(expected)

@@ -9,6 +9,7 @@ use crate::{
 use std::{
     io::{self, ErrorKind},
     process::ExitCode,
+    sync::atomic::Ordering,
     time::Duration,
 };
 use tokio::{
@@ -149,13 +150,14 @@ fn execute(task: &Task, notifications: bool) -> Result<RunOutput> {
     }
     let _reservation = crate::resources::Reservation::exclusive();
     let mut files = task.group.clone();
-    let mut stills = 0;
+    let (mut stills, mut partial) = (0, 0);
     let output = if task.to == crate::convert::Operation::Action(crate::convert::Action::MergePdf) {
         crate::documents::sort_by_name(&mut files);
         crate::documents::edit::merge(&files, true)?
     } else {
         let output = crate::documents::combine(files)?;
         stills = crate::convert::animation::count(&task.group);
+        partial = crate::convert::jpeg_end::count(&task.group);
         output
     };
     Ok(RunOutput {
@@ -163,6 +165,7 @@ fn execute(task: &Task, notifications: bool) -> Result<RunOutput> {
         remux: false,
         source: None,
         stills,
+        partial,
     })
 }
 
@@ -250,12 +253,17 @@ async fn serve(
                     let notifications = config.notifications;
                     recorder = crate::activity::Recorder::start(tasks.len())
                         .inspect_err(|e| log::report(&format!("Activity: {e}"))).ok();
-                    active = Some(Batch::new(tasks.len(), notifications, &config.language));
+                    let batch = Batch::new(tasks.len(), notifications, &config.language);
+                    let cancel = batch.cancel_flag();
+                    active = Some(batch);
                     for (index, task) in tasks.into_iter().enumerate() {
                         let tx = tx.clone();
+                        let cancel = cancel.clone();
                         let track = recorder.is_some() && index < crate::activity::DETAILS;
                         pool.spawn(move || {
-                            let (result, published) = if track {
+                            let (result, published) = if cancel.load(Ordering::Relaxed) {
+                                (Err(FliqError::Cancelled), None)
+                            } else if track {
                                 crate::activity::track(|| execute(&task, notifications))
                             } else {
                                 (execute(&task, notifications), None)

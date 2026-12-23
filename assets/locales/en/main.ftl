@@ -11,6 +11,7 @@ ui-action-merge-pdf = { menu-merge-pdf }
 menu-split-pdf = Split PDF
 ui-action-split-pdf = { menu-split-pdf }
 menu-extract-pages = Extract PDF pages
+menu-pages = page { $pages }
 ui-action-extract-pages = { menu-extract-pages }
 menu-compress = Compress
 menu-strip = Remove location & metadata
@@ -184,6 +185,7 @@ skip-audio = no audio
 # Command line
 cli-warning = warning
 cli-still = animated image, only the first frame was converted
+cli-partial = the source file is incomplete, so part of the picture may be missing
 cli-signature = unknown signature, assuming { $format } from the extension
 cli-combined = Combined into { $path }
 cli-remuxed = remuxed (lossless)
@@ -193,6 +195,10 @@ cli-unregistered = Unregistered { $count } extensions.
 cli-download = Download? [y/N]
 
 # Windows notifications
+partial-note = { $count ->
+    [one] { $count } source file is incomplete, so check the result
+   *[other] { $count } source files are incomplete, so check the results
+}
 animation-note = { $count ->
     [one] { $count } animated file kept only its first frame
    *[other] { $count } animated files kept only their first frame
@@ -203,6 +209,7 @@ notify-ask = Download?
 notify-download = Download
 notify-cancel = Cancel
 notify-open = Open folder
+notify-details = Details
 notify-install = Install { $tool } and retry the conversion.
 notify-converting = Converting
 notify-converting-files = Converting files

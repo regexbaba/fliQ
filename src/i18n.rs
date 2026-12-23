@@ -69,6 +69,22 @@ impl Translator {
         })
     }
 
+    /// The action's label followed by the saved limit it will use.
+    #[cfg(windows)]
+    pub(crate) fn menu_label(&self, action: Action, config: &crate::config::Config) -> String {
+        use crate::locales::{size, with_value};
+        let value = match action {
+            Action::Resize => config.resize.replace('x', " × "),
+            Action::FitSize => size(self.locale, config.target_kb),
+            Action::FitVideo => size(self.locale, config.video_target_kb),
+            Action::ExtractPages => {
+                self.fill("menu-pages", &[("pages", config.pdf_pages.as_str().into())])
+            }
+            _ => String::new(),
+        };
+        with_value(&self.action_label(action), &value)
+    }
+
     /// Every `ui-*` message translated for the active locale.
     pub fn ui_strings(&self) -> BTreeMap<String, String> {
         EN.lines()
@@ -129,6 +145,45 @@ mod tests {
         );
         assert_eq!(t.action_label(Action::Combine), "PDF olarak birleştir");
         assert_eq!(t.action_label(Action::Extract), "Sesi ayıkla");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn menu_labels_show_the_saved_limits() {
+        let config = crate::config::Config {
+            target_kb: 1500,
+            video_target_kb: 25_000,
+            resize: "50%".into(),
+            pdf_pages: "3,1-2".into(),
+            ..Default::default()
+        };
+        let labels = |locale| {
+            let t = Translator::new(locale);
+            [
+                Action::FitSize,
+                Action::FitVideo,
+                Action::Resize,
+                Action::ExtractPages,
+                Action::Strip,
+            ]
+            .map(|action| t.menu_label(action, &config))
+        };
+        assert_eq!(
+            labels("en"),
+            [
+                "Fit file size (1.5 MB)",
+                "Fit video to size (25 MB)",
+                "Resize (50%)",
+                "Extract PDF pages (page 3,1-2)",
+                "Remove location & metadata",
+            ]
+        );
+        assert_eq!(labels("tr")[0], "Hedef boyuta sıkıştır (1,5 MB)");
+        assert_eq!(labels("tr")[3], "PDF sayfalarını çıkar (sayfa 3,1-2)");
+        assert_eq!(crate::locales::size("en", 999), "999 KB");
+        assert_eq!(crate::locales::size("en", 1000), "1 MB");
+        let long = "1,".repeat(20);
+        assert_eq!(crate::locales::with_value("Label", &long), "Label");
     }
 
     #[test]

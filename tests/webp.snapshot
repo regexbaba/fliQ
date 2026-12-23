@@ -17,10 +17,10 @@ Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\05_compress|Comma
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\05_compress|MUIVerb|Compress
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\05_compress|MultiSelectModel|Player
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\05_compress\command||"C:\Test App\fliqw.exe" compress "%1"
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\06_resize|MUIVerb|Resize
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\06_resize|MUIVerb|Resize (1920 × 1080)
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\06_resize|MultiSelectModel|Player
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\06_resize\command||"C:\Test App\fliqw.exe" resize "%1"
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\07_fit-size|MUIVerb|Fit file size
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\07_fit-size|MUIVerb|Fit file size (1 MB)
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\07_fit-size|MultiSelectModel|Player
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\07_fit-size\command||"C:\Test App\fliqw.exe" fit-size "%1"
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\08_strip|MUIVerb|Remove location & metadata
