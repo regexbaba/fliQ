@@ -9,7 +9,7 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 - Converting, compressing, resizing or combining a JPEG that ends early, as after an interrupted download, now warns that part of the picture may be missing. The CLI and Windows notifications show it, and the history keeps it. Added tests for thumbnails, trailing data and files cut at different places.
 - The Operation center can undo every listed result of a finished selection after one confirmation. A result that changed or is in use stays and is reported.
 - The summary notification offers a Details button when files failed, produced a warning or were skipped for different reasons. It opens Settings, where the Operation center lists each reason.
-- Selections of up to 20 files that take longer than two seconds now show a progress notification too, unless they are video or audio, which have their own. Every progress notification for a selection has a Cancel button. Files that have not started are then reported as cancelled and can be retried from the Operation center.
+- Selections of up to 20 files that take longer than two seconds now show a progress notification too, for pictures even before the first file is done, unless they are video or audio, which have their own. Every progress notification for a selection has a Cancel button. Files that have not started are then reported as cancelled and can be retried from the Operation center.
 - Setup and uninstall follow the Windows display language in English or Turkish. The last page explains where the menu is and offers to open fliQ instead of the README.
 - Uninstalling offers to delete the downloaded FFmpeg and PDFium tools. It also removes old notification links and, together with the settings, the browser cache of the Settings window.
 - Settings shows the download, verification and unpacking of an optional tool while it installs.
@@ -32,6 +32,9 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 - Clicking Install under Optional tools is now the consent for the download. The second confirmation, a Windows notification, made installation impossible with notifications turned off. Explorer and the CLI still ask.
 - Settings now says where to find fliQ in the Windows 11 right-click menu, both in the empty Operations list and beside the menu repair button.
 - Starting Settings again, for example through **Details** in a notification, shows the window that is already open. Two windows could overwrite each other's changes before. Added tests.
+- Conversion settings say which right-click action they apply to, and the JPEG and WebP options stand together. Per-extension reset also restores formats that were switched off, and the bottom bar appears only when there is something to save or report.
+- Installing or repairing the menu in Settings uses the saved settings and leaves unsaved changes alone.
+- Error help and Settings use the same names for the same things in English and Turkish, and point to Report a problem where the earlier advice ended with "send us the message".
 - Settings verifies the optional tools when their section is opened, not on every start. fliQ still verifies them before each use.
 - Settings no longer starts PowerShell to check its own signature on every launch. The check runs when an update is available. Installing an update verifies the same signatures as before.
 
@@ -42,6 +45,9 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 ### Fixed
 
 - Photos keep their colours. Every conversion dropped the colour profile, so pictures from an iPhone (Display P3) or a camera set to Adobe RGB looked duller afterwards. JPEG, PNG, WebP, TIFF and photos in a PDF now keep the profile. BMP, ICO, GIF and other pictures in a PDF are converted to sRGB. This also covers compress, resize, fit size and image profiles. Animations are unchanged. Added tests.
+- Settings opens the right section, marks and focuses the field when a value cannot be saved. Resize and image size limit have their own messages. Keyboard focus no longer gets lost after an update check, a problem report or a failed retry. Added tests.
+- Cancelling a selection also stops files that were waiting for memory. Up to one file per worker could still run. Added a test.
+- Scanned CMYK JPEG files keep their print size in a PDF. Added a test.
 - A media file that never answers, for example on a disconnected network drive, no longer blocks the queue. Reading its properties stops after 60 seconds.
 - The Operation center now lists failed files after the first 100 of a selection, up to 500 failures, so that they can be retried.
 - A retry that could not reach the conversion queue no longer uses up the failed files. They can be retried again.

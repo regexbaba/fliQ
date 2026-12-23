@@ -12,7 +12,7 @@ use std::{
 use windows::Win32::{
     Foundation::{ERROR_SHARING_VIOLATION, GENERIC_WRITE, HWND},
     Storage::FileSystem::{DELETE, FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_READ},
-    UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE},
+    UI::WindowsAndMessaging::{IsIconic, IsWindow, SetForegroundWindow, ShowWindow, SW_RESTORE},
 };
 
 /// Held while Settings runs. Windows removes the file when the process ends.
@@ -26,15 +26,21 @@ impl Only {
         };
         let _ = fs::create_dir_all(&dir);
         let path = dir.join("settings.lock");
-        match lock(&path) {
-            Ok(file) => Some(Self(Some(file))),
-            Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32) => {
-                show(&path);
-                None
+        // The other process may still be opening its window, or closing.
+        for _ in 0..100 {
+            match lock(&path) {
+                Ok(file) => return Some(Self(Some(file))),
+                Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32) => {
+                    if show(&path) {
+                        return None;
+                    }
+                }
+                // Settings is still useful where the lock cannot be written.
+                Err(_) => return Some(Self(None)),
             }
-            // Settings is still useful where the lock cannot be written.
-            Err(_) => Some(Self(None)),
+            thread::sleep(Duration::from_millis(100));
         }
+        None
     }
 
     /// Records the window for later starts.
@@ -61,22 +67,22 @@ fn window(path: &Path) -> Option<isize> {
     text.strip_suffix('\n')?.parse().ok()
 }
 
-fn show(path: &Path) {
-    // The other process may still be opening its window.
-    for _ in 0..30 {
-        if let Some(window) = window(path) {
-            let window = HWND(window as *mut _);
-            // SAFETY: Windows checks the handle, and a stale one only fails.
-            unsafe {
-                if IsIconic(window).as_bool() {
-                    let _ = ShowWindow(window, SW_RESTORE);
-                }
-                let _ = SetForegroundWindow(window);
-            }
-            return;
+fn show(path: &Path) -> bool {
+    let Some(window) = window(path) else {
+        return false;
+    };
+    let window = HWND(window as *mut _);
+    // SAFETY: Windows checks the handle, and a stale one only fails.
+    unsafe {
+        if !IsWindow(Some(window)).as_bool() {
+            return false;
         }
-        thread::sleep(Duration::from_millis(100));
+        if IsIconic(window).as_bool() {
+            let _ = ShowWindow(window, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(window);
     }
+    true
 }
 
 #[cfg(test)]
@@ -93,6 +99,9 @@ mod tests {
         assert_eq!(error.raw_os_error(), Some(ERROR_SHARING_VIOLATION.0 as i32));
         first.opened(4242);
         assert_eq!(window(&path), Some(4242));
+        // A window that is gone does not count as shown.
+        first.opened(-1);
+        assert!(!show(&path));
         drop(first);
         assert!(!path.exists());
         drop(lock(&path).unwrap());

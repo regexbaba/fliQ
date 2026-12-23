@@ -2,6 +2,7 @@ use crate::{
     config::Config,
     convert::RunOutput,
     error::{FliqError, Result},
+    formats::Format,
     log,
     notify::Batch,
     queue::{Job, Queue, Task},
@@ -148,7 +149,7 @@ fn execute(task: &Task, notifications: bool) -> Result<RunOutput> {
     if task.group.is_empty() {
         return task.to.run(&task.file, &task.opts, Some(notifications));
     }
-    let _reservation = crate::resources::Reservation::exclusive();
+    let _reservation = crate::resources::Reservation::exclusive()?;
     let mut files = task.group.clone();
     let (mut stills, mut partial) = (0, 0);
     let output = if task.to == crate::convert::Operation::Action(crate::convert::Action::MergePdf) {
@@ -193,8 +194,17 @@ async fn serve(
             .as_ref()
             .and_then(|r| r.flush_deadline())
             .map(Instant::from_std);
+        let progress_at = active
+            .as_ref()
+            .and_then(Batch::progress_at)
+            .map(Instant::from_std);
         tokio::select! {
             biased;
+            _ = sleep_until(progress_at.unwrap_or(start)), if progress_at.is_some() => {
+                if let Some(batch) = &mut active {
+                    batch.show_progress();
+                }
+            }
             _ = sleep_until(flush_at.unwrap_or(start)), if flush_at.is_some() => {
                 if let Some(history) = &mut recorder {
                     history.flush();
@@ -253,7 +263,10 @@ async fn serve(
                     let notifications = config.notifications;
                     recorder = crate::activity::Recorder::start(tasks.len())
                         .inspect_err(|e| log::report(&format!("Activity: {e}"))).ok();
-                    let batch = Batch::new(tasks.len(), notifications, &config.language);
+                    let mut batch = Batch::new(tasks.len(), notifications, &config.language);
+                    batch.pictures = tasks.iter().all(|task| {
+                        Format::from_name(&task.file).is_some_and(Format::is_picture)
+                    });
                     let cancel = batch.cancel_flag();
                     active = Some(batch);
                     for (index, task) in tasks.into_iter().enumerate() {
@@ -261,6 +274,7 @@ async fn serve(
                         let cancel = cancel.clone();
                         let track = recorder.is_some() && index < crate::activity::DETAILS;
                         pool.spawn(move || {
+                            crate::resources::cancel_with(cancel.clone());
                             let (result, published) = if cancel.load(Ordering::Relaxed) {
                                 (Err(FliqError::Cancelled), None)
                             } else if track {

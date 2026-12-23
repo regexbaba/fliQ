@@ -1,5 +1,8 @@
 //! Concurrency budgets, not hard limits on native allocations or OS threads.
-use crate::config::{Config, PerformanceMode};
+use crate::{
+    config::{Config, PerformanceMode},
+    error::{FliqError, Result},
+};
 
 #[cfg(windows)]
 fn available_mib() -> Option<usize> {
@@ -40,15 +43,29 @@ pub(crate) fn workers(config: &Config) -> std::io::Result<usize> {
 // Take the entire budget for media, PDF and unknown inputs. Still images run
 // side by side while their estimated memory fits. Acquire once per outer task,
 // never from nested Rayon work.
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    Condvar, Mutex, PoisonError,
+use std::{
+    cell::RefCell,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Condvar, Mutex, PoisonError,
+    },
 };
 /// Bytes that images may use together, set with the size of the worker pool.
 static LIMIT: AtomicU64 = AtomicU64::new(0);
 /// Bytes and tasks in flight.
 static USED: Mutex<(u64, usize)> = Mutex::new((0, 0));
 static READY: Condvar = Condvar::new();
+
+thread_local! {
+    /// Set while a worker thread runs a task that the user can cancel.
+    static CANCEL: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+}
+
+/// Tasks on this thread stop with `Cancelled` instead of starting once the flag is set.
+#[cfg(any(windows, test))]
+pub(crate) fn cancel_with(flag: Arc<AtomicBool>) {
+    CANCEL.set(Some(flag));
+}
 
 pub(crate) struct Reservation(u64);
 
@@ -68,7 +85,10 @@ fn estimate(path: &std::path::Path, copies: u64) -> Option<u64> {
                 return None;
             }
             let reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
-            reader.into_decoder().ok()?.total_bytes()
+            let decoder = reader.into_decoder().ok()?;
+            let (w, h) = decoder.dimensions();
+            // Encoders expand smaller pixels to four channels.
+            decoder.total_bytes().max(u64::from(w) * u64::from(h) * 4)
         }
         _ => return None,
     };
@@ -88,15 +108,28 @@ fn fits((sum, tasks): (u64, usize), bytes: u64, limit: u64) -> bool {
 }
 
 impl Reservation {
-    pub(crate) fn exclusive() -> Self {
-        Self::reserve(u64::MAX)
+    pub(crate) fn exclusive() -> Result<Self> {
+        Self::reserve(u64::MAX).unless_cancelled()
     }
 
-    pub(crate) fn image(path: &std::path::Path, copies: u64) -> Self {
+    /// The wait for memory can be long, and the user may have cancelled meanwhile.
+    fn unless_cancelled(self) -> Result<Self> {
+        let cancelled = CANCEL.with_borrow(|flag| {
+            flag.as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        });
+        if cancelled {
+            Err(FliqError::Cancelled)
+        } else {
+            Ok(self)
+        }
+    }
+
+    pub(crate) fn image(path: &std::path::Path, copies: u64) -> Result<Self> {
         // No worker pool was set up, so nothing is known about the budget.
         match LIMIT.load(Ordering::Relaxed) {
             0 => Self::exclusive(),
-            _ => Self::reserve(estimate(path, copies).unwrap_or(u64::MAX)),
+            _ => Self::reserve(estimate(path, copies).unwrap_or(u64::MAX)).unless_cancelled(),
         }
     }
 
@@ -225,11 +258,31 @@ mod tests {
         let path = dir.path().join("photo.png");
         image::RgbImage::new(1000, 500).save(&path).unwrap();
         let one = estimate(&path, 1).unwrap();
-        assert_eq!(estimate(&path, 4).unwrap() - one, 3 * 1000 * 500 * 3);
+        assert_eq!(estimate(&path, 4).unwrap() - one, 3 * 1000 * 500 * 4);
         assert!(one > 16 << 20);
+        // One byte per pixel in the file still becomes four in memory.
+        image::GrayImage::new(1000, 500).save(&path).unwrap();
+        assert!(estimate(&path, 1).unwrap() >= 1000 * 500 * 4 + (16 << 20));
         let text = dir.path().join("notes.png");
         std::fs::write(&text, "not a picture").unwrap();
         assert_eq!(estimate(&text, 1), None);
+    }
+
+    #[test]
+    fn a_task_cancelled_while_it_waits_does_not_start() {
+        let first = Reservation::exclusive().unwrap();
+        let flag = Arc::new(AtomicBool::new(false));
+        let cancel = flag.clone();
+        let waiting = std::thread::spawn(move || {
+            cancel_with(cancel);
+            Reservation::exclusive().map(drop)
+        });
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        flag.store(true, Ordering::Relaxed);
+        drop(first);
+        assert!(matches!(waiting.join().unwrap(), Err(FliqError::Cancelled)));
+        // Other threads and the memory it asked for are not affected.
+        drop(Reservation::exclusive().unwrap());
     }
 
     #[test]
@@ -237,7 +290,7 @@ mod tests {
         let small = Reservation::reserve(1);
         let (tx, rx) = std::sync::mpsc::channel();
         let handle = std::thread::spawn(move || {
-            let _all = Reservation::exclusive();
+            let _all = Reservation::exclusive().unwrap();
             tx.send(()).unwrap();
         });
         assert!(rx

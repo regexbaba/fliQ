@@ -222,6 +222,8 @@ fn summary(
         .map_err(|e| e.to_string())
 }
 
+const SLOW: Duration = Duration::from_secs(2);
+
 #[derive(Default)]
 pub(crate) struct Batch {
     total: usize,
@@ -241,6 +243,8 @@ pub(crate) struct Batch {
     cancel: Arc<AtomicBool>,
     started: Option<Instant>,
     enabled: bool,
+    /// Pictures need no optional tool, so progress cannot cover a question.
+    pub pictures: bool,
     last_update: Option<Instant>,
     text: Translator,
 }
@@ -265,7 +269,14 @@ impl Batch {
         self.cancel.clone()
     }
 
-    fn show_progress(&mut self) {
+    /// When a selection of pictures counts as slow, even if no file has finished.
+    pub fn progress_at(&self) -> Option<Instant> {
+        self.started
+            .filter(|_| self.pictures && self.total > 1)
+            .map(|started| started + SLOW)
+    }
+
+    pub fn show_progress(&mut self) {
         // One attempt is enough when notifications are unavailable.
         self.started = None;
         if !self.enabled || env::var_os("FLIQ_TEST_SESSION").is_some() {
@@ -345,17 +356,8 @@ impl Batch {
         }
         // A slow selection of any size gets a progress bar. Video and audio
         // files show their own.
-        let media = task
-            .file
-            .extension()
-            .and_then(|ext| Format::from_extension_str(&ext.to_string_lossy()))
-            .is_some_and(|f| f.is_video() || f.is_audio());
-        if !media
-            && !self.complete()
-            && self
-                .started
-                .is_some_and(|t| t.elapsed() >= Duration::from_secs(2))
-        {
+        let media = Format::from_name(&task.file).is_some_and(|f| f.is_video() || f.is_audio());
+        if !media && !self.complete() && self.started.is_some_and(|t| t.elapsed() >= SLOW) {
             self.show_progress();
         }
         if self.progress.is_some()
@@ -546,6 +548,19 @@ mod tests {
             assert!(resolve(dir.path(), bad).is_err());
         }
     }
+    #[test]
+    fn only_a_selection_of_pictures_is_timed() {
+        let mut batch = Batch::new(2, false, "en");
+        assert!(batch.progress_at().is_none());
+        batch.pictures = true;
+        assert!(batch.progress_at().is_some());
+        batch.show_progress();
+        assert!(batch.progress_at().is_none());
+        let mut single = Batch::new(1, false, "en");
+        single.pictures = true;
+        assert!(single.progress_at().is_none());
+    }
+
     #[test]
     fn remux_summary_marks_only_copied_streams() {
         let mut batch = Batch::new(2, true, "en");

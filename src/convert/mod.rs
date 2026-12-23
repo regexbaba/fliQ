@@ -175,7 +175,7 @@ impl Operation {
             }
             Self::Action(Action::Strip) => Reservation::image(path, 0),
             _ => Reservation::exclusive(),
-        };
+        }?;
         #[cfg(windows)]
         if let Self::Convert(_) | Self::Action(Action::Extract) = self {
             let source = crate::formats::detect(path)?;

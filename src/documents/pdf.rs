@@ -221,7 +221,6 @@ fn jpeg(data: &[u8]) -> Option<PageImage> {
     drop(decoder);
     let mut rest = data.strip_prefix(b"\xff\xd8")?;
     let mut bytes = vec![0xff, 0xd8];
-    let mut dpi = None;
     let mut components: &[[u8; 3]] = &[];
     let mut progressive = false;
     let mut covered = [0_u64; 3];
@@ -251,20 +250,6 @@ fn jpeg(data: &[u8]) -> Option<PageImage> {
         let body = segment.get(2..)?;
         rest = tail.get(len..)?;
         match marker {
-            0xe0 if body.starts_with(b"JFIF\0") && body.len() >= 12 => {
-                dpi = dpi.or_else(|| {
-                    photo_dpi(
-                        u16::from_be_bytes([body[8], body[9]]).into(),
-                        u16::from_be_bytes([body[10], body[11]]).into(),
-                        u16::from(body[7]) + 1,
-                    )
-                });
-                continue;
-            }
-            0xe1 if body.starts_with(b"Exif\0\0") => {
-                dpi = exif_density(&body[6..]).or(dpi);
-                continue;
-            }
             0xee if body.starts_with(b"Adobe") => {
                 if body.len() != 12 || body[11] > 1 || adobe.is_some() || covered != [0; 3] {
                     return None;
@@ -353,8 +338,41 @@ fn jpeg(data: &[u8]) -> Option<PageImage> {
         gray: components.len() == 1,
         profile,
         orientation,
-        dpi,
+        dpi: jpeg_density(data),
     })
+}
+
+fn jpeg_density(data: &[u8]) -> Option<Dpi> {
+    let mut rest = data.strip_prefix(b"\xff\xd8")?;
+    let mut dpi = None;
+    while let [0xff, marker, tail @ ..] = rest {
+        if *marker == 0xff {
+            rest = &rest[1..];
+            continue;
+        }
+        let [high, low, ..] = *tail else { break };
+        let len = usize::from(u16::from_be_bytes([high, low]));
+        let Some(body) = tail.get(2..len) else { break };
+        match marker {
+            // The picture itself follows.
+            0xda => break,
+            0xe0 if body.starts_with(b"JFIF\0") && body.len() >= 12 => {
+                dpi = dpi.or_else(|| {
+                    photo_dpi(
+                        u16::from_be_bytes([body[8], body[9]]).into(),
+                        u16::from_be_bytes([body[10], body[11]]).into(),
+                        u16::from(body[7]) + 1,
+                    )
+                });
+            }
+            0xe1 if body.starts_with(b"Exif\0\0") => {
+                dpi = exif_density(&body[6..]).or(dpi);
+            }
+            _ => {}
+        }
+        rest = &tail[len..];
+    }
+    dpi
 }
 
 fn png_density(path: &Path) -> Option<Dpi> {
@@ -376,10 +394,16 @@ fn lossy_webp(path: &Path) -> Result<bool> {
 
 fn encode_page_image(file: &Path) -> Result<PageImage> {
     let format = crate::formats::detect(file)?;
+    let mut dpi = None;
     if format == Format::Jpeg {
-        if let Some(page) = jpeg(&fs::read(file)?) {
+        let data = fs::read(file)?;
+        if let Some(page) = jpeg(&data) {
             return Ok(page);
         }
+        // The picture is turned upright below, which would swap unequal values.
+        dpi = jpeg_density(&data).filter(|(x, y)| x == y);
+    } else if format == Format::Png {
+        dpi = png_density(file);
     }
     let (mut picture, profile) = super::picture(file)?;
     let (w, h) = (picture.width(), picture.height());
@@ -391,11 +415,7 @@ fn encode_page_image(file: &Path) -> Result<PageImage> {
         gray: false,
         profile: None,
         orientation: 1,
-        dpi: if format == Format::Png {
-            png_density(file)
-        } else {
-            None
-        },
+        dpi,
     };
     if (format == Format::Heic || (format == Format::Webp && lossy_webp(file)?))
         && (!picture.color().has_alpha()
@@ -948,6 +968,13 @@ mod tests {
             if channels == 4 {
                 assert!(jpeg(&data).is_none());
                 assert!(find_subslice(&pdf, b"/FlateDecode").is_some());
+                // The print size survives although the picture is stored anew.
+                data.splice(
+                    2..2,
+                    *b"\xff\xe0\0\x10JFIF\0\x01\x01\x01\x01\x2c\x01\x2c\0\0",
+                );
+                fs::write(&file, &data).unwrap();
+                assert_eq!(encode_page_image(&file).unwrap().dpi, Some((300., 300.)));
             } else {
                 let start = find_subslice(&data, b"\xff\xda").unwrap();
                 assert!(find_subslice(&pdf, &data[start..]).is_some());
@@ -1045,6 +1072,7 @@ mod tests {
             data[jfif + 8..jfif + 12].copy_from_slice(&[0, dpi, 0, dpi]);
             assert_eq!(jpeg(&data).unwrap().dpi, None);
         }
+        assert_eq!(jpeg_density(&data[..jfif + 9]), None);
         let tiff = b"MM\0*\0\0\0\x08\0\x02\x01\x1a\0\x05\0\0\0\x01\0\0\0\x26\x01\x1b\0\x05\0\0\0\x01\0\0\0\x2e\0\0\0\0\0\0\x01\x2c\0\0\0\x01\0\0\0\x96\0\0\0\x01";
         assert_eq!(exif_density(tiff), Some((300., 150.)));
         let dir = tempfile::tempdir().unwrap();

@@ -135,6 +135,11 @@ impl Format {
         }
     }
 
+    /// The format that the file name promises, without reading the file.
+    pub(crate) fn from_name(path: &std::path::Path) -> Option<Self> {
+        Self::from_extension_str(&path.extension()?.to_string_lossy())
+    }
+
     pub fn from_extension_str(extension: &str) -> Option<Self> {
         use serde::{de::value, Deserialize};
 
