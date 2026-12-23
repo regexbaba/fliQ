@@ -17,8 +17,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Apple silicon queues are the scarce ones. Test them weekly and on demand.
-        os: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'pull_request') && '["macos-15-intel"]' || '["macos-15-intel","macos-latest"]') }}
+        # Intel Macs are the scarce ones: pushes waited 15 minutes and were cancelled.
+        # Test them weekly and on demand.
+        os: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'pull_request') && '["macos-latest"]' || '["macos-15-intel","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:

@@ -4,6 +4,10 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Changed
+
+- Every push now tests the Finder menus on Macs with Apple silicon. Intel Macs, which GitHub often had no room for, are tested weekly.
+
 ### Fixed
 
 - Settings opens in the middle of the free screen area and becomes lower where the screen is small, so that the Save button no longer hides behind the taskbar. The window can also be made lower than before.
