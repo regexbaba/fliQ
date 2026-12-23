@@ -39,7 +39,7 @@
     }
   }
 
-  window.initActivity = function initActivity(panel, callBackend, t) {
+  window.initActivity = function initActivity(panel, callBackend, t, initialBatches) {
     if (!panel || panel.dataset.activityInit === "1") return;
     panel.dataset.activityInit = "1";
 
@@ -50,17 +50,23 @@
         ? label.replace(/\{\s*\$?done\s*\}/gi, String(done)).replace(/\{\s*\$?total\s*\}/gi, String(total))
         : `${label}: ${done}/${total}`;
     };
+    const truncatedText = (shown, done) => {
+      const label = tr("truncated");
+      return /\{\s*\$?(?:shown|done)\s*\}/i.test(label)
+        ? label.replace(/\{\s*\$?shown\s*\}/gi, String(shown)).replace(/\{\s*\$?done\s*\}/gi, String(done))
+        : `${shown}/${done} ${label}`;
+    };
 
     panel.setAttribute("aria-labelledby", "activity-title");
-    const header = el("div", "card-header activity-header");
-    const titleGroup = el("div", "card-title-group");
+    const header = el("div", "section-header activity-header");
+    const titleGroup = el("div", "section-title-group");
     const heading = el("h2");
     heading.id = "activity-title";
     const hint = el("p", "section-hint");
     titleGroup.append(heading, hint);
 
     const toolbar = el("div", "activity-toolbar");
-    const refreshBtn = el("button", "btn btn-secondary btn-sm");
+    const refreshBtn = el("button", "btn btn-subtle btn-sm");
     refreshBtn.type = "button";
     refreshBtn.id = "activity-refresh";
     const clearBtn = el("button", "btn btn-ghost btn-sm");
@@ -69,7 +75,7 @@
     toolbar.append(refreshBtn, clearBtn);
     header.append(titleGroup, toolbar);
 
-    const body = el("div", "card-body activity-body");
+    const body = el("div", "activity-body");
     const noticeEl = el("div", "activity-notice");
     noticeEl.setAttribute("role", "status");
     noticeEl.setAttribute("aria-live", "polite");
@@ -142,8 +148,10 @@
       const retry = el("button", "btn btn-subtle btn-sm activity-retry");
       retry.type = "button";
       retry.hidden = true;
+      const truncatedEl = el("p", "activity-truncated");
+      truncatedEl.hidden = true;
       const entriesList = el("ul", "activity-entries");
-      details.append(summary, retry, entriesList);
+      details.append(summary, retry, truncatedEl, entriesList);
 
       details.addEventListener("toggle", () => {
         // Ignore queued events from initial expansion or a removed batch.
@@ -151,7 +159,7 @@
         if (details.open !== openBatches.has(batchId)) render();
       });
 
-      return { details, badge, time, failedChip, skippedChip, stillsChip, fraction, progress, retry, entriesList, entryNodes: new Map() };
+      return { details, badge, time, failedChip, skippedChip, stillsChip, fraction, progress, retry, truncatedEl, entriesList, entryNodes: new Map() };
     }
 
     function createEntryNode(entryId) {
@@ -324,6 +332,13 @@
             rec.progress.max = Math.max(1, total);
             rec.progress.value = Math.min(done, rec.progress.max);
           }
+
+          const shown = typeof batch.shown === "number" && Number.isFinite(batch.shown)
+            ? Math.max(0, batch.shown)
+            : (Array.isArray(batch.entries) ? batch.entries.length : done);
+          const isTruncated = wantOpen && done > 0 && shown < done;
+          rec.truncatedEl.hidden = !isTruncated;
+          rec.truncatedEl.textContent = isTruncated ? truncatedText(shown, done) : "";
 
           // Closed batches need only their summary. Rebuild rows from the latest poll on expansion.
           const entries = wantOpen && Array.isArray(batch.entries) ? batch.entries : [];
@@ -594,6 +609,10 @@
       render(true);
     });
 
+    panel.addEventListener("activity-visibility", () => {
+      syncVisibility(true);
+    });
+
     function syncVisibility(immediate) {
       if (document.visibilityState !== "hidden" && isShownInDom()) {
         if (!intersecting && (typeof IntersectionObserver !== "function" || isInViewport())) {
@@ -601,6 +620,7 @@
         }
         if (isVisible() && !loading && (immediate || pollTimer === null)) load(false);
       } else {
+        intersecting = false;
         stopPolling();
       }
     }
@@ -642,7 +662,14 @@
     }
 
     applyStaticText();
-    render(true);
-    if (isVisible()) load(false);
+    if (Array.isArray(initialBatches)) {
+      batches = initialBatches;
+      hasLoaded = true;
+      render(true);
+      if (isVisible()) schedulePoll();
+    } else {
+      render(true);
+      if (isVisible()) load(false);
+    }
   };
 })();
