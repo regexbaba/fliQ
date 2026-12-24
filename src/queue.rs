@@ -182,6 +182,7 @@ impl Queue {
     }
 
     /// Accepted tasks that have not started.
+    #[cfg(windows)]
     pub fn waiting(&self) -> impl Iterator<Item = &Task> {
         self.pending
             .iter()

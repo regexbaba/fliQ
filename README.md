@@ -15,7 +15,7 @@ fliQ works locally and saves each result next to the original. Convert images, v
 
 ## Install
 
-**Public beta v0.3.0-beta.5** for Windows x64. Prefer the [stable v0.1.0 release](https://github.com/regexbaba/fliQ/releases/tag/v0.1.0) if you do not want to test beta features.
+**Public beta v0.3.0-beta.6** for Windows x64. Prefer the [stable v0.1.0 release](https://github.com/regexbaba/fliQ/releases/tag/v0.1.0) if you do not want to test beta features.
 
 ### Test the Windows beta
 
@@ -30,11 +30,11 @@ Choose one installation method for Windows 10 or 11 x64.
 
 ### Installer
 
-Download [fliq-0.3.0-beta.5-setup-x64.exe](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.5/fliq-0.3.0-beta.5-setup-x64.exe). Setup installs for your user under `%LOCALAPPDATA%\Programs\fliQ` and registers the classic Explorer menu. Run a newer installer to upgrade in place.
+Download [fliq-0.3.0-beta.6-setup-x64.exe](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.6/fliq-0.3.0-beta.6-setup-x64.exe). Setup installs for your user under `%LOCALAPPDATA%\Programs\fliQ` and registers the classic Explorer menu. Run a newer installer to upgrade in place.
 
 ### Portable ZIP
 
-Extract [the portable ZIP](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.5/fliq-0.3.0-beta.5-portable-x64.zip) to a permanent folder. In that folder, run `.\fliq.exe register` from PowerShell. The CLI works without registration.
+Extract [the portable ZIP](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.6/fliq-0.3.0-beta.6-portable-x64.zip) to a permanent folder. In that folder, run `.\fliq.exe register` from PowerShell. The CLI works without registration.
 
 ### WinGet
 
@@ -46,10 +46,10 @@ winget install --id fliQ.fliQ --exact --scope user
 
 ### SmartScreen and download verification
 
-Version 0.3.0-beta.5 is unsigned. Microsoft Defender SmartScreen may warn about an unknown publisher. Download only from the [GitHub release](https://github.com/regexbaba/fliQ/releases/tag/v0.3.0-beta.5). Compare the output below with the matching entry in [SHA256SUMS.txt](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.5/SHA256SUMS.txt). Stop if the source or checksum differs.
+Version 0.3.0-beta.6 is unsigned. Microsoft Defender SmartScreen may warn about an unknown publisher. Download only from the [GitHub release](https://github.com/regexbaba/fliQ/releases/tag/v0.3.0-beta.6). Compare the output below with the matching entry in [SHA256SUMS.txt](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.6/SHA256SUMS.txt). Stop if the source or checksum differs.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\fliq-0.3.0-beta.5-setup-x64.exe
+Get-FileHash -Algorithm SHA256 .\fliq-0.3.0-beta.6-setup-x64.exe
 ```
 
 ### Checking for Windows updates
@@ -64,7 +64,7 @@ Portable and unsigned copies use the **Releases** link for manual upgrades. Use 
 
 ### Report a problem from Settings
 
-**Settings → Report a problem** opens the public GitHub bug form in your browser. The fliQ version, installation type and Windows version shown there are filled in for you. Choose the release channel yourself. fliQ adds no file names, paths, history or logs. Nothing is posted until you complete and submit the form with your GitHub account.
+**Settings → Report a problem** opens the public GitHub bug form in your browser. The fliQ version, installation type and Windows version shown there are filled in for you. Choose the release channel yourself. fliQ adds no file names, paths, history or logs. Nothing is posted until you complete and submit the form with your GitHub account. For a security vulnerability, follow the [security policy](https://github.com/regexbaba/fliQ/blob/main/SECURITY.md) instead.
 
 ### Uninstall
 
@@ -357,7 +357,7 @@ The Flatpak contains only the CLI. Install Flatpak, flatpak-builder, the Freedes
 
 **Does removing metadata hide everything in a picture?** It removes embedded location and descriptive metadata. Visible content, the filename and the original file remain unchanged.
 
-**Which environments have been tested?** See the [v0.1 QA record](https://github.com/regexbaba/fliQ/blob/main/docs/qa-v0.1.md). Fresh Windows 10 and 11 VM tests are pending.
+**Which environments have been tested?** See the [v0.1 QA record](https://github.com/regexbaba/fliQ/blob/main/docs/qa-v0.1.md). Fresh Windows 10 and 11 VM tests are pending. Every push tests the installer, upgrades from earlier releases and removal on a disposable Windows computer at GitHub.
 
 ## Code signing policy
 
@@ -380,7 +380,7 @@ cargo test
 The workspace builds `fliq.exe`, `fliqw.exe` and the Windows 11 COM extension `fliq_shell.dll`.
 
 To regenerate the multi-size Windows icon from the original square mark, run `.\scripts\make-icon.ps1`.
-To package a release, build the release workspace and run `.\scripts\package.ps1 -Tag v0.3.0-beta.5 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'` with the tag matching Cargo.toml and CHANGELOG.md.
+To package a release, build the release workspace and run `.\scripts\package.ps1 -Tag v0.3.0-beta.6 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'` with the tag matching Cargo.toml and CHANGELOG.md.
 
 ### Signing a Windows release
 

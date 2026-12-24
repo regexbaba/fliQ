@@ -4,11 +4,18 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+## [0.3.0-beta.6] - 2026-12-24
+
+This Windows x64 beta brings back files that a shutdown interrupted, lets you hide the menu actions you never use, and moves undone files to the Recycle Bin. Upgrading from an earlier version keeps your settings, profiles and operation history.
+
+Install manually or extract the portable ZIP. This build is unsigned. SmartScreen may warn about the publisher. Check the download against SHA256SUMS.txt before running it. On Windows 11, press Shift+F10 for the classic menu.
+
 ### Added
 
 - Settings → Right-click menu lists every action, such as Resize, Remove location & metadata, Combine into PDF and the image profiles. Uncheck the ones you never use, and they leave the menu of every file type. All of them stay on until you change something, and the commands keep working.
 - Files that were running or waiting when fliQ was closed, or when Windows shut down, are no longer lost. The Operation center lists them as interrupted, and one click runs them again.
 - The first video, audio or PDF conversion from the menu shows the progress of its one-time tool download, with a button to cancel it.
+- A new security policy, `SECURITY.md`, explains how to report a vulnerability in private.
 
 ### Changed
 
@@ -17,6 +24,7 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 - Undo moves the created file to the Recycle Bin instead of leaving a `.fliq-undo` file in the folder. Only drives without a Recycle Bin, such as network drives, still use that name.
 - New installations start in Turkish when Windows is in Turkish. Existing settings stay as they are.
 - Files made with your own image profile carry its name, such as `photo-Blog-cover.webp`, instead of a random ID.
+- Every push now builds the installer and tests a new installation, upgrades from 0.0.1-preview, 0.1.0 and 0.3.0-beta.5, and removal. Before, this ran only during a release and covered only the first preview.
 
 ### Fixed
 

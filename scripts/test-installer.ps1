@@ -1,7 +1,8 @@
 # Runs only on a disposable Windows account in GitHub Actions.
+param([Parameter(Mandatory)][string]$Tag)
 $ErrorActionPreference = 'Stop'
 if ($env:TEST_RUNNER -ne 'github-hosted') { throw 'Requires a GitHub-hosted runner.' }
-$version = $env:GITHUB_REF_NAME.Substring(1)
+$version = $Tag.Substring(1)
 $app = "$env:LOCALAPPDATA\Programs\fliQ"
 $classes = 'HKCU:\Software\Classes\SystemFileAssociations'
 $uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
@@ -21,11 +22,17 @@ function Invoke-SilentSetup([string]$File) {
     if ($process.ExitCode) { throw "$File exited with $($process.ExitCode)" }
 }
 
-function Assert-Installation([string]$Expected) {
+function Invoke-Worker([string[]]$Arguments) {
+    $process = Start-Process "$app\fliqw.exe" -WindowStyle Hidden -ArgumentList $Arguments -Wait -PassThru
+    if ($process.ExitCode) { throw "fliqw $Arguments exited with $($process.ExitCode)" }
+}
+
+# Earlier releases need only their entry and menus. The build under test needs everything.
+function Assert-Installation([string]$Expected, [switch]$Earlier) {
     $entries = @(Get-ChildItem $uninstall | Get-ItemProperty | Where-Object DisplayName -Like 'fliQ*')
     if ($entries.Count -ne 1 -or $entries[0].DisplayVersion -ne $Expected) { throw 'Unexpected Apps and Features entry' }
     $expectedExtensions = $extensions
-    if ($Expected -ne "0.0.1-preview") {
+    if (!$Earlier) {
         $expectedExtensions += $media
         if (!(Test-Path $shortcut)) { throw 'Missing fliQ shortcut.' }
         $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
@@ -40,7 +47,7 @@ function Assert-Installation([string]$Expected) {
             }
         }
     }
-    if ($env:SIGN_THUMBPRINT -and $Expected -ne '0.0.1-preview') {
+    if ($env:SIGN_THUMBPRINT -and !$Earlier) {
         . "$PSScriptRoot\signing.ps1"
         $signing = @{Thumbprint=$env:SIGN_THUMBPRINT}
         $env:FLIQ_CURRENT_EXE = "$app\fliq-settings.exe"
@@ -101,19 +108,53 @@ foreach ($path in $retained.Keys) {
         throw "Silent uninstall changed $path"
     }
 }
-$preview = "$env:RUNNER_TEMP\preview.exe"
-Invoke-WebRequest https://github.com/regexbaba/fliQ/releases/download/v0.0.1-preview/fliq-0.0.1-preview-setup-x64.exe -OutFile $preview
-if ((Get-FileHash $preview).Hash -ne '7A25051D4EA3CFE7EE183B4FD72CF8A5EDC4B2332237A1A8BA5E6588D0E1E98B') {
-    throw 'Unexpected preview checksum'
-}
-Invoke-SilentSetup $preview
-try {
-    Assert-Installation '0.0.1-preview'
-    Invoke-SilentSetup "$PWD\dist\fliq-$version-setup-x64.exe"
-    Assert-Installation $version
-    if ((Get-FileHash $config).Hash -ne $settings) { throw 'Upgrade changed settings' }
-} finally {
-    Invoke-SilentSetup "$app\unins000.exe"
+# Settings a user may have saved. Releases ignore the keys they do not know.
+Set-Content -LiteralPath $config -Encoding ascii -Value @'
+jpeg_quality = 77
+notifications = false
+
+[[profiles]]
+id = "custom-upgrade"
+name = "Blog cover"
+format = "webp"
+width = 40
+height = 40
+quality = 80
+'@
+$settings = (Get-FileHash $config).Hash
+$history = "$env:LOCALAPPDATA\fliQ\activity\history.json"
+$releases = @(
+    @{ Version = '0.0.1-preview'; Hash = '7A25051D4EA3CFE7EE183B4FD72CF8A5EDC4B2332237A1A8BA5E6588D0E1E98B' }
+    @{ Version = '0.1.0'; Hash = '0144FD061515CDBFAA98365DE43D4A16177A832EC0AFCB4790DFB2B3F5959758' }
+    @{ Version = '0.3.0-beta.5'; Hash = '45004971DC3F85421AAF5C5A710A304A94BE91FCFEF8C0297A076770155F7E98'; History = $true }
+)
+foreach ($release in $releases) {
+    $old = $release.Version
+    $file = "fliq-$old-setup-x64.exe"
+    Invoke-WebRequest "https://github.com/regexbaba/fliQ/releases/download/v$old/$file" -OutFile "$env:RUNNER_TEMP\$file"
+    if ((Get-FileHash "$env:RUNNER_TEMP\$file").Hash -ne $release.Hash) { throw "Unexpected checksum for $file" }
+    $before = "$env:RUNNER_TEMP\before $old.webp"
+    $after = "$env:RUNNER_TEMP\after $old.webp"
+    Copy-Item tests\fixtures\sample.webp $before
+    Copy-Item tests\fixtures\sample.webp $after
+    Invoke-SilentSetup "$env:RUNNER_TEMP\$file"
+    try {
+        Assert-Installation $old -Earlier
+        Invoke-Worker 'convert', ('"' + $before + '"'), '--to', 'png'
+        if (!(Test-Path "$env:RUNNER_TEMP\before $old.png")) { throw "Conversion with $old failed" }
+        $recorded = (Get-FileHash $history).Hash
+        Invoke-SilentSetup "$PWD\dist\fliq-$version-setup-x64.exe"
+        Assert-Installation $version
+        if ((Get-FileHash $history).Hash -ne $recorded) { throw "Upgrade from $old changed the history" }
+        Invoke-Worker 'profile', '--id', 'custom-upgrade', ('"' + $after + '"')
+        if (!(Test-Path "$env:RUNNER_TEMP\after $old-Blog-cover.webp")) { throw "The profile was lost after $old" }
+        $names = Get-Content -LiteralPath $history -Raw
+        if (!$names.Contains("after $old.webp")) { throw "No history after the upgrade from $old" }
+        if ($release.History -and !$names.Contains("before $old.webp")) { throw "The upgrade from $old lost its history" }
+        if ((Get-FileHash $config).Hash -ne $settings) { throw "Upgrade from $old changed settings" }
+    } finally {
+        Invoke-SilentSetup "$app\unins000.exe"
+    }
 }
 Assert-SettingsRemoved
 if (Test-Path 'HKCU:\Software\Classes\fliq-open') { throw 'Folder action handler left behind' }

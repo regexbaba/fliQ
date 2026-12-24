@@ -84,6 +84,18 @@ jobs:
             .\scripts\dev-uninstall.ps1
           }
           if ((Test-Path $settings) -or (Test-Path $shortcut)) { throw 'Developer settings left behind.' }
+      - name: Install Inno Setup 6
+        env:
+          TEST_RUNNER: ${{ runner.environment }}
+        run: .\scripts\install-inno.ps1
+      - name: Build the installer and test install, upgrades and removal
+        env:
+          TEST_RUNNER: ${{ runner.environment }}
+        run: |
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $tag = 'v' + ($metadata.packages | Where-Object name -eq 'fliq').version
+          .\scripts\package.ps1 -Tag $tag -Compiler $env:ISCC
+          .\scripts\test-installer.ps1 -Tag $tag
 
   linux:
     runs-on: ubuntu-latest
