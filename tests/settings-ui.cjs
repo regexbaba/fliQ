@@ -79,14 +79,14 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   await row("gif").locator("input").uncheck();
   // Exercise native drag events in both directions, including across a disabled row.
   await row("ico").locator(".drag-handle").dragTo(row("png"), { targetPosition: { x: 33, y: 3 } });
-  assert.deepEqual(await order(), ["ico", "png", "jpg", "gif"]);
+  assert.deepEqual(await order(), ["ico", "png", "jpg", "gif", "pdf"]);
   await row("png").locator(".drag-handle").dragTo(row("jpg"), { targetPosition: { x: 33, y: 33 } });
-  assert.deepEqual(await order(), ["ico", "jpg", "png", "gif"]);
+  assert.deepEqual(await order(), ["ico", "jpg", "png", "gif", "pdf"]);
   assert.equal(await page.locator(".is-dragging,.drop-before,.drop-after").count(), 0);
   await row("jpg").press("Alt+ArrowDown");
-  assert.deepEqual(await order(), ["ico", "png", "jpg", "gif"]);
+  assert.deepEqual(await order(), ["ico", "png", "jpg", "gif", "pdf"]);
   await page.keyboard.press("Alt+ArrowUp");
-  assert.deepEqual(await order(), ["ico", "jpg", "png", "gif"]);
+  assert.deepEqual(await order(), ["ico", "jpg", "png", "gif", "pdf"]);
   assert.equal(await page.evaluate(() => {
     const event = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: new DataTransfer() });
     document.querySelector(".target-row").dispatchEvent(event);
@@ -121,7 +121,7 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   await page.locator("#clear-usage-btn").click();
   assert.equal(await page.locator(".has-uses").count(), 0);
   assert.equal(await row("gif").locator("input").isChecked(), false);
-  assert.deepEqual(await order(), ["ico", "jpg", "png", "gif"]);
+  assert.deepEqual(await order(), ["ico", "jpg", "png", "gif", "pdf"]);
   await page.locator('a[href="#general"]').click();
   assert.equal(await page.locator("#notifications").isChecked(), false);
   await page.locator('a[href="#conversion"]').click();
@@ -160,7 +160,7 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   assert.equal(writes[0].video_quality, "high");
   assert.equal(writes[0].video_target_kb, 5000);
   assert.equal(writes[0].pdf_pages, "1,3-5");
-  assert.deepEqual(writes[0].formats.webp, ["ico", "jpg", "png"]);
+  assert.deepEqual(writes[0].formats.webp, ["ico", "jpg", "png", "pdf"]);
   assert.equal(writes[0].language, "tr");
   assert.equal(writes[0].jpeg_quality, 89);
   assert.equal(writes[0].notifications, false);
@@ -401,7 +401,7 @@ test("operation center polls visible batches, preserves confirmation and keeps r
         id: "b", status: "completed", started: Date.now(), total: 3, done: 3,
         failed: 2, skipped: 0, stills: 1, partial: 1, retry: window.retried ? 0 : 2, entries: [
           { id: "0", name: "sample.webp", status: "completed", canUndo: true, detail: "sample.png", stills: 1, partial: 1,
-            canShow: true, canShowOutput: true }
+            canShow: true, canShowOutput: true, sizes: [8400000, 998500] }
         ]
       }];
     } } };
@@ -424,7 +424,10 @@ test("operation center polls visible batches, preserves confirmation and keeps r
   assert.ok(await active.locator(".activity-warning").isHidden());
   // The reason follows the language. Records without translations keep their text.
   assert.equal(await active.locator(".activity-detail").first().innerText(), "Dosya kullanımda");
-  assert.equal(await previous.locator(".activity-detail").first().innerText(), "sample.png");
+  // Sizes use the units and the decimal comma of the notification.
+  assert.equal(await previous.locator(".activity-output").innerText(), "sample.png");
+  assert.equal(await previous.locator(".activity-sizes").innerText(), "8,4 MB → 999 KB");
+  assert.equal(await active.locator(".activity-sizes").textContent(), "");
   // Only a finished batch offers a retry, once, and focus stays in the batch.
   assert.ok(await active.locator(".activity-retry").isHidden());
   const retry = previous.locator(".activity-retry");
@@ -1135,20 +1138,80 @@ test("reset to default enables on any customization and restores unchecked targe
 
   assert.equal(await reset.isDisabled(), true);
   // Unchecking the last target keeps row order identical but still enables Reset to default.
-  await row("ico").locator(".target-check").uncheck();
+  await row("pdf").locator(".target-check").uncheck();
   assert.equal(await reset.isDisabled(), false);
   assert.equal(await page.locator('.ext-item[data-ext="webp"] .custom-dot').count(), 1);
   await row("jpg").locator(".target-check").uncheck();
-  await row("ico").locator(".move-up").click();
+  await row("pdf").locator(".move-up").click();
 
   await reset.click();
-  assert.deepEqual(await order(), ["png", "jpg", "gif", "ico"]);
-  for (const target of ["png", "jpg", "gif", "ico"]) {
+  assert.deepEqual(await order(), ["png", "jpg", "gif", "ico", "pdf"]);
+  for (const target of ["png", "jpg", "gif", "ico", "pdf"]) {
     assert.equal(await row(target).locator(".target-check").isChecked(), true, target);
   }
   assert.equal(await page.locator('.ext-item[data-ext="webp"] .custom-dot').count(), 0);
   assert.equal(await reset.isDisabled(), true);
   assert.equal(await page.evaluate(() => document.activeElement?.matches(".target-row:first-child")), true);
+});
+
+test("customized users keep order and hidden targets while new targets appear at the end", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(defaults => {
+    window.writes = [];
+    window.__TAURI__ = { core: { invoke: async (command, args) => {
+      if (command === "get_state") {
+        return {
+          defaults,
+          config: { language: "en", formats: { webp: ["ico", "png"], heic: ["jpg"] } },
+          platform: "windows"
+        };
+      }
+      if (command === "activity_list" || command === "dependency_status") return [];
+      if (command === "update_state") return { current: "0.3.0", automatic: false };
+      if (command === "report_details") return { version: "0.3.0", windows: "Windows 11" };
+      if (command === "save_config") {
+        window.writes.push(args.config);
+        return { config: args.config, menu: "updated" };
+      }
+      throw new Error(command);
+    } } };
+  }, map);
+  await page.goto(UI_URL);
+  await page.locator("#resize-hint").waitFor();
+  assert.match(await page.locator("#resize-hint").textContent(), /HEIC/);
+  assert.match(await page.locator("#target-hint").textContent(), /HEIC/);
+  assert.match(await page.locator('[data-i18n="ui-profile-hint"]').textContent(), /HEIC/);
+
+  await page.locator('a[href="#menu"]').click();
+  const row = target => page.locator('[data-target="' + target + '"]');
+  const order = () => page.locator(".target-row").evaluateAll(nodes => nodes.map(n => n.dataset.target));
+
+  await page.locator('.ext-item[data-ext="webp"]').click();
+  assert.deepEqual(await order(), ["ico", "png", "jpg", "gif", "pdf"]);
+  assert.equal(await row("ico").locator(".target-check").isChecked(), true);
+  assert.equal(await row("png").locator(".target-check").isChecked(), true);
+  assert.equal(await row("jpg").locator(".target-check").isChecked(), false);
+  assert.equal(await row("gif").locator(".target-check").isChecked(), false);
+  assert.equal(await row("pdf").locator(".target-check").isChecked(), false);
+
+  await row("pdf").locator(".target-check").check();
+  await page.locator('.ext-item[data-ext="heic"]').click();
+  assert.deepEqual(await order(), ["jpg", "png", "webp", "pdf"]);
+  assert.equal(await row("jpg").locator(".target-check").isChecked(), true);
+  for (const target of ["png", "webp", "pdf"]) {
+    assert.equal(await row(target).locator(".target-check").isChecked(), false, target);
+  }
+  const actions = await page.locator("#selected-ext-actions .action-chip").allTextContents();
+  assert.deepEqual(actions, ["resize", "fit-size", "combine"]);
+
+  await page.locator("#save-btn").click();
+  await page.locator("#save-btn:disabled").waitFor();
+  const saved = await page.evaluate(() => window.writes.at(-1));
+  assert.deepEqual(saved.formats.webp, ["ico", "png", "pdf"]);
+  assert.deepEqual(saved.formats.heic, ["jpg"]);
 });
 
 test("bottom bar hides on Operations and Tools when clean while keeping the live region", async t => {

@@ -6,6 +6,7 @@ pub mod image;
 pub(crate) mod jpeg_end;
 pub mod size;
 mod strip;
+pub(crate) mod tiff;
 mod webp;
 
 use self::image::ImageOptions;
@@ -66,6 +67,8 @@ pub(crate) struct RunOutput {
     pub(crate) stills: usize,
     /// Inputs that ended early, so part of the picture may be missing.
     pub(crate) partial: usize,
+    /// Bytes of the input and of the file made from it.
+    pub(crate) sizes: Option<(u64, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
@@ -98,6 +101,7 @@ fn convert_detected(
         source: Some(source),
         stills: usize::from(still),
         partial: 0,
+        sizes: None,
     })
 }
 
@@ -152,6 +156,10 @@ impl Operation {
             .map_err(|error| error.for_file(path))?;
         if outcome.output != path {
             outcome.partial = usize::from(jpeg_end::is_cut_short(path));
+            let size = |path: &Path| path.metadata().ok().filter(|m| m.is_file());
+            outcome.sizes = size(path)
+                .zip(size(&outcome.output))
+                .map(|(before, after)| (before.len(), after.len()));
         }
         Ok(outcome)
     }
@@ -188,6 +196,7 @@ impl Operation {
                             source: Some(source),
                             stills: 0,
                             partial: 0,
+                            sizes: None,
                         });
                     }
                     Self::Convert(to)
@@ -206,6 +215,7 @@ impl Operation {
                         source: Some(source),
                         stills: 0,
                         partial: 0,
+                        sizes: None,
                     },
                 );
             }
@@ -259,6 +269,7 @@ impl Operation {
             source: None,
             stills: 0,
             partial: 0,
+            sizes: None,
         })
     }
 

@@ -173,7 +173,10 @@ pub fn detect(path: &Path) -> Result<Format> {
         .extension()
         .and_then(|ext| ext.to_str())
         .and_then(Format::from_extension_str);
-    let text = !header.contains(&0);
+    // Excel saves "Unicode text" as UTF-16, where every other byte can be zero.
+    let utf16 = named == Some(Format::Csv)
+        && (header.starts_with(b"\xff\xfe") || header.starts_with(b"\xfe\xff"));
+    let text = utf16 || !header.contains(&0);
     if header.starts_with(b"%PDF-") {
         return Ok(Format::Pdf);
     }

@@ -160,10 +160,36 @@ fn static_format(path: &Path) -> Result<Format> {
         Format::Webp if WebPDecoder::new(reader()?)?.has_animation() => {
             return Err(FliqError::AnimatedImage)
         }
-        Format::Jpeg | Format::Png | Format::Webp => {}
+        Format::Jpeg | Format::Png | Format::Webp | Format::Heic => {}
         _ => return Err(FliqError::UnsupportedFormat),
     }
     Ok(format)
+}
+
+fn decode_input(path: &Path, format: Format) -> Result<super::image::Decoded> {
+    if format == Format::Heic {
+        crate::documents::heif::decode(path)
+    } else {
+        decode(path)
+    }
+}
+
+#[test]
+fn heic_is_accepted_and_fit_skips_within_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut bytes = vec![0, 0, 0, 0x18];
+    bytes.extend_from_slice(b"ftypheic");
+    bytes.extend_from_slice(&[0; 12]);
+    for name in ["photo.heic", "photo.heif"] {
+        let path = dir.path().join(name);
+        fs::write(&path, &bytes).unwrap();
+        assert_eq!(static_format(&path).unwrap(), Format::Heic);
+        let opts = ImageOptions {
+            target_kb: 1,
+            ..Default::default()
+        };
+        assert_eq!(transform(&path, &opts, true).unwrap(), path);
+    }
 }
 
 #[test]
@@ -196,8 +222,8 @@ pub(super) fn profile(path: &Path, opts: &ImageOptions) -> Result<PathBuf> {
         return Err(FliqError::InvalidProfile);
     }
     let to = Format::from_extension_str(&p.format).ok_or(FliqError::InvalidProfile)?;
-    static_format(path)?;
-    let (mut image, profile) = decode(path)?;
+    let format = static_format(path)?;
+    let (mut image, profile) = decode_input(path, format)?;
     let (w, h) = (image.width(), image.height());
     let (x, y) = Resize::Box(p.width.into(), p.height.into()).dimensions(w, h)?;
     if (x, y) != (w, h) {
@@ -223,7 +249,13 @@ pub(super) fn transform(path: &Path, opts: &ImageOptions, limit: bool) -> Result
     if limit && fs::metadata(path)?.len() <= cap as u64 {
         return Ok(path.to_owned());
     }
-    let (mut image, mut profile) = decode(path)?;
+    // Windows cannot write HEIC, so resize and fit write a JPEG copy.
+    let output = if format == Format::Heic {
+        Format::Jpeg
+    } else {
+        format
+    };
+    let (mut image, mut profile) = decode_input(path, format)?;
     // A large profile would leave too little room for the picture.
     if let Some(data) = profile.take_if(|data| limit && data.len() > cap / 4) {
         icc::to_srgb(&mut image, &data);
@@ -232,8 +264,14 @@ pub(super) fn transform(path: &Path, opts: &ImageOptions, limit: bool) -> Result
     if w == 0 || h == 0 {
         return Err(FliqError::InvalidDimensions);
     }
-    let image = match format {
+    let image = match output {
         Format::Webp => DynamicImage::ImageRgba8(image.into_rgba8()),
+        Format::Jpeg if image.color().has_alpha() => {
+            let rgba = image.into_rgba8();
+            DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| {
+                image::Rgb(super::image::on_white(rgba.get_pixel(x, y)))
+            }))
+        }
         Format::Jpeg => DynamicImage::ImageRgb8(image.into_rgb8()),
         _ => image,
     };
@@ -243,19 +281,19 @@ pub(super) fn transform(path: &Path, opts: &ImageOptions, limit: bool) -> Result
             return Ok(path.to_owned());
         }
         let scaled = image.resize_exact(x, y, FilterType::Lanczos3);
-        let quality = if format == Format::Jpeg {
+        let quality = if output == Format::Jpeg {
             opts.jpeg_quality
         } else {
             opts.webp_quality
         };
         let bytes = encode(
             &scaled,
-            format,
+            output,
             quality,
             opts.webp_lossless,
             profile.as_deref(),
         )?;
-        return write_variant(path, format, "-resized", &bytes);
+        return write_variant(path, output, "-resized", &bytes);
     }
     // Prefer original resolution. Stop at 320px on the long edge, or the
     // original dimensions for smaller inputs. Always resample from the source.
@@ -268,8 +306,8 @@ pub(super) fn transform(path: &Path, opts: &ImageOptions, limit: bool) -> Result
             scaled = image.resize(edge, edge, FilterType::Lanczos3);
             &scaled
         };
-        if let Some(bytes) = fit(candidate, format, cap, profile.as_deref())? {
-            return write_variant(path, format, "-fitted", &bytes);
+        if let Some(bytes) = fit(candidate, output, cap, profile.as_deref())? {
+            return write_variant(path, output, "-fitted", &bytes);
         }
         if edge <= 320 {
             return Err(FliqError::SizeLimit);

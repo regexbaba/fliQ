@@ -60,7 +60,8 @@ fn twenty_simultaneous_processes_elect_one_worker() {
         String::from_utf8_lossy(&workers[0].stdout).lines().count(),
         COUNT
     );
-    assert!(start.elapsed() >= Duration::from_millis(3300));
+    // Requests with several files start at once. The worker then waits three idle seconds.
+    assert!(start.elapsed() >= Duration::from_secs(3));
     for folder in folders {
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
         assert_eq!(image::open(folder.join("test.png")).unwrap().width(), 32);

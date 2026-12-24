@@ -24,7 +24,7 @@ use windows::{
 };
 
 #[cfg(not(windows))]
-pub(super) fn decode(_path: &Path) -> Result<Decoded> {
+pub(crate) fn decode(_path: &Path) -> Result<Decoded> {
     Err(FliqError::document(
         Code::WindowsOnly,
         "HEIF decoding requires Windows WIC HEIF Image Extensions",
@@ -188,7 +188,7 @@ fn profile(factory: &IWICImagingFactory, frame: &IWICBitmapFrameDecode) -> Optio
 }
 
 #[cfg(windows)]
-pub(super) fn decode(path: &Path) -> Result<Decoded> {
+pub(crate) fn decode(path: &Path) -> Result<Decoded> {
     let (_apartment, factory, frame, (w, h)) = open(path)?;
     // SAFETY: the backing slice has exactly height * stride bytes and lives
     // through CopyPixels.

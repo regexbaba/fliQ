@@ -266,6 +266,12 @@
   overflow-wrap: anywhere;
 }
 
+.activity-sizes:not(:empty) {
+  margin-left: 10px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .activity-name {
   display: block;
   font-size: 13px;

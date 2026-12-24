@@ -160,6 +160,9 @@ struct Entry {
     source: Option<PathBuf>,
     #[serde(default)]
     output: Option<PathBuf>,
+    /// Bytes before and after the conversion.
+    #[serde(default)]
+    sizes: Option<(u64, u64)>,
     published: Option<Published>,
     /// A [`Retry`] for a failure. Kept as plain JSON so that an operation from
     /// another version cannot make the whole history unreadable.
@@ -397,6 +400,7 @@ impl Recorder {
                     .ok()
                     .map(|out| out.output.clone())
                     .filter(|output| *output != task.file),
+                sizes: result.as_ref().ok().and_then(|out| out.sizes),
                 published,
                 retry: result.as_ref().err().and_then(|_| Retry::describe(task)),
             });
@@ -437,7 +441,7 @@ pub fn list() -> io::Result<serde_json::Value> {
         let status = b.status(&dir);
         let entries: Vec<_> = b.entries.iter().map(|e| serde_json::json!({
             "id": e.id, "name": e.name, "detail": e.detail, "status": e.status,
-            "stills": e.stills, "partial": e.partial, "code": e.code, "messages": e.messages,
+            "stills": e.stills, "partial": e.partial, "code": e.code, "messages": e.messages, "sizes": e.sizes,
             "canShow": e.source.is_some(), "canShowOutput": e.output.is_some(),
             "canUndo": status != "running" && e.published.is_some()
         })).collect();
@@ -711,6 +715,7 @@ mod tests {
             source: None,
             stills: 0,
             partial: 0,
+            sizes: None,
         });
         assert!(job.flush_deadline().is_none());
         job.record(0, &task, &result, None);
@@ -746,6 +751,7 @@ mod tests {
             source: None,
             stills: 1,
             partial: 0,
+            sizes: None,
         });
         job.record(0, &task, &result, None);
         job.record(DETAILS, &task, &result, None);
@@ -789,6 +795,7 @@ mod tests {
                     source: None,
                     stills: 0,
                     partial: 0,
+                    sizes: None,
                 })
             };
             job.record(index, &task, &result, None);
@@ -838,6 +845,7 @@ mod tests {
                     source: None,
                     stills: 0,
                     partial: 0,
+                    sizes: None,
                 })
             } else {
                 Err(FliqError::EmptyFile)
@@ -904,6 +912,7 @@ mod tests {
             source: None,
             stills: 0,
             partial: 0,
+            sizes: None,
         });
         job.record(1, &task, &skipped, None);
         let saved = read_batches(dir).unwrap();

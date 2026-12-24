@@ -46,6 +46,9 @@ fn metadata_fixture(ext: &str) -> Bytes {
             text.extend_from_slice(&xmp);
             png.chunks_mut()
                 .insert(1, PngChunk::new(*b"iTXt", text.into()));
+            // Looks like a legacy colour profile, but can hold any text.
+            let text = Bytes::from_static(b"Raw profile type icc\0private-location");
+            png.chunks_mut().insert(1, PngChunk::new(*b"tEXt", text));
         }
         DynImage::WebP(webp) => {
             webp.chunks_mut()
@@ -81,15 +84,40 @@ fn strip_removes_gps_xmp_iptc_preserves_pixels_and_icc() {
             image::load_from_memory(&clean).unwrap().into_rgba8()
         );
         let after = DynImage::from_bytes(clean.into()).unwrap().unwrap();
-        assert!(after.exif().is_none());
+        // Only the orientation stays, or the photo would turn on its side.
+        let exif = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        assert_eq!(after.exif().unwrap()[..], exif[..]);
         assert_eq!(after.icc_profile().unwrap(), before.icc_profile().unwrap());
         if let DynImage::WebP(w) = after {
             let flags = w.chunk_by_id(*b"VP8X").unwrap().content().data().unwrap()[0];
-            assert_eq!(flags & 0x2c, 0x20);
+            assert_eq!(flags & 0x2c, 0x28);
         }
     }
-    let log = fs::read_to_string(dir.path().join("fliQ/logs/fliq.log")).unwrap();
-    assert!(log.contains("may appear rotated"));
+}
+
+#[test]
+fn strip_keeps_every_orientation_and_adds_none() {
+    use image::{metadata::Orientation, ImageDecoder, ImageReader};
+    let dir = tempfile::tempdir().unwrap();
+    for ext in ["jpg", "png", "webp"] {
+        for value in 1..=8u8 {
+            let mut img = DynImage::from_bytes(metadata_fixture(ext))
+                .unwrap()
+                .unwrap();
+            let mut exif = img.exif().unwrap().to_vec();
+            exif[18] = value;
+            img.set_exif(Some(exif.into()));
+            let input = format!("{value}.{ext}");
+            fs::write(dir.path().join(&input), img.encoder().bytes()).unwrap();
+            cli(dir.path(), &["strip", &input]);
+            let output = dir.path().join(format!("{value}-clean.{ext}"));
+            let clean = DynImage::from_bytes(fs::read(&output).unwrap().into()).unwrap();
+            assert_eq!(clean.unwrap().exif().is_none(), value == 1);
+            let mut decoder = ImageReader::open(output).unwrap().into_decoder().unwrap();
+            let expected = Orientation::from_exif(value).unwrap();
+            assert_eq!(decoder.orientation().unwrap(), expected, "{input}");
+        }
+    }
 }
 
 #[test]

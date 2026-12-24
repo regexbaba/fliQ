@@ -13,19 +13,22 @@ Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\03_gif\command||"
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\04_ico|MUIVerb|Convert to ICO
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\04_ico|MultiSelectModel|Player
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\04_ico\command||"C:\Test App\fliqw.exe" convert "%1" --to ico
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\05_compress|CommandFlags|DWORD:0x20
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\05_compress|MUIVerb|Compress
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\05_compress|MultiSelectModel|Player
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\05_compress\command||"C:\Test App\fliqw.exe" compress "%1"
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\06_resize|MUIVerb|Resize (1920 × 1080)
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\06_resize|MultiSelectModel|Player
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\06_resize\command||"C:\Test App\fliqw.exe" resize "%1"
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\07_fit-size|MUIVerb|Fit file size (1 MB)
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\07_fit-size|MultiSelectModel|Player
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\07_fit-size\command||"C:\Test App\fliqw.exe" fit-size "%1"
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\08_strip|MUIVerb|Remove location & metadata
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\08_strip|MultiSelectModel|Player
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\08_strip\command||"C:\Test App\fliqw.exe" strip "%1"
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\09_combine-pdf|MUIVerb|Combine into PDF
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\09_combine-pdf|MultiSelectModel|Player
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\09_combine-pdf\command||"C:\Test App\fliqw.exe" combine-pdf "%1"
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\05_pdf|MUIVerb|Convert to PDF
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\05_pdf|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\05_pdf\command||"C:\Test App\fliqw.exe" convert "%1" --to pdf
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\06_compress|CommandFlags|DWORD:0x20
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\06_compress|MUIVerb|Compress
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\06_compress|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\06_compress\command||"C:\Test App\fliqw.exe" compress "%1"
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\07_resize|MUIVerb|Resize (1920 × 1080)
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\07_resize|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\07_resize\command||"C:\Test App\fliqw.exe" resize "%1"
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\08_fit-size|MUIVerb|Fit file size (1 MB)
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\08_fit-size|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\08_fit-size\command||"C:\Test App\fliqw.exe" fit-size "%1"
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\09_strip|MUIVerb|Remove location & metadata
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\09_strip|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\09_strip\command||"C:\Test App\fliqw.exe" strip "%1"
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\10_combine-pdf|MUIVerb|Combine into PDF
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\10_combine-pdf|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\10_combine-pdf\command||"C:\Test App\fliqw.exe" combine-pdf "%1"

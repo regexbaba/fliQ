@@ -4,14 +4,28 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Added
+
+- JPEG, PNG, WebP, GIF, BMP, TIFF and HEIC pictures have Convert to PDF in the menu, so a single photo or scan becomes a PDF in one step. Combine into PDF stays for several pictures. With four profiles of your own, the classic menu for WebP leaves the entry out, because Windows shows 16 entries at most.
+- HEIC photos can be converted to WebP, resized, fitted to a file size and used with image profiles. Resized and fitted copies are saved as JPEG.
+- Notifications for compressed, resized and fitted files show the size before and after, such as "8.4 MB → 1.1 MB". The Operation center shows it for every converted file.
+- CSV files with semicolons or tabs, decimal commas such as 12,50 and a "sep=" line become correct Excel tables. Files in the regional encoding of Windows and the Unicode text of Excel are read too. An amount such as 1.250 in a file with semicolons stays text, because it could mean two different numbers.
+
 ### Changed
 
+- CSV files made from XLSX follow the region settings of Windows. Where decimals have a comma, as in Türkiye, cells are separated with semicolons and numbers are written as 12,5, so Excel no longer opens every row in one column. A CSV with a single column of such numbers is read as one column there too. Elsewhere, and on Linux and macOS, commas and decimal points stay.
 - Every push now tests the Finder menus on Macs with Apple silicon. Intel Macs, which GitHub often had no room for, are tested weekly.
 
 ### Fixed
 
 - Settings opens in the middle of the free screen area and becomes lower where the screen is small, so that the Save button no longer hides behind the taskbar. The window can also be made lower than before.
 - Settings shows "Getting ready…" while WebView2 starts slowly, as on the first start after installation, instead of an empty window. The colours of the logo pass over the text and turn it blue. The text stays still when animations are off in Windows. Starts under 0.7 seconds stay without the text. With the Windows theme setting, the window has the matching colour from the start.
+- TIFF files with several pages keep all of them. PDF gets every page, and other image formats get a folder with one picture per page. Before, only the first page was converted without a warning. Scans also keep their paper size in the PDF.
+- Remove location & metadata no longer turns phone photos on their side. Only the orientation stays, without the location or anything else. A kind of PNG text that could keep private notes is now removed as well.
+- Excel shows Turkish and other special letters correctly in CSV files made from XLSX. CSV numbers with more digits than Excel can store stay text instead of being rounded.
+- Converting a file again with another quality while the first run is still busy is no longer skipped.
+- Cancel stops PDF work after the current page, or the current file when merging, instead of at the end. Splitting a PDF writes its pages faster.
+- Rotated PNG scans with a different horizontal and vertical resolution get the right page size in PDFs.
 
 ## [0.3.0-beta.4] - 2026-12-23
 

@@ -69,6 +69,33 @@ pub(super) fn convert_detected(
     if source == to {
         return Ok((input.to_owned(), false));
     }
+    if source == Format::Tiff {
+        let pages = super::tiff::pages(input)?;
+        let output = if pages.len() == 1 {
+            let ((pixels, profile), _) = pages[0].decode(input)?;
+            write_atomic(input, to, |file| {
+                encode(pixels, profile.as_deref(), to, opts, file)?;
+                crate::resources::check_cancelled()
+            })?
+        } else {
+            crate::documents::staged_pages(input, "-pages", |dir| {
+                for (index, page) in pages.iter().enumerate() {
+                    crate::resources::check_cancelled()?;
+                    let ((pixels, profile), _) = page.decode(input)?;
+                    let path = dir.join(format!("page-{:03}.{}", index + 1, to.extension()));
+                    encode(
+                        pixels,
+                        profile.as_deref(),
+                        to,
+                        opts,
+                        &mut File::create_new(path)?,
+                    )?;
+                }
+                Ok(())
+            })?
+        };
+        return Ok((output, false));
+    }
     let moving = animation::is_animated(input, source);
     if moving && animated::supports(to) {
         match write_atomic(input, to, |file| {
@@ -94,7 +121,10 @@ pub(crate) fn decode(input: &Path) -> Result<Decoded> {
 }
 
 pub(super) fn decode_reader(reader: ImageReader<impl BufRead + Seek>) -> Result<Decoded> {
-    let reader = reader.with_guessed_format()?;
+    Ok(decode_oriented(reader.with_guessed_format()?)?.0)
+}
+
+pub(crate) fn decode_oriented(reader: ImageReader<impl BufRead + Seek>) -> Result<(Decoded, bool)> {
     if reader.format() == Some(ImageFormat::Tiff) {
         // ImageReader caps TIFF tag allocations at the decoded pixel size,
         // which can be smaller than the ICC tag even for a valid thumbnail.
@@ -108,18 +138,14 @@ pub(super) fn decode_reader(reader: ImageReader<impl BufRead + Seek>) -> Result<
     decode_pixels(decoder, profile)
 }
 
-fn decode_pixels(mut decoder: impl ImageDecoder, profile: Option<Vec<u8>>) -> Result<Decoded> {
+fn decode_pixels(
+    mut decoder: impl ImageDecoder,
+    profile: Option<Vec<u8>>,
+) -> Result<(Decoded, bool)> {
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
-    if image.as_bytes().len() >= 64 * 1024 * 1024
-        && matches!(
-            orientation,
-            Orientation::Rotate90
-                | Orientation::Rotate270
-                | Orientation::Rotate90FlipH
-                | Orientation::Rotate270FlipH
-        )
-    {
+    let turned = orientation.to_exif() >= 5;
+    if image.as_bytes().len() >= 64 * 1024 * 1024 && turned {
         image = match image {
             DynamicImage::ImageRgb8(buf) => DynamicImage::ImageRgb8(quarter_turn(buf, orientation)),
             DynamicImage::ImageRgba8(buf) => {
@@ -139,7 +165,7 @@ fn decode_pixels(mut decoder: impl ImageDecoder, profile: Option<Vec<u8>>) -> Re
     } else {
         image.apply_orientation(orientation);
     }
-    Ok((image, profile))
+    Ok(((image, profile), turned))
 }
 
 // Rotate rectangular buffers by following permutation cycles. One bit per

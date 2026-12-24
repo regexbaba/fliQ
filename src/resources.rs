@@ -67,6 +67,14 @@ pub(crate) fn cancel_with(flag: Arc<AtomicBool>) {
     CANCEL.set(Some(flag));
 }
 
+pub(crate) fn check_cancelled() -> Result<()> {
+    if CANCEL.with_borrow(|flag| flag.as_ref().is_some_and(|f| f.load(Ordering::Relaxed))) {
+        Err(FliqError::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
 pub(crate) struct Reservation(u64);
 
 /// Rough peak memory of an image task, or `None` when it should run alone.
@@ -74,21 +82,33 @@ pub(crate) struct Reservation(u64);
 fn estimate(path: &std::path::Path, copies: u64) -> Option<u64> {
     use crate::formats::Format;
     use image::{ImageDecoder, ImageReader};
+    fn decoded_size(decoder: impl ImageDecoder) -> u64 {
+        let (w, h) = decoder.dimensions();
+        // Encoders expand smaller pixels to four channels.
+        decoder.total_bytes().max(u64::from(w) * u64::from(h) * 4)
+    }
     let format = crate::formats::detect(path).ok()?;
     let decoded = match format {
         Format::Heic => {
             let (w, h) = crate::documents::heif::dimensions(path)?;
             u64::from(w) * u64::from(h) * 4
         }
-        Format::Jpeg | Format::Png | Format::Webp | Format::Bmp | Format::Tiff => {
+        Format::Tiff => {
+            // A later page can be much larger than the first. Run those files alone.
+            let pages = crate::convert::tiff::pages(path).ok()?;
+            let [page] = pages.as_slice() else {
+                return None;
+            };
+            let decoder = page.reader(path).ok()?.into_decoder().ok()?;
+            decoded_size(decoder)
+        }
+        Format::Jpeg | Format::Png | Format::Webp | Format::Bmp => {
             if crate::convert::animation::is_animated(path, format) {
                 return None;
             }
             let reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
             let decoder = reader.into_decoder().ok()?;
-            let (w, h) = decoder.dimensions();
-            // Encoders expand smaller pixels to four channels.
-            decoder.total_bytes().max(u64::from(w) * u64::from(h) * 4)
+            decoded_size(decoder)
         }
         _ => return None,
     };
@@ -114,15 +134,8 @@ impl Reservation {
 
     /// The wait for memory can be long, and the user may have cancelled meanwhile.
     fn unless_cancelled(self) -> Result<Self> {
-        let cancelled = CANCEL.with_borrow(|flag| {
-            flag.as_ref()
-                .is_some_and(|flag| flag.load(Ordering::Relaxed))
-        });
-        if cancelled {
-            Err(FliqError::Cancelled)
-        } else {
-            Ok(self)
-        }
+        check_cancelled()?;
+        Ok(self)
     }
 
     pub(crate) fn image(path: &std::path::Path, copies: u64) -> Result<Self> {

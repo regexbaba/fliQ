@@ -459,7 +459,7 @@ mod tests {
         // Matches default webp order -> should be omitted.
         formats.insert(
             "webp".into(),
-            vec!["png".into(), "jpg".into(), "gif".into(), "ico".into()],
+            ["png", "jpg", "gif", "ico", "pdf"].map(Into::into).to_vec(),
         );
         // Custom reordered subset with alias + unknown + duplicate -> normalized.
         formats.insert(

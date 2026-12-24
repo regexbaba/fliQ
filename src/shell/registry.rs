@@ -416,9 +416,9 @@ mod tests {
                 .is_ok()
         };
         assert!(refresh_in(&hive, exe, &old, &new));
-        assert!(exists("webp", "01_ico") && exists("webp", "05_compress"));
+        assert!(exists("webp", "01_pdf") && exists("webp", "06_compress"));
         assert!(!exists("webp", "01_png"));
-        assert!(exists("jpeg", "01_ico") && exists("jpg", "01_png"));
+        assert!(exists("jpeg", "01_pdf") && exists("jpg", "01_png"));
         assert!(hive.open_subkey(root("jfif")).is_err());
         assert!(hive.open_subkey(PROTOCOL).is_err());
         assert!(refresh_in(&hive, exe, &new, &old));
@@ -473,6 +473,26 @@ mod tests {
             .iter()
             .any(|(_, _, v)| matches!(v,Value::Text(t) if t=="Profil · E-posta")));
         assert!(entries.iter().any(|(_,_,v)|matches!(v,Value::Text(t) if t==r#""C:\Test App\fliqw.exe" profile --id web "%1""#)));
+        for ext in ["heic", "heif"] {
+            let heic_profiles = profile_entries(ext, &menus[ext], exe, "en", &[]);
+            assert!(heic_profiles.iter().any(
+                |(path, name, _)| path.ends_with(r"\08_profile_web") && *name == "CommandFlags"
+            ));
+            assert!(heic_profiles.iter().any(|(_, _, v)| matches!(v, Value::Text(t) if t == r#""C:\Test App\fliqw.exe" profile --id web "%1""#)));
+            let heic_entries = super::entries(ext, &menus[ext], exe, &en(), &Config::default());
+            assert!(heic_entries
+                .iter()
+                .any(|(path, _, _)| path.ends_with(r"\04_pdf")));
+            assert!(heic_entries
+                .iter()
+                .any(|(path, _, _)| path.ends_with(r"\05_resize")));
+            assert!(heic_entries
+                .iter()
+                .any(|(path, _, _)| path.ends_with(r"\06_fit-size")));
+            assert!(!heic_entries
+                .iter()
+                .any(|(path, _, _)| path.contains("_compress") || path.contains("_strip")));
+        }
         assert!(profile_entries("gif", &menus["gif"], exe, "en", &[]).is_empty());
     }
 
@@ -515,7 +535,7 @@ mod tests {
         );
         let labels: Vec<_> = values
             .iter()
-            .filter(|(path, name, _)| *name == "MUIVerb" && path.contains(r"\shell\0"))
+            .filter(|(path, name, _)| *name == "MUIVerb" && path.contains(r"\fliQ\shell\"))
             .map(|(_, _, value)| text(value))
             .collect();
         assert_eq!(
@@ -525,6 +545,7 @@ mod tests {
                 "JPG biçimine dönüştür",
                 "GIF biçimine dönüştür",
                 "ICO biçimine dönüştür",
+                "PDF biçimine dönüştür",
                 "Sıkıştır",
                 "Boyutlandır (1920 × 1080)",
                 "Hedef boyuta sıkıştır (1 MB)",
@@ -535,7 +556,7 @@ mod tests {
         // Commands and key names stay language independent.
         assert!(values
             .iter()
-            .any(|(path, _, value)| path.ends_with(r"09_combine-pdf\command")
+            .any(|(path, _, value)| path.ends_with(r"10_combine-pdf\command")
                 && text(value) == r#""C:\Test App\fliqw.exe" combine-pdf "%1""#));
     }
 
@@ -547,12 +568,12 @@ mod tests {
         let values = entries("webp", &menu, "fliqw.exe", &en(), &Config::default());
         assert!(values
             .iter()
-            .any(|(path, name, value)| path.ends_with(r"\01_ico")
+            .any(|(path, name, value)| path.ends_with(r"\01_pdf")
                 && *name == "MUIVerb"
-                && text(value) == "Convert to ICO"));
+                && text(value) == "Convert to PDF"));
         assert!(values
             .iter()
-            .any(|(path, name, _)| path.ends_with(r"\04_compress") && *name == "CommandFlags"));
+            .any(|(path, name, _)| path.ends_with(r"\05_compress") && *name == "CommandFlags"));
         assert!(!values.iter().any(|(path, _, _)| path.contains("_gif")));
     }
 
@@ -560,7 +581,12 @@ mod tests {
     fn alias_commands_use_the_same_targets_in_order() {
         let menu = load(EMBEDDED).unwrap();
         let exe = r"C:\Masaüstü\Test App\fliqw.exe";
-        for (alias, source) in [("jfif", "jpg"), ("jpeg", "jpg"), ("tif", "tiff")] {
+        for (alias, source) in [
+            ("jfif", "jpg"),
+            ("jpeg", "jpg"),
+            ("tif", "tiff"),
+            ("heif", "heic"),
+        ] {
             let alias_values = entries(alias, &menu[alias], exe, &en(), &Config::default());
             let expected = entries(source, &menu[source], exe, &en(), &Config::default());
             assert_eq!(alias_values.len(), expected.len());

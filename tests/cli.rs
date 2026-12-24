@@ -199,7 +199,9 @@ fn every_failure_carries_the_code_of_its_cause() {
         b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 encrypted",
     )
     .unwrap();
-    fs::write(dir.join("bad.csv"), b"ad,\xfe\xfdehir\n1,2\n").unwrap();
+    // Windows-1254 text is read, but no text holds a zero byte.
+    let csv = [&b"ad,\xfe\xfdehir\n"[..], &[b'1'; 80], b"\0\n"].concat();
+    fs::write(dir.join("bad.csv"), csv).unwrap();
     let run = |args: &[&str]| {
         let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
             .current_dir(dir)

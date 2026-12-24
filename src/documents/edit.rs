@@ -3,6 +3,7 @@ use crate::{
     error::{Code, FliqError, Result},
     formats::{detect, Format},
     output::write_variant_with,
+    resources::check_cancelled,
 };
 use pdfium_render::prelude::PdfDocument;
 use std::{
@@ -68,6 +69,9 @@ fn append(
     if range.is_empty() || end > 65535 {
         return Err(error(Code::PdfPages, "Empty PDF or too many pages"));
     }
+    check_cancelled()?;
+    // One call per range. Fonts and pictures that pages share are copied once
+    // per call, so copying page by page would repeat them for every page.
     dest.pages_mut()
         .copy_page_range_from_document(src, range, at)
         .map_err(pdf_error)?;
@@ -82,16 +86,21 @@ pub(crate) fn merge(files: &[PathBuf], windowed: bool) -> Result<PathBuf> {
         return Err(error(Code::MergeCount, "Select at least two PDF files"));
     }
     for path in files {
+        check_cancelled()?;
         check(path).map_err(|e| e.in_group(path))?;
     }
     with_pdfium(windowed, |engine| {
         let mut dest = engine.create_new_pdf().map_err(pdf_error)?;
         for path in files {
+            check_cancelled()?;
             engine
                 .load_pdf_from_file(path, None)
                 .map_err(pdf_error)
                 .and_then(|src| append(&mut dest, &src, 0..=src.pages().len() - 1))
-                .map_err(|e| e.in_group(path))?;
+                .map_err(|e| match e {
+                    FliqError::Cancelled => e,
+                    _ => e.in_group(path),
+                })?;
         }
         write_variant_with(&files[0], Format::Pdf, "-merged", |file| save(&dest, file))
     })
@@ -99,10 +108,11 @@ pub(crate) fn merge(files: &[PathBuf], windowed: bool) -> Result<PathBuf> {
 
 // PDFium writes in small pieces and needs a writer that owns its file.
 fn save(pdf: &PdfDocument, file: &File) -> Result<()> {
+    check_cancelled()?;
     let mut writer = BufWriter::new(file.try_clone()?);
     pdf.save_to_writer(&mut writer).map_err(pdf_error)?;
     writer.flush()?;
-    Ok(())
+    check_cancelled()
 }
 
 pub(crate) fn extract(input: &Path, pages: &str, windowed: bool) -> Result<PathBuf> {
@@ -133,7 +143,6 @@ pub(crate) fn split(input: &Path, windowed: bool) -> Result<PathBuf> {
                 append(&mut dest, &src, i..=i)?;
                 let file = File::create_new(dir.join(format!("page-{:0width$}.pdf", i + 1)))?;
                 save(&dest, &file)?;
-                file.sync_all()?;
             }
             Ok(())
         })

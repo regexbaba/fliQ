@@ -139,7 +139,13 @@ fn cli_adaptive_ordering_promotes_top_target_after_five_uses() {
     assert_eq!(usage.counts["webp"]["jpg"], 4);
 
     let mut config = Config::default();
-    let default_targets = [Format::Png, Format::Jpeg, Format::Gif, Format::Ico];
+    let default_targets = [
+        Format::Png,
+        Format::Jpeg,
+        Format::Gif,
+        Format::Ico,
+        Format::Pdf,
+    ];
     let menu = effective_menu(&config, &usage).unwrap();
     assert_eq!(menu["webp"].targets[0], Format::Png);
     assert_eq!(menu["webp"].targets, default_targets);
@@ -149,7 +155,13 @@ fn cli_adaptive_ordering_promotes_top_target_after_five_uses() {
     let usage = Usage::load_from(&usage_path);
     assert_eq!(usage.counts["webp"]["jpg"], 5);
 
-    let promoted = [Format::Jpeg, Format::Png, Format::Gif, Format::Ico];
+    let promoted = [
+        Format::Jpeg,
+        Format::Png,
+        Format::Gif,
+        Format::Ico,
+        Format::Pdf,
+    ];
     let menu = effective_menu(&config, &usage).unwrap();
     assert_eq!(menu["webp"].targets[0], Format::Jpeg);
     assert_eq!(menu["webp"].targets, promoted);

@@ -167,6 +167,8 @@ fn execute(task: &Task, notifications: bool) -> Result<RunOutput> {
         source: None,
         stills,
         partial,
+        // One file made from several has no size to compare with.
+        sizes: None,
     })
 }
 

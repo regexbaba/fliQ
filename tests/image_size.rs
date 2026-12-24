@@ -204,3 +204,48 @@ quality=100
         (160, 100)
     );
 }
+
+#[test]
+fn heic_fit_skips_within_limit_and_rejects_compress_and_strip() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut heic = vec![0, 0, 0, 0x18];
+    heic.extend_from_slice(b"ftypheic");
+    heic.extend_from_slice(&[0; 12]);
+    let mut heif = vec![0, 0, 0, 0x18];
+    heif.extend_from_slice(b"ftypmif1");
+    heif.extend_from_slice(&[0; 12]);
+    fs::write(root.join("photo.heic"), &heic).unwrap();
+    fs::write(root.join("photo.heif"), &heif).unwrap();
+
+    for name in ["photo.heic", "photo.heif"] {
+        let skipped = run(root, &["fit-size", "--kb", "1", name]);
+        assert!(skipped.status.success(), "{skipped:?}");
+        assert!(
+            String::from_utf8_lossy(&skipped.stdout).contains("already"),
+            "{skipped:?}"
+        );
+    }
+    assert!(!root.join("photo-fitted.jpg").exists());
+
+    for action in ["compress", "strip"] {
+        let failed = run(root, &[action, "photo.heic"]);
+        assert!(!failed.status.success(), "{action}: {failed:?}");
+        let stderr = String::from_utf8_lossy(&failed.stderr);
+        assert!(stderr.contains("(FQ-202)"), "{action}: {stderr}");
+    }
+
+    // Resize and profile accept HEIC and fail only at WIC decode on this stub.
+    for args in [
+        &["resize", "--size", "50%", "photo.heic"][..],
+        &["profile", "--id", "web", "photo.heic"],
+    ] {
+        let result = run(root, args);
+        assert!(!result.status.success(), "{args:?}");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !stderr.contains("(FQ-201)") && !stderr.contains("(FQ-202)"),
+            "{args:?}: {stderr}"
+        );
+    }
+}

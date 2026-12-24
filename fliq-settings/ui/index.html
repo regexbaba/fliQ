@@ -105,7 +105,7 @@
                 <div class="setting-row number-row">
                   <div class="field-copy">
                     <label for="resize" data-i18n="ui-resize">Resize</label>
-                    <p id="resize-hint" class="field-hint" data-i18n="ui-resize-hint">Used only by "Resize": max width × height in pixels or 1–100%, never enlarges.</p>
+                    <p id="resize-hint" class="field-hint" data-i18n="ui-resize-hint">Used only by "Resize": max width × height in pixels or 1–100%, never enlarges. HEIC photos are saved as JPEG.</p>
                   </div>
                   <input id="resize" class="number-input image-limit" list="sizes" required maxlength="15" aria-describedby="resize-hint" />
                   <datalist id="sizes">
@@ -121,7 +121,7 @@
                 <div class="setting-row number-row">
                   <div class="field-copy">
                     <label for="target-kb" data-i18n="ui-target-kb">Image size limit</label>
-                    <p id="target-hint" class="field-hint" data-i18n="ui-target-hint">Used only by "Fit file size": accepts KB or MB (e.g. 500 KB, 1.5 MB) and may reduce resolution.</p>
+                    <p id="target-hint" class="field-hint" data-i18n="ui-target-hint">Used only by "Fit file size": accepts KB or MB (e.g. 500 KB, 1.5 MB) and may reduce resolution. HEIC photos are saved as JPEG.</p>
                   </div>
                   <input id="target-kb" class="number-input image-limit" type="text" required list="limits" aria-describedby="target-hint" />
                   <datalist id="limits">
@@ -137,7 +137,7 @@
               <div class="section-header">
                 <div class="section-title-group">
                   <h2 id="heading-profiles" data-i18n="ui-profiles">Image profiles</h2>
-                  <p class="section-hint" data-i18n="ui-profile-hint">Works on JPEG and still PNG or WebP images. Saves a new copy without metadata.</p>
+                  <p class="section-hint" data-i18n="ui-profile-hint">Works on JPEG, HEIC and still PNG or WebP images. Saves a new copy without metadata.</p>
                 </div>
               </div>
               <div class="section-body">

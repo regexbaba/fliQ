@@ -434,7 +434,7 @@ mod tests {
                 CoTaskMemFree(Some(title.0.cast()));
                 let copy = commands.Clone()?;
                 commands.Reset()?;
-                commands.Skip(5)?;
+                commands.Skip(6)?;
                 for expected in [
                     "Resize",
                     "Fit file size",

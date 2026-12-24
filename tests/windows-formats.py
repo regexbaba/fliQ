@@ -96,6 +96,43 @@ def check(root, exe, env, heic, ext, target):
     validate(output, target)
 
 
+def check_heic_actions(root, exe, env, heic):
+    folder = root / "heic-actions"
+    folder.mkdir()
+    path = shutil.copyfile(heic, folder / "şehir ışıkları.heic")
+    original = path.read_bytes()
+
+    run(exe, "resize", "--size", "50%", path, env=env)
+    validate(folder / "şehir ışıkları-resized.jpg", "jpg")
+
+    generous_kb = len(original) // 1000 + 100
+    run(exe, "fit-size", "--kb", str(generous_kb), path, env=env)
+    if (folder / "şehir ışıkları-fitted.jpg").exists():
+        raise ValueError("fit-size did not skip HEIC within limit")
+    if len(original) > 40_000:
+        cap_kb = max(20, len(original) // 2000)
+        run(exe, "fit-size", "--kb", str(cap_kb), path, env=env)
+        fitted = folder / "şehir ışıkları-fitted.jpg"
+        validate(fitted, "jpg")
+        if fitted.stat().st_size > cap_kb * 1000:
+            raise ValueError("HEIC fitted output exceeded limit")
+
+    for profile_id, target in (("web", "webp"), ("email", "jpg")):
+        run(exe, "profile", "--id", profile_id, path, env=env)
+        validate(folder / f"şehir ışıkları-{profile_id}.{target}", target)
+
+    for forbidden in ("compress", "strip"):
+        result = subprocess.run(
+            (exe, forbidden, path), env=env, stdin=subprocess.DEVNULL,
+            capture_output=True, timeout=120,
+        )
+        if result.returncode == 0:
+            raise ValueError(f"{forbidden} unexpectedly succeeded on HEIC")
+
+    if path.read_bytes() != original:
+        raise ValueError("HEIC input changed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
@@ -118,17 +155,26 @@ def main():
                 copy = shutil.copyfile(args.cache / name / spec["sha256"] / file, dest / file)
                 if hashlib.sha256(copy.read_bytes()).hexdigest() != digest:
                     raise ValueError("invalid cache file " + file)
+        exe = args.exe.resolve()
         for ext in [*CATALOG["map"], *CATALOG["aliases"]]:
             key = CATALOG["aliases"].get(ext, ext)
             for target in CATALOG["map"][key]["targets"]:
                 total += 1
                 try:
-                    check(root, args.exe.resolve(), env, args.heic, ext, target)
+                    check(root, exe, env, args.heic, ext, target)
                 except Exception as error:
                     failures.append((ext, target))
                     print("FAIL", ext, target, error, flush=True)
                 else:
                     print("PASS", ext, target, flush=True)
+        total += 1
+        try:
+            check_heic_actions(root, exe, env, args.heic)
+        except Exception as error:
+            failures.append(("heic", "actions"))
+            print("FAIL heic actions", error, flush=True)
+        else:
+            print("PASS heic actions", flush=True)
     print(f"{total - len(failures)}/{total} passed")
     if failures:
         raise SystemExit(1)

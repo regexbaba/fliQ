@@ -226,6 +226,22 @@ fn summary(
         .map_err(|e| e.to_string())
 }
 
+/// Decimal units with one digit after the point, like the size limits in Settings.
+fn file_size(locale: &str, bytes: u64) -> String {
+    let (value, unit) = match bytes {
+        0..=999_000 => (bytes.div_ceil(1000) as f64, "KB"),
+        999_001..=999_949_999 => (bytes as f64 / 1e6, "MB"),
+        _ => (bytes as f64 / 1e9, "GB"),
+    };
+    let number = ((value * 10.0).round() / 10.0).to_string();
+    let number = if locale == "tr" {
+        number.replace('.', ",")
+    } else {
+        number
+    };
+    format!("{number} {unit}")
+}
+
 const SLOW: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
@@ -239,6 +255,8 @@ pub(crate) struct Batch {
     remuxed: usize,
     stills: usize,
     partial: usize,
+    /// Bytes before and after, over all files that have both.
+    sizes: (u64, u64),
     skipped: usize,
     reasons: Vec<String>,
     first: Option<(usize, PathBuf, Operation)>,
@@ -311,6 +329,10 @@ impl Batch {
             self.remuxed += usize::from(outcome.remux);
             self.stills += outcome.stills;
             self.partial += outcome.partial;
+            if let Some((before, after)) = outcome.sizes {
+                self.sizes.0 += before;
+                self.sizes.1 += after;
+            }
             outcome.output
         });
         self.done += 1;
@@ -445,6 +467,29 @@ impl Batch {
     fn message_in(&self, text: &Translator) -> String {
         let number = |key, count: usize| text.fill(key, &[("count", count.into())]);
         let mut message = self.counts(text);
+        // Shown where the size is the point of the action.
+        let resized = matches!(
+            self.first,
+            Some((
+                ..,
+                Operation::Action(
+                    Action::Compress
+                        | Action::FitSize
+                        | Action::Resize
+                        | Action::Profile
+                        | Action::CompressVideo
+                        | Action::FitVideo
+                )
+            ))
+        );
+        if resized && !self.mixed && self.sizes.1 > 0 {
+            let size = |bytes| file_size(text.locale(), bytes);
+            message.push_str(&format!(
+                ". {} → {}",
+                size(self.sizes.0),
+                size(self.sizes.1)
+            ));
+        }
         if self.remuxed > 0 {
             let remuxed = number("notify-remuxed", self.remuxed);
             message.push_str(&format!(". {remuxed}"));
@@ -504,6 +549,7 @@ mod tests {
             source: None,
             stills: 0,
             partial: 0,
+            sizes: None,
         }
     }
 
@@ -769,5 +815,50 @@ mod tests {
             "1 dosya boyutlandırıldı. 1 hareketli dosyanın yalnızca ilk karesi alındı"
         );
         Ok(())
+    }
+
+    #[test]
+    fn summary_shows_sizes_only_when_they_are_the_point() {
+        let message = |locale, to| {
+            let mut batch = Batch::new(2, false, locale);
+            let task = Task {
+                group: vec![],
+                file: "photo.jpg".into(),
+                to,
+                opts: Default::default(),
+            };
+            for (index, sizes) in [(8_000_000, 1_000_000), (400_000, 120_000)]
+                .into_iter()
+                .enumerate()
+            {
+                let output = RunOutput {
+                    sizes: Some(sizes),
+                    ..done("photo-compressed.jpg")
+                };
+                batch.record(index, &task, Ok(output));
+            }
+            batch.message()
+        };
+        let compress = Operation::Action(Action::Compress);
+        assert_eq!(
+            message("en", compress),
+            "2 files compressed. 8.4 MB → 1.1 MB"
+        );
+        assert_eq!(
+            message("tr", compress),
+            "2 dosya sıkıştırıldı. 8,4 MB → 1,1 MB"
+        );
+        let png = Operation::Convert(Format::Png);
+        assert_eq!(message("en", png), "2 files converted to PNG");
+        for (bytes, expected) in [
+            (1, "1 KB"),
+            (999_000, "999 KB"),
+            (999_001, "1 MB"),
+            (24_960_000, "25 MB"),
+            (999_950_000, "1 GB"),
+            (2_540_000_000, "2.5 GB"),
+        ] {
+            assert_eq!(file_size("en", bytes), expected);
+        }
     }
 }

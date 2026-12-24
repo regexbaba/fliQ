@@ -604,6 +604,20 @@ mod tests {
         assert!(combine
             .lines()
             .any(|l| l == r#"Exec="/opt/My App's/fliq" combine-pdf -- %F"#));
+        let to_pdf = read(actions.join("fliq-to-pdf.nemo_action"));
+        assert!(to_pdf.lines().any(|l| l == "Selection=any"));
+        let pdf_exts = to_pdf
+            .lines()
+            .find_map(|l| l.strip_prefix("Extensions="))
+            .unwrap();
+        for ext in [
+            "bmp", "gif", "jfif", "jpeg", "jpg", "png", "tif", "tiff", "webp",
+        ] {
+            assert!(pdf_exts.split(';').any(|e| e == ext), "{ext}");
+        }
+        for excluded in ["ico", "heic", "heif", "pdf"] {
+            assert!(!pdf_exts.split(';').any(|e| e == excluded), "{excluded}");
+        }
         assert!(!actions.join("fliq-extract-audio.nemo_action").exists());
         assert!(!extensions.contains("heif"));
     }
@@ -649,16 +663,16 @@ mod tests {
         assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
         register_in(dir, exe, &base, &tr).unwrap();
         let kde = kde_file(dir);
-        let nemo = nemo_dir(dir).join("fliq-to-ico.nemo_action");
-        let script = nautilus_dir(dir).join("Convert to ICO");
-        let ranked = nautilus_dir(dir).join("01 - Convert to ICO");
+        let nemo = nemo_dir(dir).join("fliq-to-pdf.nemo_action");
+        let script = nautilus_dir(dir).join("Convert to PDF");
+        let ranked = nautilus_dir(dir).join("01 - Convert to PDF");
         let original = read(&kde);
         promote(Path::new("/other/fliq"));
         assert_eq!(read(&kde), original);
         assert!(script.is_file() && !ranked.exists());
         promote(exe);
-        assert!(read(&kde).contains("Actions=to-ico;"));
-        assert!(read(&nemo).contains("Name=01 - Convert to ICO"));
+        assert!(read(&kde).contains("Actions=to-pdf;"));
+        assert!(read(&nemo).contains("Name=01 - Convert to PDF"));
         assert!(!script.exists() && ranked.is_file());
         refresh_in(dir, exe, &tr, &base, &adapted, &base).unwrap();
         assert_eq!(read(&kde), original);
@@ -686,7 +700,7 @@ mod tests {
         };
         assert_eq!(
             actions(&menu),
-            "to-png;to-jpg;to-gif;to-ico;compress;resize;fit-size;strip;combine-pdf;"
+            "to-png;to-jpg;to-gif;to-ico;to-pdf;compress;resize;fit-size;strip;combine-pdf;"
         );
         let mut usage = Usage::default();
         usage
@@ -699,7 +713,7 @@ mod tests {
         assert_eq!(entry.targets[0], Format::Ico);
         assert_eq!(
             actions(&menu),
-            "to-ico;to-png;to-jpg;to-gif;compress;resize;fit-size;strip;combine-pdf;"
+            "to-ico;to-png;to-jpg;to-gif;to-pdf;compress;resize;fit-size;strip;combine-pdf;"
         );
     }
 

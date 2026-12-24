@@ -64,9 +64,13 @@ fn parse(json: &str) -> Result<(BTreeMap<String, Menu>, Aliases)> {
             Action::Combine => !source.is_picture(),
             Action::Extract | Action::CompressVideo | Action::FitVideo => !source.is_video(),
             Action::MergePdf | Action::SplitPdf | Action::ExtractPages => source != Format::Pdf,
-            Action::Compress | Action::Strip | Action::Resize | Action::FitSize => {
+            Action::Compress | Action::Strip => {
                 !matches!(source, Format::Jpeg | Format::Webp | Format::Png)
             }
+            Action::Resize | Action::FitSize => !matches!(
+                source,
+                Format::Jpeg | Format::Webp | Format::Png | Format::Heic
+            ),
         }) || entry
             .actions
             .iter()
@@ -129,6 +133,14 @@ pub fn effective_menu(config: &Config, usage: &Usage) -> Result<BTreeMap<String,
                 }
             }
             entry.targets = targets;
+        }
+        // The classic Explorer menu shows 16 entries at most. "Combine into PDF"
+        // does the same for one picture, so rather that than hide a profile.
+        if cfg!(windows) && entry.actions.contains(&Action::Resize) {
+            let profiles = crate::profiles::all(&config.profiles).count();
+            if entry.targets.len() + entry.actions.len() + profiles > 16 {
+                entry.targets.retain(|target| *target != Format::Pdf);
+            }
         }
         usage.reorder_targets(ext, &mut entry.targets, config.adaptive_ordering);
     }
@@ -522,6 +534,11 @@ mod tests {
                         Action::Combine
                     ]
                 );
+            } else if matches!(ext.as_str(), "heic" | "heif") {
+                assert_eq!(
+                    entry.actions,
+                    [Action::Resize, Action::FitSize, Action::Combine]
+                );
             } else if Format::from_extension_str(ext).unwrap().is_video() {
                 assert_eq!(
                     entry.actions,
@@ -541,10 +558,25 @@ mod tests {
         assert_eq!(menu["jpeg"], menu["jpg"]);
         assert_eq!(menu["jfif"], menu["jpg"]);
         assert_eq!(menu["tif"], menu["tiff"]);
+        assert_eq!(menu["heif"], menu["heic"]);
         assert_eq!(
             menu["webp"].targets,
-            [Format::Png, Format::Jpeg, Format::Gif, Format::Ico]
+            [
+                Format::Png,
+                Format::Jpeg,
+                Format::Gif,
+                Format::Ico,
+                Format::Pdf
+            ]
         );
+        assert_eq!(
+            menu["heic"].targets,
+            [Format::Jpeg, Format::Png, Format::Webp, Format::Pdf]
+        );
+        for ext in ["jpg", "png", "webp", "gif", "bmp", "tiff", "heic"] {
+            assert_eq!(menu[ext].targets.last(), Some(&Format::Pdf), "{ext}");
+        }
+        assert_eq!(menu["ico"].targets, [Format::Png]);
         assert_eq!(default_menu_with_aliases().unwrap(), menu);
     }
 
@@ -569,11 +601,43 @@ mod tests {
     }
 
     #[test]
+    fn heic_allows_resize_and_fit_but_rejects_compress_and_strip() {
+        let ok = serde_json::json!({"version":2,"map":{"heic":{"targets":["jpg","webp","pdf"],"actions":["resize","fit-size","combine"]}},"aliases":{}});
+        assert!(load(&ok.to_string()).is_ok());
+        for (ext, action) in [
+            ("heic", "compress"),
+            ("heic", "strip"),
+            ("gif", "resize"),
+            ("gif", "fit-size"),
+        ] {
+            let bad = serde_json::json!({"version":2,"map":{ext:{"targets":["png"],"actions":[action]}},"aliases":{}});
+            assert!(load(&bad.to_string()).is_err(), "{ext} {action}");
+        }
+    }
+
+    #[test]
     fn effective_menu_defaults_match_embedded() {
         assert_eq!(
             effective_menu(&Config::default(), &Usage::default()).unwrap(),
             load(EMBEDDED).unwrap()
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn four_profiles_fit_in_the_classic_menu() {
+        let mut config = Config::default();
+        let profile = crate::profiles::all(&[]).next().unwrap();
+        for count in 0..=4 {
+            config.profiles = vec![profile.clone(); count];
+            let menu = effective_menu(&config, &Usage::default()).unwrap();
+            for (ext, entry) in &menu {
+                let entries = entry.targets.len() + entry.actions.len();
+                assert!(entries + 3 + count <= 16, "{ext}: {entries}");
+            }
+            assert_eq!(menu["webp"].targets.contains(&Format::Pdf), count < 4);
+            assert!(menu["jpg"].targets.contains(&Format::Pdf));
+        }
     }
 
     #[test]
@@ -585,6 +649,7 @@ mod tests {
         );
         config.formats.insert("jpg".into(), Vec::new());
         config.formats.insert("mp4".into(), Vec::new());
+        config.formats.insert("heic".into(), vec!["jpg".into()]);
         let mut usage = Usage::default();
         usage
             .counts
@@ -606,10 +671,16 @@ mod tests {
         );
         assert_eq!(menu["jpeg"], menu["jpg"]);
         assert_eq!(menu["jfif"], menu["jpg"]);
+        assert_eq!(menu["heic"].targets, [Format::Jpeg]);
+        assert_eq!(
+            menu["heic"].actions,
+            [Action::Resize, Action::FitSize, Action::Combine]
+        );
+        assert_eq!(menu["heif"], menu["heic"]);
         assert!(menu["mp4"].targets.is_empty());
         assert_eq!(
             menu["tiff"].targets,
-            [Format::Webp, Format::Png, Format::Jpeg]
+            [Format::Webp, Format::Png, Format::Jpeg, Format::Pdf]
         );
         assert_eq!(menu["tif"], menu["tiff"]);
         // Adaptive ordering can be switched off.
@@ -617,7 +688,7 @@ mod tests {
         let menu = effective_menu(&config, &usage).unwrap();
         assert_eq!(
             menu["tiff"].targets,
-            [Format::Png, Format::Jpeg, Format::Webp]
+            [Format::Png, Format::Jpeg, Format::Webp, Format::Pdf]
         );
     }
 
@@ -642,6 +713,14 @@ mod tests {
         assert_eq!(to_png.id(), "to-png");
         assert_eq!(to_png.args(), ("convert", Some("png")));
         assert_eq!(to_png.label(&Translator::new("en")), "Convert to PNG");
+        let to_pdf = all
+            .iter()
+            .find(|i| i.operation == Operation::Convert(Format::Pdf))
+            .unwrap();
+        for ext in ["bmp", "gif", "jpg", "png", "tiff", "webp"] {
+            assert!(to_pdf.extensions.iter().any(|e| e == ext), "{ext}");
+        }
+        assert!(!to_pdf.extensions.iter().any(|e| e == "ico"));
         assert_eq!(file_name("a/b:c"), "a-b-c");
         assert_eq!(extension_count(&menu), 15);
         for unsupported in ["heif", "heic", "webm", "mp4", "mp3", "wav", "flac", "ogg"] {

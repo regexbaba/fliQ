@@ -1,6 +1,7 @@
 use crate::{
     convert::image::ImageOptions,
     convert::{Action, Operation},
+    formats::Format,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::PathBuf, time::Duration};
@@ -26,24 +27,50 @@ pub(crate) struct Task {
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 enum Request {
+    Jpeg(u8),
+    Webp(bool, u8),
+    Compress(u8),
     Profile(Option<crate::profiles::Profile>),
-    Resize(crate::convert::size::Resize),
+    Resize {
+        size: crate::convert::size::Resize,
+        jpeg_quality: u8,
+        webp_quality: u8,
+        webp_lossless: bool,
+    },
     FitSize(u32),
     Pages(String),
-    Video(crate::config::VideoQuality, Option<u32>),
+    Video {
+        quality: crate::config::VideoQuality,
+        target_kb: Option<u32>,
+        hardware: bool,
+    },
     Other(Operation),
 }
 
 fn request(to: Operation, opts: &ImageOptions) -> Request {
     match to {
+        Operation::Convert(Format::Jpeg) => Request::Jpeg(opts.jpeg_quality),
+        Operation::Convert(Format::Webp) => Request::Webp(opts.webp_lossless, opts.webp_quality),
+        Operation::Action(Action::Compress) => Request::Compress(opts.jpeg_quality),
         Operation::Action(Action::Profile) => Request::Profile(opts.profile.clone()),
-        Operation::Action(Action::Resize) => Request::Resize(opts.resize),
+        Operation::Action(Action::Resize) => Request::Resize {
+            size: opts.resize,
+            jpeg_quality: opts.jpeg_quality,
+            webp_quality: opts.webp_quality,
+            webp_lossless: opts.webp_lossless,
+        },
         Operation::Action(Action::FitSize) => Request::FitSize(opts.target_kb),
         Operation::Action(Action::ExtractPages) => Request::Pages(opts.pdf_pages.clone()),
-        Operation::Action(Action::CompressVideo) => Request::Video(opts.video_quality, None),
-        Operation::Action(Action::FitVideo) => {
-            Request::Video(opts.video_quality, Some(opts.video_target_kb))
-        }
+        Operation::Action(Action::CompressVideo) => Request::Video {
+            quality: opts.video_quality,
+            target_kb: None,
+            hardware: opts.performance_mode == crate::config::PerformanceMode::Performance,
+        },
+        Operation::Action(Action::FitVideo) => Request::Video {
+            quality: opts.video_quality,
+            target_kb: Some(opts.video_target_kb),
+            hardware: opts.performance_mode == crate::config::PerformanceMode::Performance,
+        },
         _ => Request::Other(to),
     }
 }
@@ -181,7 +208,6 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::formats::Format;
     use Duration as D;
     fn job(to: Format) -> Job {
         Job {
@@ -237,8 +263,10 @@ mod tests {
         let mut q = Queue::default();
         let mut first = job(Format::Jpeg);
         first.opts.jpeg_quality = 73;
+        let mut same = job(Format::Jpeg);
+        same.opts.jpeg_quality = 73;
         q.push(first, D::ZERO);
-        q.push(job(Format::Jpeg), D::from_millis(250));
+        q.push(same, D::from_millis(250));
         q.push(job(Format::Webp), D::from_millis(260));
         assert_eq!(q.deadline(), Some(D::from_millis(560)));
         assert!(q.start(D::from_millis(559)).is_none());
@@ -246,6 +274,133 @@ mod tests {
         assert_eq!(tasks.len(), 2);
         assert_eq!(tasks[0].opts.jpeg_quality, 73);
         assert_eq!(q.deadline(), None);
+    }
+
+    #[test]
+    fn conversion_and_compression_keys_keep_only_output_settings() {
+        let mut q = Queue::default();
+
+        // JPEG quality splits JPEG conversion, unrelated settings merge.
+        let mut j1 = job(Format::Jpeg);
+        j1.opts.jpeg_quality = 70;
+        let mut j2 = job(Format::Jpeg);
+        j2.opts.jpeg_quality = 90;
+        let mut j3 = job(Format::Jpeg);
+        j3.opts.jpeg_quality = 70;
+        j3.opts.max_threads = 4;
+        j3.opts.webp_quality = 10;
+        j3.opts.webp_lossless = true;
+        j3.opts.performance_mode = crate::config::PerformanceMode::Performance;
+        q.push(j1, D::ZERO);
+        q.push(j2, D::ZERO);
+        q.push(j3, D::ZERO);
+
+        // WebP quality and lossless split WebP conversion; unrelated settings merge.
+        let mut w1 = job(Format::Webp);
+        w1.opts.webp_quality = 80;
+        let mut w2 = job(Format::Webp);
+        w2.opts.webp_quality = 95;
+        let mut w3 = job(Format::Webp);
+        w3.opts.webp_quality = 80;
+        w3.opts.webp_lossless = true;
+        let mut w4 = job(Format::Webp);
+        w4.opts.webp_quality = 80;
+        w4.opts.jpeg_quality = 50;
+        w4.opts.max_threads = 8;
+        q.push(w1, D::ZERO);
+        q.push(w2, D::ZERO);
+        q.push(w3, D::ZERO);
+        q.push(w4, D::ZERO);
+
+        // Compress uses jpeg_quality only (not webp_quality or webp_lossless).
+        let compress = |jq, wq, wl, threads| {
+            let mut j = job(Format::Png);
+            j.to = Operation::Action(Action::Compress);
+            j.opts.jpeg_quality = jq;
+            j.opts.webp_quality = wq;
+            j.opts.webp_lossless = wl;
+            j.opts.max_threads = threads;
+            j
+        };
+        q.push(compress(80, 50, false, 0), D::ZERO);
+        q.push(compress(60, 50, false, 0), D::ZERO);
+        q.push(compress(80, 99, true, 4), D::ZERO);
+
+        // PNG conversion ignores image quality and thread count.
+        let mut p1 = job(Format::Png);
+        p1.opts.jpeg_quality = 40;
+        let mut p2 = job(Format::Png);
+        p2.opts.jpeg_quality = 95;
+        p2.opts.webp_lossless = true;
+        p2.opts.max_threads = 6;
+        q.push(p1, D::ZERO);
+        q.push(p2, D::ZERO);
+
+        let tasks = q.start(D::from_secs(1)).unwrap();
+        // 2 JPEG + 3 WebP + 2 Compress + 1 PNG.
+        assert_eq!(tasks.len(), 8);
+    }
+
+    #[test]
+    fn changed_quality_or_lossless_while_running_is_not_dropped() {
+        let mut q = Queue::default();
+        let mut first = job(Format::Webp);
+        first.opts.webp_quality = 80;
+        q.push(first, D::ZERO);
+        assert_eq!(q.start(DEBOUNCE).unwrap().len(), 1);
+
+        let mut same = job(Format::Webp);
+        same.opts.webp_quality = 80;
+        same.opts.max_threads = 2;
+        q.push(same, D::from_secs(1));
+
+        let mut higher = job(Format::Webp);
+        higher.opts.webp_quality = 95;
+        q.push(higher, D::from_secs(1));
+
+        let mut lossless = job(Format::Webp);
+        lossless.opts.webp_quality = 80;
+        lossless.opts.webp_lossless = true;
+        q.push(lossless, D::from_secs(1));
+
+        q.finish(D::from_secs(2));
+        let next = q.start(D::from_secs(2)).unwrap();
+        assert_eq!(next.len(), 2);
+        assert_eq!(next[0].opts.webp_quality, 95);
+        assert!(next[1].opts.webp_lossless);
+    }
+
+    #[test]
+    fn resize_and_video_keys_match_output_settings() {
+        let mut q = Queue::default();
+        let resize = |jq, wq, wl, threads| {
+            let mut j = job(Format::Png);
+            j.to = Operation::Action(Action::Resize);
+            j.opts.jpeg_quality = jq;
+            j.opts.webp_quality = wq;
+            j.opts.webp_lossless = wl;
+            j.opts.max_threads = threads;
+            j
+        };
+        q.push(resize(90, 85, false, 0), D::ZERO);
+        q.push(resize(70, 85, false, 0), D::ZERO);
+        q.push(resize(90, 60, false, 0), D::ZERO);
+        q.push(resize(90, 85, true, 0), D::ZERO);
+        q.push(resize(90, 85, false, 4), D::ZERO);
+
+        // Eco and Balanced use the same software video encoders; Performance adds hardware.
+        let video = |mode| {
+            let mut j = job(Format::Mp4);
+            j.to = Operation::Action(Action::CompressVideo);
+            j.opts.performance_mode = mode;
+            j
+        };
+        q.push(video(crate::config::PerformanceMode::Eco), D::ZERO);
+        q.push(video(crate::config::PerformanceMode::Balanced), D::ZERO);
+        q.push(video(crate::config::PerformanceMode::Performance), D::ZERO);
+
+        // 4 Resize + 2 CompressVideo.
+        assert_eq!(q.start(D::from_secs(1)).unwrap().len(), 6);
     }
 
     #[test]

@@ -183,7 +183,8 @@
       const reason = el("span");
       const output = el("button", "activity-output");
       output.type = "button";
-      detail.append(reason, output);
+      const sizes = el("span", "activity-sizes");
+      detail.append(reason, output, sizes);
       const warning = el("p", "activity-detail activity-warning");
       const help = el("button", "activity-help");
       help.type = "button";
@@ -194,7 +195,20 @@
       const actions = el("div", "activity-entry-actions");
       side.append(badge, actions);
       li.append(main, side);
-      return { li, name, detail, reason, output, warning, help, badge, actions, mode: "none", btns: {} };
+      return { li, name, detail, reason, output, sizes, warning, help, badge, actions, mode: "none", btns: {} };
+    }
+
+    // The same units as in notifications and in the size limits.
+    function fileSize(bytes) {
+      const [value, unit] = bytes <= 999000 ? [Math.ceil(bytes / 1000), "KB"]
+        : bytes < 999950000 ? [bytes / 1e6, "MB"] : [bytes / 1e9, "GB"];
+      const lang = document.documentElement.lang;
+      return `${value.toLocaleString(lang, { maximumFractionDigits: 1, useGrouping: false })} ${unit}`;
+    }
+
+    function sizesText(sizes) {
+      return Array.isArray(sizes) && sizes.length === 2 && sizes.every(Number.isFinite)
+        ? sizes.map(fileSize).join(" → ") : "";
     }
 
     function setBtn(btn, suffix, fileName, busy, forceLabels) {
@@ -400,6 +414,7 @@
             eRec.output.textContent = isOutput ? detailText : "";
             eRec.output.title = isOutput ? tr("show") : "";
             eRec.output.hidden = !isOutput;
+            eRec.sizes.textContent = isOutput ? sizesText(entry.sizes) : "";
             eRec.detail.hidden = !detailText;
 
             const warnings = [["stills", "still"], ["partial", "partial"]]

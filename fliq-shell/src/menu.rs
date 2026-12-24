@@ -542,6 +542,7 @@ format="png"
             Verb::Convert("png".into()),
             Verb::Convert("webp".into()),
             Verb::Convert("ico".into()),
+            Verb::Convert("pdf".into()),
             Verb::Compress,
             Verb::Resize,
             Verb::FitSize,
@@ -560,6 +561,7 @@ format="png"
                 Verb::Convert("png".into()),
                 Verb::Convert("jpg".into()),
                 Verb::Convert("webp".into()),
+                Verb::Convert("pdf".into()),
             ]
         );
         assert_eq!(
@@ -607,6 +609,7 @@ format="png"
             vec![
                 Verb::Convert("webp".into()),
                 Verb::Convert("ico".into()),
+                Verb::Convert("pdf".into()),
                 Verb::Compress,
                 Verb::Resize,
                 Verb::FitSize,
@@ -622,10 +625,25 @@ format="png"
             vec![
                 Verb::Convert("jpg".into()),
                 Verb::Convert("ico".into()),
+                Verb::Convert("pdf".into()),
                 Verb::Compress,
                 Verb::Resize,
                 Verb::FitSize,
                 Verb::Strip,
+                Verb::Combine,
+                Verb::Profile("web".into(), "Profile · Web".into()),
+                Verb::Profile("email".into(), "Profile · Email".into()),
+                Verb::Profile("social".into(), "Profile · Social media".into()),
+            ]
+        );
+        assert_eq!(
+            common(&[PathBuf::from("a.jpg"), PathBuf::from("b.heic")]),
+            vec![
+                Verb::Convert("png".into()),
+                Verb::Convert("webp".into()),
+                Verb::Convert("pdf".into()),
+                Verb::Resize,
+                Verb::FitSize,
                 Verb::Combine,
                 Verb::Profile("web".into(), "Profile · Web".into()),
                 Verb::Profile("email".into(), "Profile · Email".into()),
@@ -790,14 +808,38 @@ format="png"
             svg_multi
         );
 
-        let heic_single = vec![Verb::Convert("jpg".into()), Verb::Convert("png".into())];
+        let heic_single = vec![
+            Verb::Convert("jpg".into()),
+            Verb::Convert("png".into()),
+            Verb::Convert("webp".into()),
+            Verb::Convert("pdf".into()),
+            Verb::Resize,
+            Verb::FitSize,
+            Verb::Profile("web".into(), "Profile · Web".into()),
+            Verb::Profile("email".into(), "Profile · Email".into()),
+            Verb::Profile("social".into(), "Profile · Social media".into()),
+        ];
         assert_eq!(common(&[PathBuf::from("photo.heic")]), heic_single);
         assert_eq!(common(&[PathBuf::from("photo.HEIF")]), heic_single);
-        let mut heic_multi = heic_single;
-        heic_multi.push(Verb::Combine);
+        let heic_multi = vec![
+            Verb::Convert("jpg".into()),
+            Verb::Convert("png".into()),
+            Verb::Convert("webp".into()),
+            Verb::Convert("pdf".into()),
+            Verb::Resize,
+            Verb::FitSize,
+            Verb::Combine,
+            Verb::Profile("web".into(), "Profile · Web".into()),
+            Verb::Profile("email".into(), "Profile · Email".into()),
+            Verb::Profile("social".into(), "Profile · Social media".into()),
+        ];
         assert_eq!(
             common(&[PathBuf::from("a.heic"), PathBuf::from("b.heif")]),
             heic_multi
+        );
+        assert_eq!(
+            common(&[PathBuf::from("icon.ico")]),
+            vec![Verb::Convert("png".into())]
         );
 
         let mixed = vec![
@@ -806,7 +848,14 @@ format="png"
             PathBuf::from("c.heic"),
         ];
         let verbs = common(&mixed);
-        assert_eq!(verbs, vec![Verb::Convert("png".into()), Verb::Combine]);
+        assert_eq!(
+            verbs,
+            vec![
+                Verb::Convert("png".into()),
+                Verb::Convert("pdf".into()),
+                Verb::Combine
+            ]
+        );
         assert_eq!(Verb::Combine.title(), "Combine into PDF");
         assert_eq!(
             Verb::Combine.args(&mixed),
@@ -881,7 +930,7 @@ format="png"
         // Turning adaptive ordering off restores the user's explicit config order.
         fs::write(
             dir.path().join("config.toml"),
-            "language = \"en\"\nadaptive_ordering = false\n\n[formats]\nwebp = [\"ico\", \"png\", \"jpg\"]\n",
+            "language = \"en\"\nadaptive_ordering = false\n\n[formats]\nwebp = [\"ico\", \"png\", \"jpg\"]\nheic = [\"jpg\"]\n",
         )
         .unwrap();
         let (verbs, locale) = common_with_prefs(&[PathBuf::from("pic.webp")], Some(dir.path()));
@@ -896,6 +945,18 @@ format="png"
                 Verb::Resize,
                 Verb::FitSize,
                 Verb::Strip,
+                Verb::Profile("web".into(), "Profile · Web".into()),
+                Verb::Profile("email".into(), "Profile · Email".into()),
+                Verb::Profile("social".into(), "Profile · Social media".into()),
+            ]
+        );
+        let (heic_verbs, _) = common_with_prefs(&[PathBuf::from("photo.heic")], Some(dir.path()));
+        assert_eq!(
+            heic_verbs,
+            vec![
+                Verb::Convert("jpg".into()),
+                Verb::Resize,
+                Verb::FitSize,
                 Verb::Profile("web".into(), "Profile · Web".into()),
                 Verb::Profile("email".into(), "Profile · Email".into()),
                 Verb::Profile("social".into(), "Profile · Social media".into()),

@@ -483,13 +483,13 @@ mod tests {
         assert!(!refresh_in(dir, exe, &tr, &base, &base, &adapted).unwrap());
         assert!(bundles(dir).is_empty());
         register_in(dir, exe, &base, &tr).unwrap();
-        let plist = dir.join("fliQ - Convert to ICO.workflow/Contents/Info.plist");
+        let plist = dir.join("fliQ - Convert to PDF.workflow/Contents/Info.plist");
         let original = fs::read(&plist).unwrap();
         assert!(!refresh_in(dir, Path::new("/other/fliq"), &tr, &base, &base, &adapted).unwrap());
         assert!(refresh_in(dir, exe, &tr, &base, &base, &adapted).unwrap());
         assert!(fs::read_to_string(&plist)
             .unwrap()
-            .contains("01 - Convert to ICO"));
+            .contains("01 - Convert to PDF"));
         assert!(refresh_in(dir, exe, &tr, &base, &adapted, &base).unwrap());
         assert_eq!(fs::read(&plist).unwrap(), original);
         fs::write(&plist, "custom").unwrap();
@@ -601,6 +601,27 @@ mod tests {
         )
         .unwrap();
         assert!(combine.contains(r#"combine-pdf -- "$@"</string>"#));
+        let to_pdf = fs::read_to_string(
+            dir.path()
+                .join("fliQ - Convert to PDF.workflow/Contents/Info.plist"),
+        )
+        .unwrap();
+        for uti in [
+            "com.microsoft.bmp",
+            "com.compuserve.gif",
+            "public.jpeg",
+            "public.png",
+            "public.tiff",
+            "org.webmproject.webp",
+        ] {
+            assert!(to_pdf.contains(&format!("<string>{uti}</string>")), "{uti}");
+        }
+        for excluded in ["com.microsoft.ico", "public.heic", "public.heif"] {
+            assert!(
+                !to_pdf.contains(&format!("<string>{excluded}</string>")),
+                "{excluded}"
+            );
+        }
         // Regeneration is byte-for-byte stable.
         register(dir.path(), "en");
         assert_eq!(

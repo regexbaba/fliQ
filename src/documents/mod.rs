@@ -2,6 +2,7 @@ pub(crate) mod edit;
 pub(crate) mod external;
 pub(crate) mod heif;
 mod pdf;
+pub(crate) use pdf::staged_pages;
 mod sheets;
 
 use crate::{
@@ -114,7 +115,7 @@ pub(crate) fn convert(
         }
         (Csv, Xlsx) | (Xlsx, Csv | Json) => sheets::convert(input, source, to),
         (Pdf, Png | Jpeg) => pdf::pages(input, to, opts, windowed),
-        (Svg, Png | Jpeg | Ico) | (Heic, Png | Jpeg) => {
+        (Svg, Png | Jpeg | Ico) | (Heic, Png | Jpeg | Webp) => {
             let (pixels, profile) = picture(input)?;
             write_atomic(input, to, |f| {
                 raster::encode(pixels, profile.as_deref(), to, opts, f)

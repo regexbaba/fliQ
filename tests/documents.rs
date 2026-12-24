@@ -14,6 +14,148 @@ fn run(dir: &Path, args: &[&str]) {
     assert!(result.status.success(), "{args:?} {result:?}");
 }
 
+// One uncompressed grayscale strip per directory, with widths in page order.
+fn tiff(flags: &[usize], big: bool, little: bool) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let width = if big { 8 } else { 4 };
+    let put = |out: &mut Vec<u8>, n: usize, size: usize| {
+        if little {
+            out.extend_from_slice(&(n as u64).to_le_bytes()[..size])
+        } else {
+            out.extend_from_slice(&(n as u64).to_be_bytes()[8 - size..])
+        }
+    };
+    bytes.extend_from_slice(if little { b"II" } else { b"MM" });
+    put(&mut bytes, if big { 43 } else { 42 }, 2);
+    if big {
+        put(&mut bytes, 8, 2);
+        put(&mut bytes, 0, 2);
+    }
+    put(&mut bytes, 256, width);
+    for (index, &flag) in flags.iter().enumerate() {
+        let base = (index + 1) * 256;
+        let pixels = index + 2;
+        bytes.resize(base, 0);
+        let tags = [
+            (254, 4, flag),
+            (255, 3, if flag == 8 { 2 } else { 1 }),
+            (256, 4, pixels),
+            (257, 4, 1),
+            (258, 3, 8),
+            (259, 3, 1),
+            (262, 3, 1),
+            (273, 4, base + 248),
+            (277, 3, 1),
+            (278, 4, 1),
+            (279, 4, pixels),
+        ];
+        put(&mut bytes, tags.len(), if big { 8 } else { 2 });
+        for (tag, kind, value) in tags {
+            put(&mut bytes, tag, 2);
+            put(&mut bytes, kind, 2);
+            put(&mut bytes, 1, width);
+            let size = if kind == 3 { 2 } else { 4 };
+            put(&mut bytes, value, size);
+            bytes.resize(bytes.len() + width - size, 0);
+        }
+        put(
+            &mut bytes,
+            if index + 1 == flags.len() {
+                0
+            } else {
+                base + 256
+            },
+            width,
+        );
+        bytes.resize(base + 248, 0);
+        bytes.resize(base + 248 + pixels, 40 * pixels as u8);
+    }
+    bytes
+}
+
+#[test]
+fn tiff_pages_in_folders_and_pdfs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(dir.join("scan.tif"), tiff(&[0, 2, 0], false, true)).unwrap();
+    for (i, ext) in ["png", "jpg", "webp"].iter().enumerate() {
+        run(dir, &["convert", "scan.tif", "--to", ext]);
+        let folder = dir.join(if i == 0 {
+            "scan-pages".into()
+        } else {
+            format!("scan-pages ({i})")
+        });
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 3);
+        for page in 1..=3 {
+            let file = folder.join(format!("page-{page:03}.{ext}"));
+            assert_eq!(image::image_dimensions(file).unwrap(), (page + 1, 1));
+        }
+    }
+    run(dir, &["convert", "scan.tif", "--to", "pdf"]);
+    fixture(dir, "drawing.svg", "z.svg");
+    run(dir, &["combine-pdf", "z.svg", "scan.tif"]);
+    for (name, count) in [("scan.pdf", 3), ("scan-combined.pdf", 4)] {
+        let data = fs::read(dir.join(name)).unwrap();
+        let pdf = String::from_utf8_lossy(&data);
+        assert!(pdf.contains(&format!("/Count {count}")));
+        let widths: Vec<_> = pdf
+            .split("/Width ")
+            .skip(1)
+            .map(|s| s.split_whitespace().next().unwrap())
+            .collect();
+        assert_eq!(widths, &["2", "3", "4", "60"][..count]);
+    }
+}
+
+#[test]
+fn tiff_single_page_and_subfiles() {
+    for (big, little) in [(false, true), (false, false), (true, true), (true, false)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        for (name, flags, w) in [
+            ("one", &[0][..], 2),
+            ("preview", &[1, 4, 8, 0], 5),
+            ("fallback", &[1, 4], 2),
+        ] {
+            let input = format!("{name}.tiff");
+            fs::write(dir.join(&input), tiff(flags, big, little)).unwrap();
+            run(dir, &["convert", &input, "--to", "png"]);
+            assert_eq!(
+                image::image_dimensions(dir.join(format!("{name}.png"))).unwrap(),
+                (w, 1)
+            );
+        }
+    }
+}
+
+#[test]
+fn tiff_loop_and_bad_later_strip_publish_nothing() {
+    for looping in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut bytes = tiff(&[0, 0], false, true);
+        if looping {
+            let next = 512 + 2 + 11 * 12;
+            bytes[next..next + 4].copy_from_slice(&256u32.to_le_bytes());
+        } else {
+            bytes.truncate(512 + 248);
+        }
+        fs::write(dir.join("bad.tif"), bytes).unwrap();
+        for ext in ["png", "ico", "pdf"] {
+            let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
+                .current_dir(dir)
+                .env("APPDATA", dir)
+                .args(["convert", "bad.tif", "--to", ext])
+                .output()
+                .unwrap();
+            assert!(!result.status.success());
+            let errors = String::from_utf8(result.stderr).unwrap();
+            assert!(errors.contains("(FQ-301)"), "{errors}");
+            assert_eq!(fs::read_dir(dir).unwrap().count(), 2);
+        }
+    }
+}
+
 #[test]
 fn svg_scales_preserves_alpha_and_exports() {
     let tmp = tempfile::tempdir().unwrap();
@@ -390,6 +532,44 @@ fn failed_later_page_does_not_publish_partial_pdf() {
         include_bytes!("fixtures/sample.png")
     );
     assert_eq!(fs::read_dir(dir).unwrap().count(), 4); // The three files and config directory.
+}
+
+#[test]
+#[ignore = "requires the pinned PDFium pack"]
+fn merging_does_not_repeat_what_pages_share() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    // Thirty pages that show one picture, like a letterhead.
+    let picture: String = (0..60_000).map(|i| ((i % 90) as u8 + 33) as char).collect();
+    let mut objects = vec![
+        "<</Type/Catalog/Pages 2 0 R>>".to_owned(),
+        format!(
+            "<</Type/Pages/Count 30/Kids[{}]>>",
+            (4..34).map(|i| format!("{i} 0 R ")).collect::<String>()
+        ),
+        format!(
+            "<</Type/XObject/Subtype/Image/Width 200/Height 100/ColorSpace/DeviceRGB\
+             /BitsPerComponent 8/Length 60000>>stream\n{picture}\nendstream"
+        ),
+    ];
+    objects.extend((0..30).map(|_| {
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]/Resources<</XObject<</I 3 0 R>>>>>>".into()
+    }));
+    let mut pdf = "%PDF-1.4\n".to_owned();
+    let mut table = String::new();
+    for (index, object) in objects.iter().enumerate() {
+        table.push_str(&format!("{:010} 00000 n \n", pdf.len()));
+        pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
+    }
+    let start = pdf.len();
+    pdf.push_str(&format!(
+        "xref\n0 34\n0000000000 65535 f \n{table}trailer<</Size 34/Root 1 0 R>>\nstartxref\n{start}\n%%EOF"
+    ));
+    fs::write(dir.join("a.pdf"), &pdf).unwrap();
+    fs::write(dir.join("b.pdf"), &pdf).unwrap();
+    run(dir, &["merge-pdf", "a.pdf", "b.pdf"]);
+    let merged = fs::metadata(dir.join("a-merged.pdf")).unwrap().len();
+    assert!(merged < 3 * pdf.len() as u64, "{merged}");
 }
 
 #[test]

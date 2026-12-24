@@ -2,9 +2,11 @@ use crate::{
     convert::{
         icc,
         image::{encode, on_white, ImageOptions},
+        tiff,
     },
     error::{Code, FliqError, Result},
     formats::Format,
+    resources::check_cancelled,
 };
 use flate2::{write::ZlibEncoder, Compression};
 use pdf_writer::{Chunk, Content, Filter, Finish, Name, Rect, Ref};
@@ -387,25 +389,59 @@ fn png_density(path: &Path) -> Option<Dpi> {
     photo_dpi(dpi(p.xppu), dpi(p.yppu), 2)
 }
 
-fn lossy_webp(path: &Path) -> Result<bool> {
-    let container = img_parts::webp::WebP::from_bytes(fs::read(path)?.into())?;
-    Ok(container.has_chunk(*b"VP8 "))
+fn encode_page_image(file: &Path) -> Result<PageImage> {
+    use crate::convert::image::decode_oriented;
+    use image::ImageReader;
+    use std::io::Cursor;
+    let format = crate::formats::detect(file)?;
+    let (decoded, dpi, lossy) = match format {
+        Format::Jpeg => {
+            let data = fs::read(file)?;
+            if let Some(page) = jpeg(&data) {
+                return Ok(page);
+            }
+            let dpi = jpeg_density(&data);
+            (
+                decode_oriented(ImageReader::with_format(
+                    Cursor::new(data),
+                    image::ImageFormat::Jpeg,
+                ))?,
+                dpi,
+                false,
+            )
+        }
+        Format::Webp => {
+            let data = img_parts::Bytes::from(fs::read(file)?);
+            let lossy = img_parts::webp::WebP::from_bytes(data.clone())?.has_chunk(*b"VP8 ");
+            (
+                decode_oriented(ImageReader::with_format(
+                    Cursor::new(data),
+                    image::ImageFormat::WebP,
+                ))?,
+                None,
+                lossy,
+            )
+        }
+        Format::Png => (
+            decode_oriented(ImageReader::open(file)?.with_guessed_format()?)?,
+            png_density(file),
+            false,
+        ),
+        _ => ((super::picture(file)?, false), None, format == Format::Heic),
+    };
+    encode_pixels(decoded, dpi, lossy)
 }
 
-fn encode_page_image(file: &Path) -> Result<PageImage> {
-    let format = crate::formats::detect(file)?;
-    let mut dpi = None;
-    if format == Format::Jpeg {
-        let data = fs::read(file)?;
-        if let Some(page) = jpeg(&data) {
-            return Ok(page);
-        }
-        // The picture is turned upright below, which would swap unequal values.
-        dpi = jpeg_density(&data).filter(|(x, y)| x == y);
-    } else if format == Format::Png {
-        dpi = png_density(file);
-    }
-    let (mut picture, profile) = super::picture(file)?;
+fn encode_pixels(
+    ((mut picture, profile), turned): (super::raster::Decoded, bool),
+    dpi: Option<Dpi>,
+    lossy: bool,
+) -> Result<PageImage> {
+    let dpi = if turned {
+        dpi.map(|(x, y)| (y, x))
+    } else {
+        dpi
+    };
     let (w, h) = (picture.width(), picture.height());
     let mut page = PageImage {
         w,
@@ -417,7 +453,7 @@ fn encode_page_image(file: &Path) -> Result<PageImage> {
         orientation: 1,
         dpi,
     };
-    if (format == Format::Heic || (format == Format::Webp && lossy_webp(file)?))
+    if lossy
         && (!picture.color().has_alpha()
             || picture
                 .as_rgba8()
@@ -458,11 +494,31 @@ pub(super) fn write(files: &[PathBuf], out: &mut File) -> Result<()> {
 }
 
 fn write_to<W: Write>(files: &[PathBuf], out: W) -> Result<()> {
-    let count = i32::try_from(files.len())
+    let grouped = |file: &Path, error: FliqError| {
+        if files.len() == 1 || matches!(error, FliqError::Cancelled) {
+            error
+        } else {
+            error.in_group(file)
+        }
+    };
+    let mut inputs = Vec::new();
+    for file in files {
+        check_cancelled()?;
+        if crate::formats::detect(file).map_err(|e| grouped(file, e))? == Format::Tiff {
+            let pages = tiff::pages(file).map_err(|e| grouped(file, e))?;
+            inputs.extend(pages.into_iter().map(|page| (file, Some(page))));
+        } else {
+            inputs.push((file, None));
+        }
+        if inputs.len() > 65535 {
+            return Err(FliqError::InvalidDimensions);
+        }
+    }
+    let count = i32::try_from(inputs.len())
         .ok()
         .filter(|&n| n > 0 && n < (i32::MAX - 3) / 4)
         .ok_or(FliqError::InvalidDimensions)?;
-    let object_count = files
+    let object_count = inputs
         .len()
         .checked_mul(3)
         .and_then(|n| n.checked_add(2))
@@ -491,7 +547,8 @@ fn write_to<W: Write>(files: &[PathBuf], out: W) -> Result<()> {
     // each with its page so only offsets survive to the cross-reference table.
     let mut profile_offsets = Vec::new();
     let name = Name(b"Picture");
-    for (index, file) in files.iter().enumerate() {
+    for (index, (file, tiff)) in inputs.into_iter().enumerate() {
+        check_cancelled()?;
         let page_index = i32::try_from(index).map_err(|_| FliqError::InvalidDimensions)?;
         let base = 3 + 3 * page_index;
         let bitmap = Ref::new(base + 1);
@@ -506,10 +563,15 @@ fn write_to<W: Write>(files: &[PathBuf], out: W) -> Result<()> {
             profile,
             orientation,
             dpi,
-        } = encode_page_image(file).map_err(|error| match files.len() {
-            1 => error,
-            _ => error.in_group(file),
-        })?;
+        } = match tiff {
+            Some(page) => {
+                let (x, y, unit) = page.density;
+                page.decode(file)
+                    .and_then(|decoded| encode_pixels(decoded, photo_dpi(x, y, unit), false))
+            }
+            None => encode_page_image(file),
+        }
+        .map_err(|e| grouped(file, e))?;
         let image_width = i32::try_from(w).map_err(|_| FliqError::InvalidDimensions)?;
         let image_height = i32::try_from(h).map_err(|_| FliqError::InvalidDimensions)?;
         let (mut page_width, mut page_height) = page_dimensions(w, h, dpi)?;
@@ -561,7 +623,8 @@ fn write_to<W: Write>(files: &[PathBuf], out: W) -> Result<()> {
     }
 
     stream.offsets.extend(profile_offsets);
-    stream.finish()
+    stream.finish()?;
+    check_cancelled()
 }
 
 pub(super) fn pdf_error(error: PdfiumError) -> FliqError {
@@ -627,6 +690,7 @@ fn render(
             .scale_page_by_factor(2.0)
             .set_reverse_byte_order(true);
         for index in 0..pages.len() {
+            check_cancelled()?;
             let page = pages.get(index).map_err(pdf_error)?;
             let (w, h) = (page.width().value * 2., page.height().value * 2.);
             if !(1.0..=32767.0).contains(&w)
@@ -678,7 +742,7 @@ pub(super) fn pages(
     })
 }
 
-pub(super) fn staged_pages(
+pub(crate) fn staged_pages(
     input: &Path,
     suffix: &str,
     write: impl FnOnce(&Path) -> Result<()>,
@@ -692,6 +756,7 @@ pub(super) fn staged_pages(
     let directory = parent.canonicalize()?;
     let stage = tempfile::tempdir_in(&directory)?;
     write(stage.path())?;
+    check_cancelled()?;
     // Windows never replaces a directory in a rename. Publish only once
     // every page has encoded, retrying collisions with other workers.
     for i in 0..=999 {
@@ -1056,6 +1121,78 @@ mod tests {
             write_to(std::slice::from_ref(&path), &mut pdf).unwrap();
             assert_eq!(find_subslice(&pdf, b"/DCTDecode").is_some(), dct);
             assert_eq!(find_subslice(&pdf, b"/FlateDecode").is_some(), !dct);
+        }
+    }
+
+    #[test]
+    fn cancellation_during_first_page_stops_before_bad_second_page() {
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+        struct CancelOnWrite(Arc<AtomicBool>);
+        impl Write for CancelOnWrite {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.store(true, Ordering::Relaxed);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let first = write_png(
+            dir.path(),
+            "first.png",
+            RgbaImage::from_fn(256, 256, |x, y| Rgba([x as u8, y as u8, 0, 255])),
+        );
+        let bad = dir.path().join("bad.png");
+        fs::write(&bad, b"broken").unwrap();
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap()
+            .install(|| {
+                let flag = Arc::new(AtomicBool::new(false));
+                crate::resources::cancel_with(flag.clone());
+                let result = write_to(&[first.clone(), bad], CancelOnWrite(flag.clone()));
+                assert!(matches!(result, Err(FliqError::Cancelled)));
+                flag.store(false, Ordering::Relaxed);
+                let result = staged_pages(&first, "-pages", |stage| {
+                    fs::write(stage.join("page-001.png"), b"first")?;
+                    flag.store(true, Ordering::Relaxed);
+                    Ok(())
+                });
+                assert!(matches!(result, Err(FliqError::Cancelled)));
+            });
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn turned_png_swaps_density_axes_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scan.png");
+        for turn in 5..=8 {
+            let mut encoder = png::Encoder::new(File::create(&path).unwrap(), 300, 75);
+            encoder.set_pixel_dims(Some(png::PixelDimensions {
+                xppu: 11811,
+                yppu: 5906,
+                unit: png::Unit::Meter,
+            }));
+            let mut exif = *b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+            exif[18] = turn;
+            let mut writer = encoder.write_header().unwrap();
+            writer
+                .write_chunk(png::chunk::ChunkType(*b"eXIf"), &exif)
+                .unwrap();
+            writer.write_image_data(&vec![40; 300 * 75]).unwrap();
+            writer.finish().unwrap();
+            let mut pdf = Vec::new();
+            write_to(std::slice::from_ref(&path), &mut pdf).unwrap();
+            assert_eq!(
+                parse_media_box(&parse_pdf_objects(&pdf)[3]),
+                [0., 0., 36., 72.]
+            );
         }
     }
 

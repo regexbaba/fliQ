@@ -610,7 +610,7 @@
           "code": "FQ-408",
           "en": {
             "title": "The CSV could not be read",
-            "cause": "The text is not UTF-8. Older programs save CSV files in a regional encoding.",
+            "cause": "The file is damaged, or its text uses the regional encoding of another language.",
             "fix": [
               "Open the file in Excel, choose Save as and pick CSV UTF-8 (Comma delimited).",
               "In Notepad, Save as with UTF-8 selected also works."
@@ -618,7 +618,7 @@
           },
           "tr": {
             "title": "CSV okunamadı",
-            "cause": "Metin UTF-8 değil. Eski programlar CSV dosyalarını bölgesel bir kodlamayla kaydeder.",
+            "cause": "Dosya bozuk ya da metni başka bir dilin bölgesel kodlamasıyla kaydedilmiş.",
             "fix": [
               "Dosyayı Excel'de açın, Farklı kaydet ile CSV UTF-8 (Virgülle ayrılmış) türünü seçin.",
               "Not Defteri'nde kodlamayı UTF-8 seçerek farklı kaydetmek de olur."

@@ -79,14 +79,14 @@ Explorer offers these common targets. The CLI accepts every pair of the seven im
 | Input | Extensions | Explorer conversions | Other actions |
 | --- | --- | --- | --- |
 | AVI | .avi | MP4 | Extract audio, Compress video, Fit video to size |
-| BMP | .bmp | PNG, JPEG, WebP | Combine into PDF |
+| BMP | .bmp | PNG, JPEG, WebP, PDF | Combine into PDF |
 | CSV | .csv | XLSX | — |
 | DOCX | .docx | PDF | — |
 | FLAC | .flac | MP3, WAV, OGG | — |
-| GIF | .gif | PNG, JPEG, WebP | Combine into PDF |
-| HEIC | .heic, .heif | JPEG, PNG | Combine into PDF |
+| GIF | .gif | PNG, JPEG, WebP, PDF | Combine into PDF |
+| HEIC | .heic, .heif | JPEG, PNG, WebP, PDF | Resize, Fit file size, Combine into PDF |
 | ICO | .ico | PNG | Combine into PDF |
-| JPEG | .jpg, .jfif, .jpeg | PNG, WebP, ICO | Compress, Resize, Fit file size, Remove metadata, Combine into PDF |
+| JPEG | .jpg, .jfif, .jpeg | PNG, WebP, ICO, PDF | Compress, Resize, Fit file size, Remove metadata, Combine into PDF |
 | M4A | .m4a | MP3, WAV, FLAC | — |
 | Markdown | .md | HTML, PDF, DOCX | — |
 | MKV | .mkv | MP4 | Extract audio, Compress video, Fit video to size |
@@ -96,13 +96,13 @@ Explorer offers these common targets. The CLI accepts every pair of the seven im
 | ODT | .odt | PDF | — |
 | OGG | .ogg | MP3, WAV, FLAC | — |
 | PDF | .pdf | PNG, JPEG | Merge PDFs, Split PDF, Extract PDF pages |
-| PNG | .png | JPEG, WebP, ICO | Compress, Resize, Fit file size, Remove metadata, Combine into PDF |
+| PNG | .png | JPEG, WebP, ICO, PDF | Compress, Resize, Fit file size, Remove metadata, Combine into PDF |
 | PPTX | .pptx | PDF | — |
 | SVG | .svg | PNG, JPEG, ICO, PDF | Combine into PDF |
-| TIFF | .tiff, .tif | PNG, JPEG, WebP | Combine into PDF |
+| TIFF | .tiff, .tif | PNG, JPEG, WebP, PDF | Combine into PDF |
 | WAV | .wav | MP3, FLAC, OGG | — |
 | WebM | .webm | MP4, MP3 | Extract audio, Compress video, Fit video to size |
-| WebP | .webp | PNG, JPEG, GIF, ICO | Compress, Resize, Fit file size, Remove metadata, Combine into PDF |
+| WebP | .webp | PNG, JPEG, GIF, ICO, PDF | Compress, Resize, Fit file size, Remove metadata, Combine into PDF |
 | XLSX | .xlsx | PDF, CSV, JSON | — |
 <!-- formats:end -->
 
@@ -140,10 +140,11 @@ Document, PDF, spreadsheet, SVG and HEIC support is available in this beta. Re-r
 - Install external tools separately. If a tool is missing, fliQ provides its download link. External conversions run in a private temporary directory with a 120-second timeout. fliQ publishes the completed file beside the original. To exercise both tools with long paths and real files, put Pandoc on PATH, install a PDF engine and LibreOffice, then run `cargo test -p fliq --test external_documents -- --ignored`.
 - **PDF tools** use the same PDFium runtime as rendering. Merge at least two PDFs in CLI argument order or by file name from Explorer. Split writes one file per page under `<stem>-split`. Extract copies pages in the requested order, including repeats. Enter a comma-separated selection such as `3,1-2` in Settings or pass `--pages`. Page numbering starts at 1. The default selection is the first page. The output limit is 65,535 pages. These tools copy PDF pages without rasterizing them. Document-level bookmarks, signatures and interactive forms may not carry over. Check the output before sharing.
 - **PDF to images**: Converting `pdf` to PNG or JPEG renders pages into a `<stem>-pages\` folder beside the source using an on-demand ~4 MB hash-verified [PDFium](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8206) build cached in `%LOCALAPPDATA%\fliQ\pdfium`. For a local end-to-end test after installing the pack, run `cargo test --test documents -- --include-ignored`.
-- **Spreadsheets**: `csv` ↔ `xlsx` and `xlsx` → `json` conversions are built in. They operate on the first worksheet, preserve leading zeros in text values and avoid formula injection in both directions. Text that a spreadsheet program would run as a formula gets a leading apostrophe in the CSV.
+- **Spreadsheets**: `csv` ↔ `xlsx` and `xlsx` → `json` conversions are built in. They operate on the first worksheet, preserve leading zeros in text values and avoid formula injection in both directions. Text that a spreadsheet program would run as a formula gets a leading apostrophe in the CSV. CSV files may use commas, semicolons or tabs. In files with semicolons, `12,50` is a number and `1.250` stays text because it is ambiguous. UTF-8, UTF-16 and, on Windows, the regional encoding are read. CSV output follows the decimal symbol of Windows: `;` and `12,5` where it is a comma, otherwise `,` and `12.5`.
+- **Multipage TIFF**: Conversion to PDF keeps every page. Other image formats write one picture per page into a `<stem>-pages\` folder. Previews and masks stored in the file are left out.
 - **SVG**: `svg` → PNG, JPEG, ICO and PDF conversions are built in and render drawings with `resvg` at 2× their default size.
-- **HEIC / HEIF**: `heic` and `heif` → JPEG and PNG decode through Windows WIC when the codec is available. If it is missing, install **HEIF Image Extensions** from the [Microsoft Store](https://apps.microsoft.com/detail/9pmmsr1cgpwg) and retry.
-- **Combine into PDF**: Multi-select images in Explorer and choose **Combine into PDF** (or run `fliq combine-pdf ...`) to write one PDF with one page per image, sorted by filename. The result is named after the first image, such as `page1-combined.pdf`. JPEG photos keep their original data and quality. Location and other metadata are left out. Pages fit A4 unless an image states a print resolution. Numbers in names count by value, so `page 2` comes before `page 10`. Pages are written incrementally to a temporary file. The finished PDF appears only after every image succeeds.
+- **HEIC / HEIF**: `heic` and `heif` → JPEG, PNG, WebP and PDF (plus **Resize**, **Fit file size** and **Image profiles**) decode through Windows WIC when the codec is available. If it is missing, install **HEIF Image Extensions** from the [Microsoft Store](https://apps.microsoft.com/detail/9pmmsr1cgpwg) and retry.
+- **Combine into PDF**: Multi-select images in Explorer and choose **Combine into PDF** (or run `fliq combine-pdf ...`) to write one PDF with one page per image, sorted by filename. For a single image, choose **Convert to PDF**. The result of combining is named after the first image, such as `page1-combined.pdf`. JPEG photos keep their original data and quality. Location and other metadata are left out. Pages fit A4 unless an image states a print resolution. Numbers in names count by value, so `page 2` comes before `page 10`. Pages are written incrementally to a temporary file. The finished PDF appears only after every image succeeds.
 
 ```powershell
 .\fliq.exe convert notes.md --to html
@@ -217,7 +218,7 @@ Messages follow the language setting. The log and `--help` stay in English. Text
 
 ## Image profiles
 
-Select one or more static JPEG, PNG or WebP files in Windows Explorer and choose a profile under fliQ. Each profile applies orientation, fits the image without cropping or enlarging, and writes a new copy without the original metadata. Only the colour profile stays, so that colours look the same. JPEG uses a white background for transparency. Existing files are preserved.
+Select one or more JPEG, HEIC or static PNG or WebP files in Windows Explorer and choose a profile under fliQ. Each profile applies orientation, fits the image without cropping or enlarging, and writes a new copy without the original metadata. Only the colour profile stays, so that colours look the same. JPEG uses a white background for transparency. Existing files are preserved.
 
 | Profile | Output | Maximum dimensions | Quality |
 | --- | --- | --- | --- |
@@ -245,11 +246,11 @@ fliq fit-size --kb 500 photo.jpeg picture.png image.webp
 fliq strip photo.jpeg picture.png image.webp
 ```
 
-These actions are also available after the conversion options in the Explorer menu for JPEG, PNG and WebP.
-**Resize** and **Fit file size** work on static JPEG, PNG and WebP files. Both keep the original and write a numbered sibling if the output name already exists. Re-register the menu after upgrading. Set the menu defaults in Settings, or omit the CLI options to use the same defaults.
+These actions are also available after the conversion options in the Explorer menu for JPEG, PNG and WebP; **Resize** and **Fit file size** are also available for HEIC / HEIF.
+**Resize** and **Fit file size** work on JPEG, HEIC and static PNG or WebP files. HEIC photos are saved as JPEG (with the `-resized` or `-fitted` suffix). Both keep the original and write a numbered sibling if the output name already exists. Re-register the menu after upgrading. Set the menu defaults in Settings, or omit the CLI options to use the same defaults.
 
 - Resize fits the oriented image inside a width × height box without cropping or enlarging. Choose 3840x2160, 1920x1080, 1280x720, a custom box (1–65535 per side) or 1–100%. The output suffix is `-resized`.
-- Fit file size uses decimal KB (500, 1000 and 5000 correspond to 500 KB, 1 MB and 5 MB). Enter 1–1000000 KB. Files already within the limit are skipped. JPEG and WebP use lossy quality 45–95. PNG stays PNG. If necessary, the long edge decreases in steps down to 320 pixels. Smaller inputs keep their dimensions. An unreachable limit returns an error without creating an oversized file. The output suffix is `-fitted`.
+- Fit file size uses decimal KB (500, 1000 and 5000 correspond to 500 KB, 1 MB and 5 MB). Enter 1–1000000 KB. Files already within the limit are skipped. JPEG, HEIC and WebP use lossy quality 45–95 (HEIC writes JPEG). PNG stays PNG. If necessary, the long edge decreases in steps down to 320 pixels. Smaller inputs keep their dimensions. An unreachable limit returns an error without creating an oversized file. The output suffix is `-fitted`.
 - These operations re-encode pixels and may remove metadata. Animated PNG and WebP are rejected to protect their frames.
 
 Compression creates a `-compressed` copy only if it saves at least 3%. Otherwise the CLI reports `already optimised`.
@@ -257,7 +258,7 @@ JPEG compression applies EXIF orientation and uses MozJPEG. PNG optimisation is 
 
 The **Remove location & metadata** action writes a `-clean` copy without re-encoding pixels.
 It removes EXIF (including GPS), XMP and IPTC metadata and keeps ICC profiles.
-Removing the JPEG orientation tag can change how viewers display the image. fliQ logs a warning in that case.
+Only the orientation stays, in an EXIF block that holds nothing else, so that photos do not turn on their side.
 
 ## Configuration
 
