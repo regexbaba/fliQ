@@ -109,6 +109,12 @@ fn convert_detected(
 }
 
 impl Operation {
+    /// All selected files together make one result.
+    #[cfg(windows)]
+    pub(crate) fn groups(self) -> bool {
+        matches!(self, Self::Action(Action::Combine | Action::MergePdf))
+    }
+
     /// The `(source, target)` pair to count for adaptive menu ordering, if
     /// this was a real conversion of `input` into a new file using the actual
     /// detected source format.

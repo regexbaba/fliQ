@@ -31,6 +31,7 @@
   "aliases": { "jpeg": "jpg", "tif": "tiff", "jfif": "jpg", "heif": "heic" },
   "ffmpeg": {
     "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1.zip",
+    "size": 81589449,
     "sha256": "ee25bbe9f737686b2184ff119cada3f3db3371e73d9a5839c63feaee84537d4e",
     "files": {
       "avcodec-62.dll": "20c9273f71fd94bb9b55b6f57493101c1bf211a02a4b987e77e4707d9eef0da0",
@@ -46,6 +47,7 @@
   },
   "pdfium": {
     "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8206/pdfium-win-x64.tgz",
+    "size": 4136978,
     "sha256": "6b24b1d1247e2471ef90042546ec8500bffc3d6948b03c367bc148e87dd45489",
     "files": {
       "pdfium.dll": "6cf559f7cfc9b780802a2416494b3b3043f67be8e09b08037a3b35e6a7002f8b"

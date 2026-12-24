@@ -2,7 +2,7 @@
   "use strict";
 
   const BATCH_STATUS = new Set(["running", "completed", "interrupted"]);
-  const ENTRY_STATUS = new Set(["completed", "failed", "skipped", "undone"]);
+  const ENTRY_STATUS = new Set(["completed", "failed", "cancelled", "interrupted", "skipped", "undone"]);
   const POLL_ACTIVE_MS = 1000;
   const POLL_IDLE_MS = 3000;
 
@@ -137,12 +137,14 @@
       const counts = el("div", "activity-counts");
       const failedChip = el("span", "activity-count");
       failedChip.dataset.tone = "failed";
+      const cancelledChip = el("span", "activity-count");
+      cancelledChip.dataset.tone = "skipped";
       const skippedChip = el("span", "activity-count");
       skippedChip.dataset.tone = "skipped";
       const warningChip = el("span", "activity-count");
       warningChip.dataset.tone = "warning";
       const fraction = el("span", "activity-fraction");
-      counts.append(failedChip, skippedChip, warningChip, fraction);
+      counts.append(failedChip, cancelledChip, skippedChip, warningChip, fraction);
       top.append(chevron, badge, time, counts);
 
       const progress = el("progress", "activity-progress");
@@ -170,7 +172,7 @@
         if (details.open !== openBatches.has(batchId)) render();
       });
 
-      return { details, badge, time, failedChip, skippedChip, warningChip, fraction, progress, retry, undoAll, batchActions, truncatedEl, entriesList, entryNodes: new Map() };
+      return { details, badge, time, failedChip, cancelledChip, skippedChip, warningChip, fraction, progress, retry, undoAll, batchActions, truncatedEl, entriesList, entryNodes: new Map() };
     }
 
     function createEntryNode(entryId) {
@@ -310,6 +312,7 @@
           const total = Math.max(0, Number(batch.total) || 0);
           const done = Math.max(0, Number(batch.done) || 0);
           const failed = Math.max(0, Number(batch.failed) || 0);
+          const cancelled = Math.max(0, Number(batch.cancelled) || 0);
           const skipped = Math.max(0, Number(batch.skipped) || 0);
 
           let rec = batchNodes.get(batchId);
@@ -340,6 +343,8 @@
 
           rec.failedChip.hidden = failed === 0;
           if (failed > 0) rec.failedChip.textContent = `${failed} ${tr("failed-count")}`;
+          rec.cancelledChip.hidden = cancelled === 0;
+          if (cancelled > 0) rec.cancelledChip.textContent = `${cancelled} ${tr("cancelled-count")}`;
           rec.skippedChip.hidden = skipped === 0;
           if (skipped > 0) rec.skippedChip.textContent = `${skipped} ${tr("skipped-count")}`;
           const warnings = [[batch.stills, "stills"], [batch.partial, "partials"]]

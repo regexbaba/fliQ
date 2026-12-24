@@ -26,6 +26,8 @@ pub mod output;
 pub mod profiles;
 #[cfg(any(windows, test))]
 mod queue;
+#[cfg(windows)]
+mod recycle;
 mod resources;
 #[cfg(windows)]
 pub mod settings_window;

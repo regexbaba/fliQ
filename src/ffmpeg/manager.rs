@@ -2,6 +2,7 @@ use super::{hidden, system};
 use crate::{
     error::{Code, FliqError, Result},
     i18n::Translator,
+    notify::MediaProgress,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -64,6 +65,8 @@ pub fn dependency_progress() -> Option<DependencyProgress> {
 #[derive(Deserialize)]
 struct Spec {
     url: String,
+    /// Bytes to download, for the progress display.
+    size: u64,
     sha256: String,
     files: BTreeMap<String, String>,
 }
@@ -181,7 +184,14 @@ fn consent(mode: Consent, id: &str) -> Result<bool> {
     ))
 }
 
-fn download_with_progress(system: &Path, archive: &Path, url: &str, id: &str) -> Result<()> {
+fn download_with_progress(
+    system: &Path,
+    archive: &Path,
+    spec: &Spec,
+    id: &str,
+    mut shown: Option<&mut MediaProgress>,
+) -> Result<()> {
+    let size = Some(spec.size);
     let mut child = hidden(&system.join("curl.exe"))
         .args([
             "-q",
@@ -196,15 +206,26 @@ fn download_with_progress(system: &Path, archive: &Path, url: &str, id: &str) ->
             "--output",
         ])
         .arg(archive)
-        .arg(url)
+        .arg(&spec.url)
         .spawn()
         .map_err(|e| FliqError::Start("curl", e))?;
     loop {
         let done = fs::metadata(archive).map_or(0, |m| m.len());
-        set_progress(id, "download", done, None);
+        set_progress(id, "download", done, size);
+        if let Some(progress) = &mut shown {
+            progress.update((done.saturating_mul(100) / spec.size.max(1)).min(100) as usize);
+        }
+        let cancelled = shown.as_ref().is_some_and(|p| p.cancelled())
+            || crate::resources::check_cancelled().is_err();
+        if cancelled {
+            // It may have ended on its own in the meantime.
+            let _ = child.kill();
+            child.wait()?;
+            return Err(FliqError::Cancelled);
+        }
         if let Some(status) = child.try_wait()? {
             let done = fs::metadata(archive).map_or(done, |m| m.len());
-            set_progress(id, "download", done, None);
+            set_progress(id, "download", done, size);
             if !status.success() {
                 return Err(FliqError::media(
                     Code::DownloadFailed,
@@ -218,11 +239,16 @@ fn download_with_progress(system: &Path, archive: &Path, url: &str, id: &str) ->
 }
 
 fn install(root: &Path, spec: &Spec, mode: Consent, id: &str) -> Result<Pack> {
+    // Shown until the tool is verified and unpacked.
+    let mut shown = None;
     install_with(root, spec, id, |system, archive| {
         if !consent(mode, id)? {
             return Err(FliqError::Cancelled);
         }
-        download_with_progress(system, archive, &spec.url, id)
+        if matches!(mode, Consent::Notify) {
+            shown = Some(MediaProgress::download(id, &Translator::current()));
+        }
+        download_with_progress(system, archive, spec, id, shown.as_mut())
     })
 }
 
@@ -499,6 +525,23 @@ mod tests {
             install_dependency("../ffmpeg"),
             Err(FliqError::InvalidMap(_))
         ));
+    }
+
+    #[test]
+    fn cancelling_the_batch_stops_a_download() {
+        use std::sync::{atomic::AtomicBool, Arc};
+        let temp = tempfile::tempdir().unwrap();
+        let [mut tool, _] = components().unwrap();
+        tool.spec.url = "https://example.invalid/pack.zip".into();
+        let system = PathBuf::from(env::var_os("SystemRoot").unwrap()).join("System32");
+        let archive = temp.path().join("pack.zip");
+        let result = thread::spawn(move || {
+            crate::resources::cancel_with(Arc::new(AtomicBool::new(true)));
+            download_with_progress(&system, &archive, &tool.spec, "test-cancel", None)
+        })
+        .join()
+        .unwrap();
+        assert!(matches!(result, Err(FliqError::Cancelled)));
     }
 
     #[test]

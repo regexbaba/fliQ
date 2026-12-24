@@ -183,6 +183,14 @@ async fn serve(
     for job in own {
         queue.push(job, start.elapsed());
     }
+    // Requests are written down before anything else happens to them, so that
+    // a crash cannot lose them.
+    let mut journal = crate::activity::Journal::open()
+        .inspect_err(|e| log::report(&format!("Activity: {e}")))
+        .ok();
+    if let Some(list) = &mut journal {
+        list.waiting(queue.waiting());
+    }
     let pool = crate::pool(&config)?;
     let mut used = Vec::new();
     let mut clients = JoinSet::new();
@@ -224,6 +232,9 @@ async fn serve(
                 match client.map_err(|err| FliqError::Ipc(err.to_string()))? {
                     Ok((mut client, job)) => {
                         queue.push(job, start.elapsed());
+                        if let Some(list) = &mut journal {
+                            list.waiting(queue.waiting());
+                        }
                         if let Err(e) = client.write_all(b"ok\n").await {
                             log::report(&e.to_string());
                         }
@@ -235,6 +246,9 @@ async fn serve(
             Some(done) = rx.recv(), if active.is_some() => {
                 if let Some(history) = &mut recorder {
                     history.record(done.index, &done.task, &done.result, done.published);
+                }
+                if let Some(list) = &mut journal {
+                    list.done(done.index);
                 }
                 match &done.result {
                     Err(_) => status = ExitCode::FAILURE,
@@ -250,6 +264,9 @@ async fn serve(
                         recorder = None;
                         active = None;
                         queue.finish(start.elapsed());
+                        if let Some(list) = journal.as_mut().filter(|_| queue.waiting().next().is_none()) {
+                            list.idle();
+                        }
                         // One read and atomic write per batch, from the single queue server.
                         crate::usage::record_all(&std::mem::take(&mut used));
                     }
@@ -265,6 +282,9 @@ async fn serve(
                     let notifications = config.notifications;
                     recorder = crate::activity::Recorder::start(tasks.len())
                         .inspect_err(|e| log::report(&format!("Activity: {e}"))).ok();
+                    if let Some(list) = &mut journal {
+                        list.start(recorder.as_ref().map(|r| r.id()), &tasks, queue.waiting());
+                    }
                     let mut batch = Batch::new(tasks.len(), notifications, &config.language);
                     batch.pictures = tasks.iter().all(|task| {
                         Format::from_name(&task.file).is_some_and(Format::is_picture)

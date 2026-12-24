@@ -1136,6 +1136,7 @@ dependencies = [
  "unic-langid",
  "webp",
  "windows 0.101.0",
+ "windows-core 0.101.0",
  "winreg",
  "winresource",
  "zip",

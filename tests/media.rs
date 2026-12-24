@@ -19,6 +19,7 @@ fn content_and_cache_rejection() {
     let output = Command::new(env!("CARGO_BIN_EXE_fliq"))
         .env("LOCALAPPDATA", dir.path())
         .env("APPDATA", dir.path())
+        .env("FLIQ_TEST_SESSION", "cli")
         .arg("convert")
         .arg(&input)
         .args(["--to", "mp4"])
@@ -33,6 +34,7 @@ fn run(dir: &Path, args: &[&str]) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_fliq"))
         .current_dir(dir)
         .env("APPDATA", dir)
+        .env("FLIQ_TEST_SESSION", "cli")
         .args(args)
         .output()
         .unwrap();

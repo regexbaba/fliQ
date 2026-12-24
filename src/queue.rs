@@ -181,6 +181,13 @@ impl Queue {
         self.idle_since = now;
     }
 
+    /// Accepted tasks that have not started.
+    pub fn waiting(&self) -> impl Iterator<Item = &Task> {
+        self.pending
+            .iter()
+            .chain(self.classic_pdf.iter().map(|(task, _)| task))
+    }
+
     pub fn deadline(&self) -> Option<Duration> {
         if !self.running.is_empty() {
             return None;

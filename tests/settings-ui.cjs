@@ -382,7 +382,8 @@ test("operation center polls visible batches, preserves confirmation and keeps r
       if (command === "dependency_status") return [];
       if (command === "preview_language") return { "ui-activity-title": "İşlem merkezi",
         "ui-activity-help": "Nasıl çözülür?", "ui-activity-help-failed": "Sayfa açılamadı.",
-        "ui-activity-retry": "Başarısızları yeniden dene", "ui-activity-retry-started": "Deneniyor.",
+        "ui-activity-cancelled": "İptal edildi", "ui-activity-cancelled-count": "iptal edildi",
+        "ui-activity-interrupted": "Yarıda kaldı", "ui-activity-retry": "Bitmeyenleri yeniden dene", "ui-activity-retry-started": "Deneniyor.",
         "ui-activity-missing": "Dosya yerinde değil.", "ui-activity-show": "Göster",
         "ui-activity-retry-failed": "Başlatılamadı.", "ui-activity-stills": "yalnız ilk kare", "ui-activity-still": "Animasyon korunmadı.",
         "ui-activity-partials": "eksik", "ui-activity-partial": "Dosya eksik." };
@@ -399,9 +400,11 @@ test("operation center polls visible batches, preserves confirmation and keeps r
         ] };
       return window.cleared ? [active] : [active, {
         id: "b", status: "completed", started: Date.now(), total: 3, done: 3,
-        failed: 2, skipped: 0, stills: 1, partial: 1, retry: window.retried ? 0 : 2, entries: [
+        failed: 0, cancelled: 1, skipped: 0, stills: 1, partial: 1, retry: window.retried ? 0 : 2, entries: [
           { id: "0", name: "sample.webp", status: "completed", canUndo: true, detail: "sample.png", stills: 1, partial: 1,
-            canShow: true, canShowOutput: true, sizes: [8400000, 998500] }
+            canShow: true, canShowOutput: true, sizes: [8400000, 998500] },
+          { id: "1", name: "stopped.webp", status: "cancelled", canUndo: false, detail: "cancelled" },
+          { id: "2", name: "lost.webp", status: "interrupted", canUndo: false, detail: "closed" }
         ]
       }];
     } } };
@@ -418,20 +421,24 @@ test("operation center polls visible batches, preserves confirmation and keeps r
   // The count stays visible while the batch is closed.
   assert.equal(await previous.locator('.activity-count[data-tone="warning"]').innerText(), "1 yalnız ilk kare · 1 eksik");
   await previous.locator("summary").click();
-  assert.equal(await previous.locator(".activity-warning").innerText(), "Animasyon korunmadı. Dosya eksik.");
+  assert.equal(await previous.locator(".activity-warning").first().innerText(), "Animasyon korunmadı. Dosya eksik.");
+  // Neither a cancelled nor an interrupted file is called a failure.
+  assert.ok(await previous.locator('.activity-count[data-tone="failed"]').isHidden());
+  assert.equal(await previous.locator('.activity-count[data-tone="skipped"]').first().innerText(), "1 iptal edildi");
+  assert.deepEqual(await previous.locator(".activity-entry .activity-badge").allInnerTexts(), ["Completed", "İptal edildi", "Yarıda kaldı"]);
   const active = page.locator(".activity-batch").first();
   assert.ok(await active.locator('.activity-count[data-tone="warning"]').isHidden());
   assert.ok(await active.locator(".activity-warning").isHidden());
   // The reason follows the language. Records without translations keep their text.
   assert.equal(await active.locator(".activity-detail").first().innerText(), "Dosya kullanımda");
   // Sizes use the units and the decimal comma of the notification.
-  assert.equal(await previous.locator(".activity-output").innerText(), "sample.png");
-  assert.equal(await previous.locator(".activity-sizes").innerText(), "8,4 MB → 999 KB");
+  assert.equal(await previous.locator(".activity-output").first().innerText(), "sample.png");
+  assert.equal(await previous.locator(".activity-sizes").first().innerText(), "8,4 MB → 999 KB");
   assert.equal(await active.locator(".activity-sizes").textContent(), "");
   // Only a finished batch offers a retry, once, and focus stays in the batch.
   assert.ok(await active.locator(".activity-retry").isHidden());
   const retry = previous.locator(".activity-retry");
-  assert.equal(await retry.innerText(), "Başarısızları yeniden dene (2)");
+  assert.equal(await retry.innerText(), "Bitmeyenleri yeniden dene (2)");
   await page.evaluate(() => { window.offline = true; });
   await retry.click();
   await page.locator('.activity-notice[data-tone="error"]', { hasText: "Başlatılamadı." }).waitFor();
@@ -442,21 +449,21 @@ test("operation center polls visible batches, preserves confirmation and keeps r
   assert.deepEqual(await page.evaluate(() => window.retried), { batchId: "b" });
   assert.ok(await previous.locator("summary").evaluate(el => el === document.activeElement));
   // A failure links to its explanation, a success and older records do not.
-  assert.ok(await previous.locator(".activity-help").isHidden());
+  assert.equal(await previous.locator(".activity-help:visible").count(), 0);
   const help = active.locator(".activity-help");
   // Both names open the folder. Earlier results do not know where the file is.
   assert.ok(await active.locator(".activity-name").isDisabled());
-  assert.equal(await previous.locator(".activity-name").getAttribute("title"), "Göster");
-  await previous.locator(".activity-name").click();
-  await previous.locator(".activity-output").click();
+  assert.equal(await previous.locator(".activity-name").first().getAttribute("title"), "Göster");
+  await previous.locator(".activity-name").first().click();
+  await previous.locator(".activity-output").first().click();
   assert.deepEqual(await page.evaluate(() => window.shown),
     [{ batchId: "b", entryId: "0", output: false }, { batchId: "b", entryId: "0", output: true }]);
   await page.evaluate(() => { window.offline = true; });
-  await previous.locator(".activity-output").click();
+  await previous.locator(".activity-output").first().click();
   await page.locator('.activity-notice[data-tone="error"]', { hasText: "Dosya yerinde değil." }).waitFor();
   await page.evaluate(() => { window.offline = false; });
   // The pointer and the colour show that these can be clicked.
-  for (const link of [help, previous.locator(".activity-name"), previous.locator(".activity-output")]) {
+  for (const link of [help, previous.locator(".activity-name").first(), previous.locator(".activity-output").first()]) {
     const look = () => link.evaluate(el => [getComputedStyle(el).cursor, getComputedStyle(el).color]);
     await page.mouse.move(0, 0);
     const before = await look();
@@ -781,7 +788,7 @@ test("views open on Operations when populated, Conversion when empty, and handle
   assert.deepEqual(scrollStyles, ["visible", "none", "visible", "none"]);
   const bigBatch = opsPage.locator('.activity-batch[data-batch-id="big"]');
   await bigBatch.locator(".activity-truncated").waitFor({ state: "visible" });
-  assert.match(await bigBatch.locator(".activity-truncated").textContent(), /100.*250.*failed/i);
+  assert.match(await bigBatch.locator(".activity-truncated").textContent(), /100.*250.*unfinished/i);
   const smallBatch = opsPage.locator('.activity-batch[data-batch-id="small"]');
   await smallBatch.locator("summary").click();
   assert.equal(await smallBatch.locator(".activity-truncated").isVisible(), false);

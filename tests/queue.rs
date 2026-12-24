@@ -147,3 +147,64 @@ fn worker_accepts_twenty_clients_after_a_fifty_file_batch() {
         );
     }
 }
+
+#[test]
+fn files_of_a_worker_that_was_killed_are_listed_and_run_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = format!("crash-{}", std::process::id());
+    let command = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_fliqw"));
+        cmd.current_dir(dir.path())
+            .env("APPDATA", dir.path())
+            .env("LOCALAPPDATA", dir.path())
+            .env("FLIQ_TEST_SESSION", &session)
+            .stdout(std::process::Stdio::null())
+            .args(args);
+        cmd
+    };
+    for name in ["lost.webp", "next.webp"] {
+        fs::copy("tests/fixtures/sample.webp", dir.path().join(name)).unwrap();
+    }
+    let activity = dir.path().join("fliQ/activity");
+    let list = || -> Option<std::path::PathBuf> {
+        fs::read_dir(&activity).ok()?.flatten().find_map(|file| {
+            let name = file.file_name().to_string_lossy().into_owned();
+            name.starts_with("queue-").then(|| file.path())
+        })
+    };
+    // Classic Explorer sends each PDF on its own, so the worker waits a second
+    // for more. That leaves time to stop it before it does anything.
+    let mut worker = command(&["combine-pdf", "lost.webp"]).spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !list().is_some_and(|path| fs::read(path).is_ok_and(|bytes| !bytes.is_empty())) {
+        assert!(
+            Instant::now() < deadline,
+            "the request was not written down"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    worker.kill().unwrap();
+    worker.wait().unwrap();
+    assert!(!dir.path().join("lost.pdf").exists());
+
+    assert!(command(&["convert", "next.webp", "--to", "png"])
+        .status()
+        .unwrap()
+        .success());
+    let history = || -> serde_json::Value {
+        serde_json::from_slice(&fs::read(activity.join("history.json")).unwrap()).unwrap()
+    };
+    let saved = history();
+    assert_eq!(saved.as_array().unwrap().len(), 2);
+    let lost = &saved[1];
+    assert_eq!(lost["entries"][0]["name"], "lost.webp");
+    assert_eq!(lost["entries"][0]["status"], "interrupted");
+    // Nothing ran on its own, and a worker that ended normally left no list.
+    assert!(!dir.path().join("lost.pdf").exists());
+    assert!(list().is_none());
+
+    let batch = lost["id"].as_str().unwrap();
+    assert!(command(&["retry", batch]).status().unwrap().success());
+    assert!(dir.path().join("lost.pdf").exists());
+    assert_eq!(history()[0]["entries"][0]["status"], "completed");
+}

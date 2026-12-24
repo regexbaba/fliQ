@@ -11,6 +11,7 @@ fn run(dir: &Path, args: &[&str], success: bool) -> String {
     let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
         .current_dir(dir)
         .env("APPDATA", dir)
+        .env("FLIQ_TEST_SESSION", "cli")
         .env("LOCALAPPDATA", dir)
         .args(args)
         .output()

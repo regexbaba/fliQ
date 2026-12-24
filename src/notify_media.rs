@@ -1,4 +1,4 @@
-use super::{progress_data, toast, xml_escape, APP_ID};
+use super::{notifier, progress_data, toast, xml_escape};
 use crate::{
     error::{Code, FliqError, Result},
     i18n::Translator,
@@ -15,8 +15,7 @@ use windows::{
     core::{IInspectable, Interface, Result as WinResult, HSTRING},
     Foundation::TypedEventHandler,
     UI::Notifications::{
-        NotificationSetting, NotificationUpdateResult, ToastActivatedEventArgs, ToastNotification,
-        ToastNotificationManager, ToastNotifier,
+        NotificationUpdateResult, ToastActivatedEventArgs, ToastNotification, ToastNotifier,
     },
 };
 
@@ -41,13 +40,7 @@ impl Dialog {
         item: ToastNotification,
         chosen: impl Fn(String) + Send + Sync + 'static,
     ) -> WinResult<Self> {
-        let notifier = ToastNotificationManager::CreateToastNotifierWithId(&APP_ID.into())?;
-        if notifier.Setting()? != NotificationSetting::Enabled {
-            return Err(windows::core::Error::new(
-                windows::core::HRESULT(0x80004005u32 as i32),
-                "Notifications disabled",
-            ));
-        }
+        let notifier = notifier()?;
         let token = item.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(
             move |_, arg| {
                 if let Some(arg) = arg.as_ref() {
@@ -114,10 +107,10 @@ pub(crate) struct MediaProgress {
     percent: usize,
 }
 
-fn progress_item(name: &str, text: &Translator) -> WinResult<ToastNotification> {
+fn progress_item(name: &str, status: &str, text: &Translator) -> WinResult<ToastNotification> {
     static ID: AtomicU32 = AtomicU32::new(0);
     let name = xml_escape(name);
-    let status = xml_escape(&text.text("notify-converting"));
+    let status = xml_escape(&text.text(status));
     let cancel = xml_escape(&text.text("notify-cancel"));
     let xml = format!(
         r#"<toast><visual><binding template="ToastGeneric"><text>fliQ</text><text>{name}</text><progress status="{status}" value="{{fraction}}" valueStringOverride="{{count}}"/></binding></visual><actions><action content="{cancel}" arguments="cancel"/></actions><audio silent="true"/></toast>"#
@@ -132,10 +125,21 @@ fn progress_item(name: &str, text: &Translator) -> WinResult<ToastNotification> 
 }
 impl MediaProgress {
     pub(crate) fn new(name: &str, enabled: bool) -> Self {
+        Self::with(name, "notify-converting", enabled)
+    }
+
+    /// The first video or PDF from Explorer downloads its tool. Without this,
+    /// nothing would happen on the screen until the download ends.
+    pub(crate) fn download(id: &str, text: &Translator) -> Self {
+        let name = text.text(&format!("tool-{id}-name"));
+        Self::with(&name, "notify-downloading", true)
+    }
+
+    fn with(name: &str, status: &str, enabled: bool) -> Self {
         let dialog = if enabled {
-            progress_item(name, &Translator::current())
+            progress_item(name, status, &Translator::current())
                 .and_then(Dialog::show)
-                .map_err(|e| log::report(&format!("Video progress unavailable: {e}")))
+                .map_err(|e| log::report(&format!("Progress unavailable: {e}")))
                 .ok()
         } else {
             None
@@ -163,6 +167,17 @@ impl MediaProgress {
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "shows a real notification for a moment"]
+    fn windows_shows_and_updates_the_download() {
+        let mut shown = MediaProgress::download("ffmpeg", &Translator::new("tr"));
+        let (dialog, _) = shown.dialog.as_ref().expect("notifications are on");
+        std::thread::sleep(Duration::from_secs(1));
+        dialog.update(40, 100).unwrap();
+        shown.update(80);
+        assert!(!shown.cancelled());
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    #[test]
     fn buttons_and_escaped_filename() -> WinResult<()> {
         for (locale, download, cancel) in [("en", "Download", "Cancel"), ("tr", "İndir", "İptal")]
         {
@@ -171,9 +186,10 @@ mod tests {
             let prompt = prompt.to_string_lossy();
             // The answer is read from the argument, so it stays the same.
             assert!(prompt.contains(download) && prompt.contains("arguments=\"download\""));
-            let item = progress_item("A & B.mp4", &text)?;
+            let item = progress_item("A & B.mp4", "notify-downloading", &text)?;
             let xml = item.Content()?.GetXml()?.to_string_lossy();
             assert!(xml.contains(cancel) && xml.contains("A &amp; B"));
+            assert!(xml.contains(&text.text("notify-downloading")));
         }
         Ok(())
     }

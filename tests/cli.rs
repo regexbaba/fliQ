@@ -16,6 +16,7 @@ fn long_unicode_path_with_read_only_input() {
     fs::set_permissions(&input, read_only).unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
         .env("APPDATA", dir.path())
+        .env("FLIQ_TEST_SESSION", "cli")
         .arg("convert")
         .arg(&input)
         .args(["--to", "png"])
@@ -79,6 +80,7 @@ fn mixed_batch_continues_in_order() {
     let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
         .current_dir(dir.path())
         .env("APPDATA", dir.path())
+        .env("FLIQ_TEST_SESSION", "cli")
         .args([
             "convert",
             "bad.txt",
@@ -156,6 +158,7 @@ fn mixed_raster_batch_keeps_good_outputs_after_a_decode_failure() {
         let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
             .current_dir(root)
             .env("APPDATA", root)
+            .env("FLIQ_TEST_SESSION", "cli")
             .env("XDG_CONFIG_HOME", root)
             .args([
                 "convert",
@@ -206,6 +209,7 @@ fn every_failure_carries_the_code_of_its_cause() {
         let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
             .current_dir(dir)
             .env("APPDATA", dir)
+            .env("FLIQ_TEST_SESSION", "cli")
             .env("LOCALAPPDATA", dir)
             .args(args)
             .output()
@@ -295,6 +299,7 @@ fn results_and_warnings_follow_the_language() {
         let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
             .current_dir(dir)
             .env("APPDATA", dir)
+            .env("FLIQ_TEST_SESSION", "cli")
             .env("LOCALAPPDATA", dir)
             .args(args)
             .output()
@@ -320,6 +325,7 @@ fn a_file_open_elsewhere_is_reported_as_in_use() {
         .unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
         .env("APPDATA", tmp.path())
+        .env("FLIQ_TEST_SESSION", "cli")
         .env("LOCALAPPDATA", tmp.path())
         .args(["convert", "--to", "webp"])
         .arg(&path)

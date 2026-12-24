@@ -235,9 +235,35 @@ pub(super) fn profile(path: &Path, opts: &ImageOptions) -> Result<PathBuf> {
         webp_lossless: false,
         ..Default::default()
     };
-    crate::output::write_variant_with(path, to, &format!("-{}", p.id), |file| {
+    crate::output::write_variant_with(path, to, &format!("-{}", suffix(p)), |file| {
         super::image::encode(image, profile.as_deref(), to, &options, file)
     })
+}
+
+/// What a profile adds to the file name. The ID of a custom profile means
+/// nothing to anyone, so its name is used, without characters that Windows or a
+/// command line would trip over.
+fn suffix(profile: &crate::profiles::Profile) -> String {
+    if !profile.id.starts_with("custom-") {
+        return profile.id.clone();
+    }
+    let allowed = |c: char| match c {
+        '_' | '.' | '+' => true,
+        // Invisible characters, which could also reverse the text around them.
+        '\u{2000}'..='\u{206f}' => false,
+        _ if c.is_ascii() => c.is_ascii_alphanumeric(),
+        _ => !c.is_whitespace() && !c.is_control(),
+    };
+    let words: Vec<_> = profile
+        .name
+        .split(|c| !allowed(c))
+        .map(|word| word.trim_end_matches('.'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.is_empty() {
+        return profile.id.clone();
+    }
+    words.join("-")
 }
 
 pub(super) fn transform(path: &Path, opts: &ImageOptions, limit: bool) -> Result<PathBuf> {

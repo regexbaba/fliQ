@@ -24,8 +24,10 @@ use tauri_winrt_notification::Toast;
 use windows::{
     core::{Result as WinResult, HSTRING},
     Data::Xml::Dom::XmlDocument,
+    Win32::Foundation::{ERROR_NOT_FOUND, E_FAIL},
     UI::Notifications::{
         NotificationData, NotificationSetting, ToastNotification, ToastNotificationManager,
+        ToastNotifier,
     },
 };
 
@@ -190,17 +192,29 @@ fn action_toast(
     ))
 }
 
+/// Ready to show, unless the user turned notifications off.
+fn notifier() -> windows::core::Result<ToastNotifier> {
+    let refuse = |reason: &str| Err(windows::core::Error::new(E_FAIL, reason));
+    if env::var_os("FLIQ_TEST_SESSION").is_some() {
+        return refuse("Tests show no notifications");
+    }
+    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&APP_ID.into())?;
+    match notifier.Setting() {
+        Ok(NotificationSetting::Enabled) => Ok(notifier),
+        Ok(_) => refuse("Windows notifications are disabled"),
+        // Windows has no setting for an app before its first notification.
+        Err(e) if e.code() == ERROR_NOT_FOUND.to_hresult() => Ok(notifier),
+        Err(e) => Err(e),
+    }
+}
+
 fn summary(
     message: &str,
     output: Option<&Path>,
     details: bool,
     text: &Translator,
 ) -> std::result::Result<(), String> {
-    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&APP_ID.into())
-        .map_err(|e| e.to_string())?;
-    if notifier.Setting().map_err(|e| e.to_string())? != NotificationSetting::Enabled {
-        return Err("Windows notifications are disabled".into());
-    }
+    let notifier = notifier().map_err(|e| e.to_string())?;
     let mut actions = Vec::new();
     if details && settings_program().is_some() {
         actions.push(("notify-details", DETAILS_URI));
@@ -251,6 +265,7 @@ pub(crate) struct Batch {
     combined: usize,
     missing: std::collections::BTreeSet<(&'static str, &'static str)>,
     failed: usize,
+    cancelled: usize,
     codes: Vec<Code>,
     remuxed: usize,
     stills: usize,
@@ -337,6 +352,10 @@ impl Batch {
         });
         self.done += 1;
         match result {
+            Err(e @ FliqError::Cancelled) => {
+                self.cancelled += 1;
+                log::report(&format!("✗ {}: {}", task.file.display(), e.report()));
+            }
             Err(e) => {
                 if let FliqError::MissingTool(name, url) = e.root() {
                     self.missing.insert((*name, *url));
@@ -406,7 +425,7 @@ impl Batch {
 
     fn counts(&self, text: &Translator) -> String {
         let number = |key, count: usize| text.fill(key, &[("count", count.into())]);
-        let succeeded = self.done - self.failed - self.skipped;
+        let succeeded = self.done - self.failed - self.cancelled - self.skipped;
         let mut count = succeeded;
         let mut format = String::new();
         let kind = match self.first.as_ref().map(|entry| entry.2) {
@@ -433,7 +452,7 @@ impl Batch {
             None => "processed",
         };
         let args = [("kind", kind.into()), ("format", format.into())];
-        if self.failed == 0 && self.skipped == 0 {
+        if self.failed + self.cancelled + self.skipped == 0 {
             let files = number("notify-files", count);
             return format!("{files} {}", text.fill("notify-work", &args));
         }
@@ -444,6 +463,9 @@ impl Batch {
         }
         if self.failed > 0 {
             parts.push(number("notify-failed", self.failed));
+        }
+        if self.cancelled > 0 {
+            parts.push(number("notify-cancelled", self.cancelled));
         }
         if self.skipped > 0 {
             let skipped = number("notify-skipped", self.skipped);
@@ -529,7 +551,7 @@ impl Batch {
         if let Err(e) = summary(
             &message,
             self.first.as_ref().map(|(_, path, _)| path.as_path()),
-            self.failed + self.stills + self.partial > 0 || self.reasons.len() > 1,
+            self.failed + self.cancelled + self.stills + self.partial > 0 || self.reasons.len() > 1,
             &self.text,
         ) {
             let message = self.message_in(&Translator::default());
@@ -650,6 +672,25 @@ mod tests {
         assert_eq!(batch.message(), "2 files converted to PNG");
         batch.failed = 1;
         assert_eq!(batch.message(), "1 file converted, 1 failed");
+    }
+
+    #[test]
+    fn cancelled_files_are_not_counted_as_failed() {
+        let mut batch = Batch::new(3, false, "tr");
+        let task = Task {
+            group: vec![],
+            file: "input.webp".into(),
+            to: Operation::Convert(crate::formats::Format::Png),
+            opts: Default::default(),
+        };
+        batch.record(0, &task, Ok(done("first.png")));
+        batch.record(1, &task, Err(FliqError::Cancelled));
+        assert_eq!(batch.message(), "1 dosya dönüştürüldü, 1 iptal edildi");
+        batch.record(2, &task, Err(FliqError::EmptyFile));
+        assert_eq!(
+            batch.message_in(&Translator::new("en")),
+            "1 file converted, 1 failed, 1 cancelled. The file is empty (FQ-203)"
+        );
     }
 
     #[test]

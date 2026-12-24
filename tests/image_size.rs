@@ -9,6 +9,7 @@ fn run(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_fliq"))
         .current_dir(dir)
         .env("APPDATA", dir)
+        .env("FLIQ_TEST_SESSION", "cli")
         .env("LOCALAPPDATA", dir)
         .args(args)
         .output()
@@ -197,12 +198,24 @@ quality=100
             .status
             .success());
     }
-    let result = run(root, &["profile", "--id", "custom-abc", "photo.png"]);
-    assert!(result.status.success(), "{result:?}");
-    assert_eq!(
-        image::image_dimensions(root.join("photo-custom-abc.png")).unwrap(),
-        (160, 100)
-    );
+    // The result carries the name of the profile, or its ID if nothing is left.
+    for (name, suffix) in [
+        ("Özel & küçük", "Özel-küçük"),
+        (r"..\\Blog: 1.5x?.", "Blog-1.5x"),
+        ("%*?", "custom-abc"),
+    ] {
+        fs::write(
+            root.join("fliQ/config.toml"),
+            config.replace("Özel & küçük", name),
+        )
+        .unwrap();
+        let result = run(root, &["profile", "--id", "custom-abc", "photo.png"]);
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(
+            image::image_dimensions(root.join(format!("photo-{suffix}.png"))).unwrap(),
+            (160, 100)
+        );
+    }
 }
 
 #[test]

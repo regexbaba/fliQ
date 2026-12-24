@@ -132,6 +132,7 @@ fn resize_preserves_16_bit_png_and_profile() {
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_fliq"))
         .current_dir(dir.path())
         .env("APPDATA", dir.path())
+        .env("FLIQ_TEST_SESSION", "cli")
         .env("LOCALAPPDATA", dir.path())
         .args(["resize", "--size", "50%", "input.png"])
         .status()

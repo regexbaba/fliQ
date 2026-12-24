@@ -12,6 +12,7 @@ fn run_fliq(dir: &Path, args: &[&str]) {
     let output = Command::new(env!("CARGO_BIN_EXE_fliq"))
         .current_dir(dir)
         .env("APPDATA", dir)
+        .env("FLIQ_TEST_SESSION", "cli")
         .env("LOCALAPPDATA", dir)
         .env("HOME", dir)
         .env("XDG_DATA_HOME", dir)
@@ -80,6 +81,7 @@ fn usage_tracks_content_and_excludes_skips_failures_actions_and_opt_out() {
     let failure = Command::new(env!("CARGO_BIN_EXE_fliq"))
         .current_dir(dir)
         .env("APPDATA", dir)
+        .env("FLIQ_TEST_SESSION", "cli")
         .args(["convert", "absent.webp", "--to", "png"])
         .output()
         .unwrap();

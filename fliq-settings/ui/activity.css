@@ -162,6 +162,7 @@
   color: var(--warn);
 }
 
+.activity-badge[data-status="cancelled"],
 .activity-badge[data-status="skipped"],
 .activity-badge[data-status="undone"] {
   color: var(--text-muted);

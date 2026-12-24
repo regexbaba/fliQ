@@ -1,9 +1,12 @@
 //! Bounded, local history for Windows Explorer batches. Only files witnessed
 //! at atomic publication are eligible for a non-destructive undo.
+mod journal;
+pub(crate) use journal::Journal;
+
 use crate::{
     config::{self, Config},
-    convert::{Action, Operation, RunOutput},
-    error::Result,
+    convert::{Operation, RunOutput},
+    error::{FliqError, Result},
     i18n::{Translator, SUPPORTED_LOCALES},
     queue::{Job, Task},
 };
@@ -23,7 +26,8 @@ use windows::Win32::{
     Storage::FileSystem::{
         FileRenameInfo, GetFileInformationByHandle, SetFileInformationByHandle,
         BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_RENAME_INFO, FILE_SHARE_READ,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_RENAME_INFO, FILE_SHARE_DELETE,
+        FILE_SHARE_READ,
     },
 };
 
@@ -31,6 +35,8 @@ const KEEP: usize = 20;
 pub(crate) const DETAILS: usize = 100;
 /// Failures past the first files are listed too, since those need attention.
 const FAILURES: usize = 500;
+/// A retry sends at most this many files in one request, which has a size limit.
+const CHUNK: usize = 500;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct Stamp {
@@ -98,10 +104,12 @@ pub(crate) fn published(path: &Path, file: &File) {
 }
 
 impl Published {
+    /// Nobody can change the content while the returned file is open. Windows
+    /// can still move it, which the Recycle Bin needs.
     fn verified(&self) -> io::Result<File> {
         let file = File::options()
             .access_mode(FILE_GENERIC_READ.0 | DELETE.0)
-            .share_mode(FILE_SHARE_READ.0)
+            .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
             .open(&self.path)?;
         if stamp(&file)? != self.stamp {
@@ -110,6 +118,7 @@ impl Published {
         Ok(file)
     }
 
+    /// The name for a file on a drive without a Recycle Bin.
     fn undo_path(&self) -> PathBuf {
         let mut dest = self.path.clone().into_os_string();
         dest.push(".fliq-undo");
@@ -169,13 +178,13 @@ struct Entry {
     #[serde(default)]
     sizes: Option<(u64, u64)>,
     published: Option<Published>,
-    /// A [`Retry`] for a failure. Kept as plain JSON so that an operation from
+    /// A [`Retry`] for a file without a result. Kept as plain JSON so that an operation from
     /// another version cannot make the whole history unreadable.
     #[serde(default)]
     retry: Option<serde_json::Value>,
 }
 
-/// What a failed entry needs to run again with the current settings.
+/// What an unfinished entry needs to run again with the current settings.
 #[derive(Serialize, Deserialize, PartialEq)]
 struct Retry {
     files: Vec<PathBuf>,
@@ -184,17 +193,31 @@ struct Retry {
 }
 
 impl Retry {
-    fn describe(task: &Task) -> Option<serde_json::Value> {
+    fn of(task: &Task) -> Self {
         let files = if task.group.is_empty() {
             vec![task.file.clone()]
         } else {
             task.group.clone()
         };
-        let retry = Self {
+        Self {
             files,
             to: task.to,
             profile: task.opts.profile.as_ref().map(|p| p.id.clone()),
-        };
+        }
+    }
+
+    /// All files together make one result.
+    fn grouped(&self) -> bool {
+        self.to.groups()
+    }
+
+    /// Whether both can be one request.
+    fn joins(&self, other: &Self) -> bool {
+        !self.grouped() && self.to == other.to && self.profile == other.profile
+    }
+
+    fn describe(task: &Task) -> Option<serde_json::Value> {
+        let retry = Self::of(task);
         // Keep the history small. A larger group has to be selected again.
         (retry.files.len() <= DETAILS)
             .then(|| serde_json::to_value(retry).ok())
@@ -223,6 +246,8 @@ struct Batch {
     total: usize,
     done: usize,
     failed: usize,
+    #[serde(default)]
+    cancelled: usize,
     skipped: usize,
     #[serde(default)]
     stills: usize,
@@ -252,7 +277,15 @@ impl Batch {
         if self.status(dir) == "running" {
             return 0;
         }
-        self.entries.iter().filter(|e| e.retry.is_some()).count()
+        let files = |retry: &serde_json::Value| match Retry::deserialize(retry) {
+            Ok(retry) if !retry.grouped() => retry.files.len().max(1),
+            _ => 1,
+        };
+        self.entries
+            .iter()
+            .filter_map(|e| e.retry.as_ref())
+            .map(files)
+            .sum()
     }
 
     fn status(&self, dir: &Path) -> &'static str {
@@ -262,6 +295,19 @@ impl Batch {
             "running"
         } else {
             "interrupted"
+        }
+    }
+}
+
+fn trim(dir: &Path, batches: &mut Vec<Batch>) {
+    let mut excess = batches.len().saturating_sub(KEEP);
+    for i in (0..batches.len()).rev() {
+        if excess == 0 {
+            break;
+        }
+        if batches[i].status(dir) != "running" {
+            batches.remove(i);
+            excess -= 1;
         }
     }
 }
@@ -323,6 +369,7 @@ impl Recorder {
             total,
             done: 0,
             failed: 0,
+            cancelled: 0,
             skipped: 0,
             stills: 0,
             partial: 0,
@@ -338,6 +385,10 @@ impl Recorder {
         Ok(recorder)
     }
 
+    pub(crate) fn id(&self) -> String {
+        self.batch.id.clone()
+    }
+
     fn save(&self) -> io::Result<()> {
         update(&self.dir, |batches| {
             if let Some(batch) = batches.iter_mut().find(|b| b.id == self.batch.id) {
@@ -346,16 +397,7 @@ impl Recorder {
                 batches.insert(0, self.batch.clone());
             }
             // Active batches may temporarily exceed KEEP. Trim on completion too.
-            let mut excess = batches.len().saturating_sub(KEEP);
-            for i in (0..batches.len()).rev() {
-                if excess == 0 {
-                    break;
-                }
-                if batches[i].status(&self.dir) != "running" {
-                    batches.remove(i);
-                    excess -= 1;
-                }
-            }
+            trim(&self.dir, batches);
             Ok(())
         })
     }
@@ -375,6 +417,12 @@ impl Recorder {
         };
         let mut reasons = BTreeMap::new();
         let (status, detail, published) = match result {
+            // The user stopped it, so nothing went wrong.
+            Err(e @ FliqError::Cancelled) => {
+                batch.cancelled += 1;
+                reasons = messages(&|locale| e.message(locale));
+                ("cancelled", e.message("en"), None)
+            }
             Err(e) => {
                 batch.failed += 1;
                 reasons = messages(&|locale| e.message(locale));
@@ -394,10 +442,14 @@ impl Recorder {
         let (stills, partial) = result
             .as_ref()
             .map_or((0, 0), |out| (out.stills, out.partial));
-        let code = result.as_ref().err().map(|e| e.code().to_string());
+        let code = result
+            .as_ref()
+            .err()
+            .filter(|_| status == "failed")
+            .map(|e| e.code().to_string());
         batch.stills += stills;
         batch.partial += partial;
-        if index < DETAILS || (result.is_err() && batch.failed <= FAILURES) {
+        if index < DETAILS || (result.is_err() && batch.failed + batch.cancelled <= FAILURES) {
             batch.entries.push(Entry {
                 id: index.to_string(),
                 name: filename(&task.file),
@@ -450,6 +502,9 @@ fn read_batches(dir: &Path) -> io::Result<Vec<Batch>> {
 /// Return presentation data only. Never accept a filesystem path from the UI.
 pub fn list() -> io::Result<serde_json::Value> {
     let dir = root()?;
+    if let Err(e) = journal::recover(&dir) {
+        crate::log::report(&format!("Activity: {e}"));
+    }
     let batches = read_batches(&dir)?;
     Ok(serde_json::Value::Array(batches.into_iter().map(|b| {
         let status = b.status(&dir);
@@ -460,7 +515,7 @@ pub fn list() -> io::Result<serde_json::Value> {
             "canUndo": status != "running" && e.published.is_some()
         })).collect();
         serde_json::json!({"id": b.id, "started": b.started, "total": b.total, "done": b.done, "shown": b.entries.len(),
-            "failed": b.failed, "skipped": b.skipped, "stills": b.stills, "partial": b.partial, "status": status, "retry": b.retries(&dir), "entries": entries})
+            "failed": b.failed, "cancelled": b.cancelled, "skipped": b.skipped, "stills": b.stills, "partial": b.partial, "status": status, "retry": b.retries(&dir), "entries": entries})
     }).collect()))
 }
 
@@ -556,19 +611,27 @@ fn take_failed_in(dir: &Path, batch_id: &str, config: &Config) -> io::Result<(Ve
     // One request per operation, except that each PDF group stays its own.
     let mut merged: Vec<Retry> = Vec::new();
     for retry in claimed {
-        let grouped = matches!(
-            retry.to,
-            Operation::Action(Action::Combine | Action::MergePdf)
-        );
-        match merged
-            .iter_mut()
-            .find(|m| !grouped && m.to == retry.to && m.profile == retry.profile)
-        {
+        match merged.iter_mut().find(|m| m.joins(&retry)) {
             Some(same) => same.files.extend(retry.files),
             None => merged.push(retry),
         }
     }
-    let jobs = merged.into_iter().filter_map(|r| r.job(config)).collect();
+    let split = |job: Job| -> Vec<Job> {
+        if job.to.groups() || job.files.len() <= CHUNK {
+            return vec![job];
+        }
+        let part = |files: &[PathBuf]| Job {
+            files: files.to_vec(),
+            to: job.to,
+            opts: job.opts.clone(),
+        };
+        job.files.chunks(CHUNK).map(part).collect()
+    };
+    let jobs = merged
+        .into_iter()
+        .filter_map(|r| r.job(config))
+        .flat_map(split)
+        .collect();
     Ok((jobs, claim))
 }
 
@@ -601,10 +664,17 @@ pub fn retry(batch_id: &str) -> Result<()> {
 }
 
 pub fn undo(batch_id: &str, entry_id: &str) -> io::Result<()> {
-    undo_in(&root()?, batch_id, entry_id)
+    undo_in(&root()?, batch_id, entry_id, |path| {
+        crate::recycle::recycle(path).map(drop)
+    })
 }
 
-fn undo_in(dir: &Path, batch_id: &str, entry_id: &str) -> io::Result<()> {
+fn undo_in(
+    dir: &Path,
+    batch_id: &str,
+    entry_id: &str,
+    recycle: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     // Verification may read a large video. Do it outside the history lock,
     // then recheck that the receipt was not cleared in the meantime.
     let receipt = find_entry(&mut read_batches(dir)?, dir, batch_id, entry_id)?
@@ -612,28 +682,43 @@ fn undo_in(dir: &Path, batch_id: &str, entry_id: &str) -> io::Result<()> {
         .take()
         .ok_or(io::ErrorKind::NotFound)?;
     let file = receipt.verified()?;
-    let dest = receipt.undo_path();
-    let mut moved = false;
-    let result = update(dir, |batches| {
+    // Write the history first. When that fails, for example on a full disk, the
+    // file has not moved and both still agree.
+    let before = update(dir, |batches| {
         let entry = find_entry(batches, dir, batch_id, entry_id)?;
-        if entry.published.take().as_ref() != Some(&receipt) {
+        if entry.published.as_ref() != Some(&receipt) {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        Published::rename(&file, &dest)?;
-        moved = true;
-        entry.detail = filename(&dest);
+        let before = entry.clone();
+        entry.published = None;
         entry.status = "undone".into();
-        entry.output = Some(dest.clone());
-        Ok(())
-    });
-    if result.is_err() && moved {
-        // The history still lists the result, for example because the disk is
-        // full. Give it its name back so that both agree.
-        if let Err(e) = Published::rename(&file, &receipt.path) {
-            crate::log::report(&format!("Activity: {e}"));
+        entry.output = None;
+        Ok(before)
+    })?;
+    let Err(reason) = recycle(&receipt.path) else {
+        return Ok(());
+    };
+    // Some drives have no Recycle Bin. Never delete the file there.
+    crate::log::report(&format!("Recycle Bin: {reason}"));
+    let dest = receipt.undo_path();
+    let renamed = Published::rename(&file, &dest);
+    update(dir, |batches| {
+        let entry = batches
+            .iter_mut()
+            .find(|b| b.id == batch_id)
+            .and_then(|b| b.entries.iter_mut().find(|e| e.id == entry_id));
+        match (entry, &renamed) {
+            (Some(entry), Ok(())) => {
+                entry.detail = filename(&dest);
+                entry.output = Some(dest.clone());
+            }
+            (Some(entry), Err(_)) => *entry = before,
+            // The history was cleared meanwhile.
+            (None, _) => {}
         }
-    }
-    result
+        Ok(())
+    })?;
+    renamed
 }
 
 fn location(dir: &Path, batch_id: &str, entry_id: &str, output: bool) -> io::Result<PathBuf> {
@@ -654,6 +739,7 @@ pub fn show(batch_id: &str, entry_id: &str, output: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::convert::Action;
     use std::io::Write;
 
     impl Published {
@@ -695,14 +781,13 @@ mod tests {
         assert_eq!(fs::read(input.with_extension("png")).unwrap(), b"existing");
     }
 
-    #[test]
-    fn a_failed_history_write_gives_the_result_its_name_back() {
-        let tmp = tempfile::tempdir().unwrap();
-        let receipt = output(&tmp.path().join("photo.jpg"));
-        let dir = tmp.path().join("activity");
+    /// A finished batch with one result that can be undone.
+    fn finished(tmp: &Path) -> (Published, PathBuf, String) {
+        let receipt = output(&tmp.join("photo.jpg"));
+        let dir = tmp.join("activity");
         let mut job = Recorder::new(dir.clone(), 1).unwrap();
         let task = Task {
-            file: tmp.path().join("photo.jpg"),
+            file: tmp.join("photo.jpg"),
             group: Vec::new(),
             to: Operation::Convert(crate::formats::Format::Png),
             opts: Default::default(),
@@ -716,9 +801,56 @@ mod tests {
             sizes: None,
         });
         job.record(0, &task, &done, Some(receipt.clone()));
-        let batch = job.batch.id.clone();
-        drop(job);
-        let entry = read_batches(&dir).unwrap()[0].entries[0].id.clone();
+        (receipt, dir, job.id())
+    }
+
+    #[test]
+    fn undo_uses_the_recycle_bin() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (receipt, dir, batch) = finished(tmp.path());
+        let mut place = None;
+        undo_in(&dir, &batch, "0", |path| {
+            place = Some(crate::recycle::recycle(path)?);
+            Ok(())
+        })
+        .unwrap();
+        let place = place.expect("the temporary drive has a Recycle Bin");
+        assert!(!receipt.path.exists() && !receipt.undo_path().exists());
+        assert_eq!(fs::read(&place).unwrap(), b"generated");
+        crate::recycle::forget(&place);
+        let entry = &read_batches(&dir).unwrap()[0].entries[0];
+        assert_eq!((entry.status.as_str(), &entry.output), ("undone", &None));
+        assert!(undo_in(&dir, &batch, "0", |_| panic!("undone twice")).is_err());
+    }
+
+    #[test]
+    fn undo_renames_where_there_is_no_recycle_bin() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (receipt, dir, batch) = finished(tmp.path());
+        let none = |_: &Path| Err(io::Error::other("no bin"));
+        // A name that is taken leaves both the file and the history alone.
+        let backup = receipt.undo_path();
+        fs::write(&backup, b"keep").unwrap();
+        assert!(undo_in(&dir, &batch, "0", none).is_err());
+        assert_eq!(fs::read(&receipt.path).unwrap(), b"generated");
+        assert_eq!(fs::read(&backup).unwrap(), b"keep");
+        assert_eq!(
+            read_batches(&dir).unwrap()[0].entries[0].status,
+            "completed"
+        );
+        fs::remove_file(&backup).unwrap();
+        undo_in(&dir, &batch, "0", none).unwrap();
+        assert!(!receipt.path.exists());
+        assert_eq!(fs::read(&backup).unwrap(), b"generated");
+        let entry = &read_batches(&dir).unwrap()[0].entries[0];
+        assert_eq!(entry.output.as_ref(), Some(&backup));
+        assert_eq!(entry.detail, "photo.png.fliq-undo");
+    }
+
+    #[test]
+    fn a_failed_history_write_leaves_the_result_in_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (receipt, dir, batch) = finished(tmp.path());
         let history = dir.join("history.json");
         let lock = |on| {
             let mut access = history.metadata().unwrap().permissions();
@@ -726,11 +858,35 @@ mod tests {
             fs::set_permissions(&history, access).unwrap();
         };
         lock(true);
-        assert!(undo_in(&dir, &batch, &entry).is_err());
-        assert!(receipt.path.exists() && !receipt.undo_path().exists());
+        assert!(undo_in(&dir, &batch, "0", |_| panic!("moved too early")).is_err());
+        assert!(receipt.path.exists());
         lock(false);
-        undo_in(&dir, &batch, &entry).unwrap();
-        assert!(!receipt.path.exists() && receipt.undo_path().exists());
+    }
+
+    #[test]
+    fn cancelled_files_are_not_failures_and_can_run_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut job = Recorder::new(dir.to_owned(), 2).unwrap();
+        for (index, error) in [FliqError::Cancelled, FliqError::EmptyFile]
+            .into_iter()
+            .enumerate()
+        {
+            let task = Task {
+                file: dir.join(format!("{index}.webp")),
+                group: Vec::new(),
+                to: Operation::Convert(crate::formats::Format::Png),
+                opts: Default::default(),
+            };
+            job.record(index, &task, &Err(error), None);
+        }
+        drop(job);
+        let batch = &read_batches(dir).unwrap()[0];
+        assert_eq!((batch.failed, batch.cancelled), (1, 1));
+        assert_eq!(batch.entries[0].status, "cancelled");
+        assert_eq!(batch.entries[0].code, None);
+        assert_eq!(batch.entries[1].status, "failed");
+        assert_eq!(batch.retries(dir), 2);
     }
 
     #[test]

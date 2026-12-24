@@ -17,6 +17,7 @@ fn deep_folder(root: &Path) -> PathBuf {
 fn convert(root: &Path, file: &Path, target: &str) {
     let output = Command::new(env!("CARGO_BIN_EXE_fliq"))
         .env("APPDATA", root)
+        .env("FLIQ_TEST_SESSION", "cli")
         .current_dir(root)
         .arg("convert")
         .arg(file)

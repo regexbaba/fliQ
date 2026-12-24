@@ -134,6 +134,8 @@ begin
     begin
       DeleteFile(Activity + '\history.json');
       DeleteFile(Activity + '\activity.lock');
+      { Unfinished requests of a worker that was closed. }
+      DelTree(Activity + '\queue-*', False, True, False);
       RemoveDir(Activity);
     end;
   if PlainDirectory(LocalDir) and PlainDirectory(Logs) then

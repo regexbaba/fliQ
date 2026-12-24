@@ -8,6 +8,7 @@ fn run(dir: &Path, args: &[&str]) {
     let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
         .current_dir(dir)
         .env("APPDATA", dir)
+        .env("FLIQ_TEST_SESSION", "cli")
         .args(args)
         .output()
         .unwrap();
@@ -145,6 +146,7 @@ fn tiff_loop_and_bad_later_strip_publish_nothing() {
             let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
                 .current_dir(dir)
                 .env("APPDATA", dir)
+                .env("FLIQ_TEST_SESSION", "cli")
                 .args(["convert", "bad.tif", "--to", ext])
                 .output()
                 .unwrap();
@@ -235,6 +237,7 @@ fn pdfium_tampered_cache_is_rejected() {
         .current_dir(&work)
         .env("LOCALAPPDATA", tmp.path())
         .env("APPDATA", tmp.path())
+        .env("FLIQ_TEST_SESSION", "cli")
         .args(["convert", "doc.pdf", "--to", "png"])
         .output()
         .unwrap();
@@ -271,6 +274,7 @@ fn isolated(dir: &Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_fliq"))
         .current_dir(dir)
         .env("APPDATA", dir)
+        .env("FLIQ_TEST_SESSION", "cli")
         .env("LOCALAPPDATA", dir)
         .env("ProgramFiles", dir)
         .env("ProgramFiles(x86)", dir)
@@ -522,6 +526,7 @@ fn failed_later_page_does_not_publish_partial_pdf() {
     let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
         .current_dir(dir)
         .env("APPDATA", dir)
+        .env("FLIQ_TEST_SESSION", "cli")
         .args(["combine-pdf", "a.png", "z.svg"])
         .output()
         .unwrap();

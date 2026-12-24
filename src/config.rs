@@ -137,7 +137,7 @@ impl Config {
             log::report("warning: roaming configuration directory unavailable, using defaults");
             return Self::default();
         };
-        Self::load_from(&path, log::report)
+        Self::load_with(&path, system_language(), log::report)
     }
 
     /// Whether a change from `other` alters the Explorer menu.
@@ -153,9 +153,14 @@ impl Config {
         parts(self) == parts(other)
     }
 
-    pub fn load_from(path: &Path, mut warn: impl FnMut(&str)) -> Self {
+    pub fn load_from(path: &Path, warn: impl FnMut(&str)) -> Self {
+        Self::load_with(path, "en", warn)
+    }
+
+    /// `language` applies only when this creates the file.
+    fn load_with(path: &Path, language: &str, mut warn: impl FnMut(&str)) -> Self {
         let mut config = Self::default();
-        let data = match read_or_create(path) {
+        let data = match read_or_create(path, language) {
             Ok(data) => data,
             Err(err) => {
                 warn(&format!(
@@ -313,14 +318,40 @@ fn read_formats(
     result
 }
 
-fn read_or_create(path: &Path) -> io::Result<String> {
+/// The language for a new installation. Tests always start in English.
+fn system_language() -> &'static str {
+    #[cfg(windows)]
+    if std::env::var_os("FLIQ_TEST_SESSION").is_none() {
+        // SAFETY: no arguments and no memory to release.
+        return language_of(unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() });
+    }
+    "en"
+}
+
+/// The low ten bits of a Windows language identifier name the language, the
+/// others its region.
+#[cfg(windows)]
+fn language_of(id: u16) -> &'static str {
+    const TURKISH: u16 = 0x1f;
+    if id & 0x3ff == TURKISH {
+        "tr"
+    } else {
+        "en"
+    }
+}
+
+fn read_or_create(path: &Path, language: &str) -> io::Result<String> {
     match fs::read_to_string(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         other => return other,
     }
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(parent)?;
-    let defaults = toml::to_string(&Config::default()).map_err(io::Error::other)?;
+    let defaults = Config {
+        language: language.into(),
+        ..Config::default()
+    };
+    let defaults = toml::to_string(&defaults).map_err(io::Error::other)?;
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
     temp.write_all(defaults.as_bytes())?;
     match temp.persist_noclobber(path) {
@@ -379,6 +410,22 @@ mod tests {
         assert!(data.contains("performance_mode = \"balanced\""));
         assert_eq!(data.lines().count(), 15);
         assert_eq!(Config::default().threads(4), 4);
+    }
+    #[test]
+    fn the_windows_language_applies_only_to_a_new_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let load = |language| Config::load_with(&path, language, |s| panic!("{s}")).language;
+        assert_eq!(load("tr"), "tr");
+        // The saved choice stays, whatever Windows uses later.
+        assert_eq!(load("en"), "tr");
+        // A file from an earlier version keeps the earlier default.
+        fs::write(&path, "jpeg_quality = 80").unwrap();
+        assert_eq!(load("tr"), "en");
+        #[cfg(windows)]
+        for (id, language) in [(0x041f, "tr"), (0x0409, "en"), (0x0407, "en"), (0, "en")] {
+            assert_eq!(language_of(id), language);
+        }
     }
     #[test]
     fn partial_ignores_unknown_and_caps_threads() {

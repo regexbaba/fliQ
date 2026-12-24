@@ -7,18 +7,25 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 ### Added
 
 - Settings → Right-click menu lists every action, such as Resize, Remove location & metadata, Combine into PDF and the image profiles. Uncheck the ones you never use, and they leave the menu of every file type. All of them stay on until you change something, and the commands keep working.
+- Files that were running or waiting when fliQ was closed, or when Windows shut down, are no longer lost. The Operation center lists them as interrupted, and one click runs them again.
+- The first video, audio or PDF conversion from the menu shows the progress of its one-time tool download, with a button to cancel it.
 
 ### Changed
 
 - Screenshots, logos and charts converted to WebP are saved without any quality loss when that makes the smaller file, which it usually does. Text stays sharp. Photos are converted as before.
 - An SVG that links to a picture outside the file is refused with the new code FQ-308. Before, the result silently lacked that picture.
+- Undo moves the created file to the Recycle Bin instead of leaving a `.fliq-undo` file in the folder. Only drives without a Recycle Bin, such as network drives, still use that name.
+- New installations start in Turkish when Windows is in Turkish. Existing settings stay as they are.
+- Files made with your own image profile carry its name, such as `photo-Blog-cover.webp`, instead of a random ID.
 
 ### Fixed
 
 - Spreadsheets saved as CSV quote every text that contains a comma, semicolon or tab, so a column of names such as `Smith, John` stays one column when the file is read again.
 - A damaged history file no longer stops fliQ from recording operations. It is kept as `history.damaged.json` and a new history starts.
-- Undo gives the result its name back when the history cannot be saved, for example on a full disk.
+- Undo leaves the result in place when the history cannot be saved, for example on a full disk.
 - Retrying failed files keeps the ones that cannot run now, such as those of a deleted image profile, in the list.
+- Files you cancel are counted as cancelled instead of failed, in the notification and in the Operation center.
+- Notifications work right after installation. Windows reports no notification setting for an app before its first notification, which fliQ took for turned off, so neither results nor the question before a tool download appeared.
 
 ## [0.3.0-beta.5] - 2026-12-24
 

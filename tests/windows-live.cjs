@@ -135,6 +135,28 @@ test("WebView2 rejects damaged PDFium without overwriting it and refreshes after
   });
 });
 
+// Undo uses the real Recycle Bin. Return the content it holds for this path
+// and remove exactly that entry again.
+function takeFromRecycleBin(path) {
+  const root = join(path.slice(0, 3), "$Recycle.Bin");
+  for (const user of fs.readdirSync(root)) {
+    let names;
+    try { names = fs.readdirSync(join(root, user)); } catch { continue; }
+    for (const name of names.filter(name => name.startsWith("$I"))) {
+      const record = join(root, user, name);
+      let info;
+      try { info = fs.readFileSync(record); } catch { continue; }
+      if (!info.includes(Buffer.from(path + "\0", "utf16le"))) continue;
+      const file = join(root, user, "$R" + name.slice(2));
+      const bytes = fs.readFileSync(file);
+      fs.rmSync(file);
+      fs.rmSync(record);
+      return bytes;
+    }
+  }
+  return null;
+}
+
 test("WebView2 tracks Explorer results and only undoes unchanged outputs", async t => {
   const opts = profile(t);
   const input = join(opts.cwd, "örnek.webp");
@@ -164,9 +186,10 @@ test("WebView2 tracks Explorer results and only undoes unchanged outputs", async
     assert.deepEqual(fs.readFileSync(output), bytes);
     await entry.locator(".activity-undo").click();
     await entry.locator(".activity-confirm").click();
-    await entry.locator(".activity-detail").filter({ hasText: ".fliq-undo" }).waitFor();
+    await entry.locator('.activity-badge[data-status="undone"]').waitFor();
     assert.equal(fs.existsSync(output), false);
-    assert.deepEqual(fs.readFileSync(output + ".fliq-undo"), bytes);
+    assert.equal(fs.existsSync(output + ".fliq-undo"), false);
+    assert.deepEqual(takeFromRecycleBin(fs.realpathSync.native(opts.cwd) + "\\örnek.png"), bytes);
     const other = batch.locator(".activity-entry").filter({ hasText: "ikinci.webp" });
     await other.locator(".activity-undo").click();
     await other.locator(".activity-confirm").click();
@@ -176,7 +199,6 @@ test("WebView2 tracks Explorer results and only undoes unchanged outputs", async
     await page.locator(".activity-empty").waitFor();
     assert.deepEqual(fs.readFileSync(input), original);
     assert.deepEqual(fs.readFileSync(second), original);
-    assert.deepEqual(fs.readFileSync(output + ".fliq-undo"), bytes);
     assert.deepEqual(fs.readFileSync(skipped), fs.readFileSync(join(fixtures, "sample.png")));
   });
 });
@@ -253,7 +275,7 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
   const row = (page, fmt) => page.locator('[data-target="' + fmt + '"]');
   await settings(opts, async (page, app) => {
     const original = fs.readFileSync(config, "utf8");
-    // A new installation starts in English and dark, whatever Windows uses.
+    // A test session starts in English, whatever Windows uses. Dark is the default.
     await windowTitle(app, "fliQ Settings");
     const dark = () => page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches);
     assert.equal(await dark(), true);
@@ -344,7 +366,7 @@ test("WebView2 saves and reloads a Turkish draft without registering Explorer", 
   execFileSync(join(bin, "fliqw.exe"), ["shell-batch"], {
     ...opts, input: JSON.stringify(["profile", "--id", id, source]), timeout: 30000
   });
-  checkImage(join(opts.cwd, "düğün fotoğrafı-" + id + ".webp"), "webp");
+  checkImage(join(opts.cwd, "düğün fotoğrafı-Özel-Küçük.webp"), "webp");
 });
 
 const formats = {
