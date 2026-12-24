@@ -1176,11 +1176,10 @@ mod tests {
     fn malformed_missing_and_unsupported_inputs_do_not_panic() {
         let dir = tempfile::tempdir().unwrap();
 
-        // Invalid UTF-8 CSV: fails on non-Windows; on Windows falls back to CP_ACP.
-        #[cfg(not(windows))]
-        {
+        // Half a UTF-16 character, and binary data. No system reads these as text.
+        for bytes in [&b"\xff\xfea\0b"[..], b"a,\xff\0"] {
             let bad_csv = dir.path().join("bad.csv");
-            fs::write(&bad_csv, [0xff, 0xfe, 0x00, 0x80]).unwrap();
+            fs::write(&bad_csv, bytes).unwrap();
             assert!(matches!(
                 convert(&bad_csv, Format::Csv, Format::Xlsx),
                 Err(FliqError::Document(_))
