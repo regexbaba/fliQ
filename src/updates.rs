@@ -382,11 +382,11 @@ mod tests {
 
     #[test]
     fn next_beta_is_offered_only_to_older_prerelease_installations() {
-        let next = "0.3.0-beta.4";
-        let feed = || vec![release(next), release("0.3.0-beta.3")];
-        let first = Version::parse("0.3.0-beta.3").unwrap();
+        let next = "0.3.0-beta.5";
+        let feed = || vec![release(next), release("0.3.0-beta.4")];
+        let first = Version::parse("0.3.0-beta.4").unwrap();
         assert_eq!(candidate(&first, feed()).unwrap().0.to_string(), next);
-        for current in ["0.1.0", next, "0.3.0-beta.5", "0.3.0"] {
+        for current in ["0.1.0", next, "0.3.0-beta.6", "0.3.0"] {
             assert!(candidate(&Version::parse(current).unwrap(), feed()).is_none());
         }
     }

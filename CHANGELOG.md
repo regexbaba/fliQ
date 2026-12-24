@@ -4,6 +4,12 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+## [0.3.0-beta.5] - 2026-12-24
+
+This Windows x64 beta turns a single picture into a PDF from the menu, does more with HEIC photos, and shows how much smaller a file became. It keeps every page of scanned TIFF files, keeps photos upright when their metadata is removed, and works with CSV files the way Excel does in your region.
+
+Install manually or extract the portable ZIP. This build is unsigned. SmartScreen may warn about the publisher. Check the download against SHA256SUMS.txt before running it. On Windows 11, press Shift+F10 for the classic menu.
+
 ### Added
 
 - JPEG, PNG, WebP, GIF, BMP, TIFF and HEIC pictures have Convert to PDF in the menu, so a single photo or scan becomes a PDF in one step. Combine into PDF stays for several pictures. With four profiles of your own, the classic menu for WebP leaves the entry out, because Windows shows 16 entries at most.
