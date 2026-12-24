@@ -1214,6 +1214,69 @@ test("customized users keep order and hidden targets while new targets appear at
   assert.deepEqual(saved.formats.heic, ["jpg"]);
 });
 
+test("unused actions can leave the right-click menu", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const open = async (platform, hidden) => {
+    const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+    page.setDefaultTimeout(5000);
+    await page.addInitScript(({ defaults, platform, hidden }) => {
+      window.writes = [];
+      window.__TAURI__ = { core: { invoke: async (command, args) => {
+        if (command === "get_state") {
+          return { defaults, config: { language: "en", hidden_actions: hidden }, platform };
+        }
+        if (command === "activity_list" || command === "dependency_status") return [];
+        if (command === "update_state") return { current: "0.3.0", automatic: false };
+        if (command === "report_details") return { version: "0.3.0", windows: "Windows 11" };
+        if (command === "save_config") {
+          window.writes.push(args.config);
+          return { config: args.config, menu: "updated" };
+        }
+        throw new Error(command);
+      } } };
+    }, { defaults: map, platform, hidden });
+    await page.goto(UI_URL + "#menu");
+    await page.locator("#action-compress").waitFor();
+    return page;
+  };
+
+  const page = await open("windows", undefined);
+  const boxes = () => page.locator("#action-groups input").evaluateAll(all => all.map(box => box.id.slice(7)));
+  const offered = [...new Set(Object.values(map).flatMap(entry => entry.actions))];
+  assert.deepEqual((await boxes()).sort(), [...offered, "profile"].sort());
+  assert.equal(await page.locator("#action-groups input:not(:checked)").count(), 0);
+  assert.deepEqual(await page.locator("#action-groups legend").allTextContents(), ["Images", "Video", "Documents"]);
+
+  const chips = () => page.locator("#selected-ext-actions .action-chip").allTextContents();
+  await page.locator('.ext-item[data-ext="jpg"]').click();
+  assert.deepEqual(await chips(), ["compress", "resize", "fit-size", "strip", "combine"]);
+  await page.locator("#action-strip").press("Space");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "action-strip");
+  assert.deepEqual(await chips(), ["compress", "resize", "fit-size", "combine"]);
+  // Taking a change back leaves nothing to save.
+  await page.locator("#action-strip").check();
+  assert.equal(await page.locator("#save-btn").isDisabled(), true);
+
+  await page.locator("#action-profile").uncheck();
+  await page.locator('.action-toggle:has(#action-merge-pdf)').click();
+  await page.locator("#save-btn").click();
+  await page.locator("#save-btn:disabled").waitFor();
+  const saved = await page.evaluate(() => window.writes.at(-1));
+  assert.deepEqual(saved.hidden_actions, ["profile", "merge-pdf"]);
+  assert.deepEqual(saved.formats, {});
+  assert.equal(await page.locator("#action-profile").isChecked(), false);
+
+  // Other systems never list the profiles, but a saved choice stays.
+  const linux = await open("linux", ["profile", "strip"]);
+  assert.equal(await linux.locator("#action-profile").count(), 0);
+  assert.equal(await linux.locator("#action-strip").isChecked(), false);
+  await linux.locator("#action-strip").check();
+  await linux.locator("#save-btn").click();
+  await linux.locator("#save-btn:disabled").waitFor();
+  assert.deepEqual(await linux.evaluate(() => window.writes.at(-1).hidden_actions), ["profile"]);
+});
+
 test("bottom bar hides on Operations and Tools when clean while keeping the live region", async t => {
   const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
   t.after(() => browser.close());

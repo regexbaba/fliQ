@@ -4,6 +4,22 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Added
+
+- Settings → Right-click menu lists every action, such as Resize, Remove location & metadata, Combine into PDF and the image profiles. Uncheck the ones you never use, and they leave the menu of every file type. All of them stay on until you change something, and the commands keep working.
+
+### Changed
+
+- Screenshots, logos and charts converted to WebP are saved without any quality loss when that makes the smaller file, which it usually does. Text stays sharp. Photos are converted as before.
+- An SVG that links to a picture outside the file is refused with the new code FQ-308. Before, the result silently lacked that picture.
+
+### Fixed
+
+- Spreadsheets saved as CSV quote every text that contains a comma, semicolon or tab, so a column of names such as `Smith, John` stays one column when the file is read again.
+- A damaged history file no longer stops fliQ from recording operations. It is kept as `history.damaged.json` and a new history starts.
+- Undo gives the result its name back when the history cannot be saved, for example on a full disk.
+- Retrying failed files keeps the ones that cannot run now, such as those of a deleted image profile, in the list.
+
 ## [0.3.0-beta.5] - 2026-12-24
 
 This Windows x64 beta turns a single picture into a PDF from the menu, does more with HEIC photos, and shows how much smaller a file became. It keeps every page of scanned TIFF files, keeps photos upright when their metadata is removed, and works with CSV files the way Excel does in your region.

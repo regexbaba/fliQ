@@ -84,7 +84,7 @@ fn entries(
     });
     for (index, (name, label, command)) in formats.chain(actions).enumerate() {
         let key = format!(r"{base}\shell\{:02}_{name}", index + 1);
-        if index == menu.targets.len() {
+        if index == menu.targets.len() && index > 0 {
             values.push((key.clone(), "CommandFlags", Dword(0x20)));
         }
         values.push((key.clone(), "MUIVerb", Text(label)));
@@ -94,20 +94,14 @@ fn entries(
     values
 }
 
-fn profile_entries(
-    ext: &str,
-    menu: &Menu,
-    exe: &str,
-    locale: &str,
-    profiles: &[crate::profiles::Profile],
-) -> Vec<Entry> {
+fn profile_entries(ext: &str, menu: &Menu, exe: &str, locale: &str, config: &Config) -> Vec<Entry> {
     use Value::{Dword, Text};
     let mut values = Vec::new();
-    if menu.actions.contains(&crate::convert::Action::Resize) {
-        for (i, p) in crate::profiles::all(profiles).enumerate() {
+    if super::shows_profiles(ext, config) {
+        for (i, p) in crate::profiles::all(&config.profiles).enumerate() {
             let index = menu.targets.len() + menu.actions.len() + 1 + i;
             let key = format!(r"{}\shell\{index:02}_profile_{}", root(ext), p.id);
-            if i == 0 {
+            if i == 0 && index > 1 {
                 values.push((key.clone(), "CommandFlags", Dword(0x20)));
             }
             values.push((
@@ -265,6 +259,14 @@ pub(super) fn registered() -> bool {
 }
 
 fn registered_in(hkcu: &RegKey, exe: &str) -> bool {
+    // Registration always writes the protocol, even when the user hid
+    // everything and no file type has a menu left.
+    let protocol = hkcu
+        .open_subkey(format!(r"{PROTOCOL}\shell\open\command"))
+        .and_then(|key| key.get_value::<String, _>(""));
+    if protocol.is_ok_and(|command| command == protocol_command(exe)) {
+        return true;
+    }
     load(EMBEDDED).is_ok_and(|menu| {
         menu.keys().any(|ext| {
             hkcu.open_subkey(root(ext))
@@ -285,7 +287,10 @@ fn register_in(
     for (ext, entry) in menu {
         // Rewrite from scratch so disabled or reordered targets leave no stale verbs.
         remove(hkcu, &root(ext), None)?;
-        if entry.targets.is_empty() && entry.actions.is_empty() {
+        if entry.targets.is_empty()
+            && entry.actions.is_empty()
+            && !super::shows_profiles(ext, config)
+        {
             continue;
         }
         for (key, name, value) in entries(ext, entry, exe, translator, config)
@@ -295,7 +300,7 @@ fn register_in(
                 entry,
                 exe,
                 translator.locale(),
-                &config.profiles,
+                config,
             ))
         {
             let key = hkcu.create_subkey(key)?.0;
@@ -391,6 +396,81 @@ mod tests {
     }
 
     #[test]
+    fn hidden_actions_leave_the_registry_and_a_menu_can_disappear() {
+        use crate::convert::Action;
+        let dir = tempfile::tempdir().unwrap();
+        let hive = RegKey::load_app_key(dir.path().join("hidden.dat"), true).unwrap();
+        let exe = r"C:\Test App\fliqw.exe";
+        let verbs = |ext: &str| -> Vec<String> {
+            hive.open_subkey(format!(r"{}\shell", root(ext)))
+                .map(|key| key.enum_keys().map(|name| name.unwrap()).collect())
+                .unwrap_or_default()
+        };
+        let install = |config: &Config| {
+            let menu = crate::shell::effective_menu(config, &Default::default()).unwrap();
+            register_in(&hive, exe, &menu, &en(), config).unwrap()
+        };
+        let all = install(&Config::default());
+        assert_eq!(verbs("jpg").len(), 12);
+
+        let mut config = Config {
+            hidden_actions: vec![Action::Resize, Action::Strip, Action::Combine],
+            ..Config::default()
+        };
+        config.formats.insert("jpg".into(), vec!["png".into()]);
+        config.formats.insert("gif".into(), vec![]);
+        assert_eq!(install(&config), all - 1);
+        assert_eq!(
+            verbs("jpg"),
+            [
+                "01_png",
+                "02_compress",
+                "03_fit-size",
+                "04_profile_web",
+                "05_profile_email",
+                "06_profile_social"
+            ]
+        );
+        assert!(hive.open_subkey(root("gif")).is_err());
+
+        // Profiles stay even when they are all that is left.
+        config.formats.insert("heic".into(), vec![]);
+        config.hidden_actions.push(Action::FitSize);
+        install(&config);
+        assert_eq!(verbs("heic").len(), 3);
+        config.hidden_actions.push(Action::Profile);
+        install(&config);
+        assert!(hive.open_subkey(root("heic")).is_err());
+        assert_eq!(verbs("jpg"), ["01_png", "02_compress"]);
+
+        // With nothing left the menu is still installed, so it can come back.
+        for ext in load(EMBEDDED).unwrap().keys() {
+            config.formats.insert(ext.clone(), vec![]);
+        }
+        config.hidden_actions = vec![
+            Action::Compress,
+            Action::Resize,
+            Action::FitSize,
+            Action::Profile,
+            Action::Strip,
+            Action::Extract,
+            Action::Combine,
+            Action::CompressVideo,
+            Action::FitVideo,
+            Action::MergePdf,
+            Action::SplitPdf,
+            Action::ExtractPages,
+        ];
+        assert_eq!(install(&config), 0);
+        assert!(registered_in(&hive, exe));
+        config.hidden_actions.clear();
+        assert!(install(&config) > 0);
+        unregister_in(&hive, exe).unwrap();
+        assert!(hive.open_subkey(root("jpg")).is_err());
+        assert!(!registered_in(&hive, exe));
+    }
+
+    #[test]
     fn private_hive_refresh_does_not_create_or_take_over_menus() {
         let dir = tempfile::tempdir().unwrap();
         let hive = RegKey::load_app_key(dir.path().join("test.dat"), true).unwrap();
@@ -468,13 +548,13 @@ mod tests {
     fn classic_profile_commands_quote_paths_and_exclude_labels() {
         let menus = load(EMBEDDED).unwrap();
         let exe = r"C:\Test App\fliqw.exe";
-        let entries = profile_entries("jpeg", &menus["jpeg"], exe, "tr", &[]);
+        let entries = profile_entries("jpeg", &menus["jpeg"], exe, "tr", &Config::default());
         assert!(entries
             .iter()
             .any(|(_, _, v)| matches!(v,Value::Text(t) if t=="Profil · E-posta")));
         assert!(entries.iter().any(|(_,_,v)|matches!(v,Value::Text(t) if t==r#""C:\Test App\fliqw.exe" profile --id web "%1""#)));
         for ext in ["heic", "heif"] {
-            let heic_profiles = profile_entries(ext, &menus[ext], exe, "en", &[]);
+            let heic_profiles = profile_entries(ext, &menus[ext], exe, "en", &Config::default());
             assert!(heic_profiles.iter().any(
                 |(path, name, _)| path.ends_with(r"\08_profile_web") && *name == "CommandFlags"
             ));
@@ -493,7 +573,7 @@ mod tests {
                 .iter()
                 .any(|(path, _, _)| path.contains("_compress") || path.contains("_strip")));
         }
-        assert!(profile_entries("gif", &menus["gif"], exe, "en", &[]).is_empty());
+        assert!(profile_entries("gif", &menus["gif"], exe, "en", &Config::default()).is_empty());
     }
 
     #[test]

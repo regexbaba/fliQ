@@ -84,6 +84,13 @@ fn sanitize_config(mut config: Config, defaults: &BTreeMap<String, Menu>) -> Con
         }
     }
     config.formats = clean_formats;
+    let mut hidden = Vec::new();
+    for action in config.hidden_actions {
+        if !hidden.contains(&action) {
+            hidden.push(action);
+        }
+    }
+    config.hidden_actions = hidden;
     config
 }
 
@@ -442,6 +449,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fliq::convert::Action;
 
     #[test]
     fn preview_uses_fluent_without_saving_a_config() {
@@ -492,6 +500,7 @@ mod tests {
             language: "tr-TR".into(),
             theme: Default::default(),
             adaptive_ordering: false,
+            hidden_actions: vec![Action::Strip, Action::Combine, Action::Strip],
             formats,
         };
 
@@ -502,6 +511,7 @@ mod tests {
         assert_eq!(clean.target_kb, 1);
         assert_eq!(clean.compress_jpeg_quality, 100);
         assert_eq!(clean.language, "tr");
+        assert_eq!(clean.hidden_actions, [Action::Strip, Action::Combine]);
         assert!(!clean.formats.contains_key("webp"));
         assert!(!clean.formats.contains_key("unknown"));
         assert_eq!(clean.formats["png"], vec!["ico", "jpg"]);

@@ -45,6 +45,7 @@ codes! {
     ProfileInvalid = 305,
     SvgInvalid = 306,
     HeicFailed = 307,
+    SvgLinked = 308,
     // Documents
     PdfDamaged = 401,
     PdfLocked = 402,

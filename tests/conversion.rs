@@ -88,8 +88,24 @@ fn webp_modes() {
     let dir = tempfile::tempdir().unwrap();
     let input = fixture(dir.path(), Png);
     let mut opts = ImageOptions::default();
-    let lossy = fs::read(convert(&input, Webp, &opts).unwrap()).unwrap();
-    assert!(lossy.windows(4).any(|b| b == b"VP8 "));
+    let mode = |input: &Path| {
+        let bytes = fs::read(convert(input, Webp, &ImageOptions::default()).unwrap()).unwrap();
+        bytes[12..].windows(4).find_map(|b| match b {
+            b"VP8 " => Some("lossy"),
+            b"VP8L" => Some("lossless"),
+            _ => None,
+        })
+    };
+    // The fixture is a flat drawing. A grainy picture follows the setting.
+    assert_eq!(mode(&input), Some("lossless"));
+    let grainy = dir.path().join("grainy.png");
+    image::RgbImage::from_fn(300, 200, |x, y| {
+        let grain = (x * 7919 + y * 104_729) % 31;
+        image::Rgb([(x / 2 + grain) as u8, (y + grain) as u8, 90 + grain as u8])
+    })
+    .save(&grainy)
+    .unwrap();
+    assert_eq!(mode(&grainy), Some("lossy"));
     opts.webp_lossless = true;
     let lossless = convert(&input, Webp, &opts).unwrap();
     assert_eq!(

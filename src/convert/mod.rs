@@ -34,7 +34,10 @@ pub enum Action {
     #[serde(rename = "fit-size")]
     FitSize,
     Strip,
+    // The command names work in config.toml as well.
+    #[serde(alias = "extract-audio")]
     Extract,
+    #[serde(alias = "combine-pdf")]
     Combine,
 }
 
@@ -174,9 +177,9 @@ impl Operation {
         // Decoded copies: the picture with a rotated or converted second one
         // and encoder buffers. Resampling also keeps floating point rows.
         let _reservation = match self {
-            Self::Convert(
-                Format::Jpeg | Format::Png | Format::Webp | Format::Bmp | Format::Tiff,
-            )
+            // Lossless WebP keeps several working copies.
+            Self::Convert(Format::Webp) => Reservation::image(path, 6),
+            Self::Convert(Format::Jpeg | Format::Png | Format::Bmp | Format::Tiff)
             | Self::Action(Action::Compress) => Reservation::image(path, 3),
             Self::Action(Action::Profile | Action::Resize | Action::FitSize) => {
                 Reservation::image(path, 8)

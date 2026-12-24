@@ -110,10 +110,15 @@ impl Published {
         Ok(file)
     }
 
-    fn rename(&self, file: File) -> io::Result<PathBuf> {
+    fn undo_path(&self) -> PathBuf {
         let mut dest = self.path.clone().into_os_string();
         dest.push(".fliq-undo");
-        let name: Vec<u16> = dest.encode_wide().collect();
+        dest.into()
+    }
+
+    /// Rename the verified file itself, whatever its path points to by now.
+    fn rename(file: &File, dest: &Path) -> io::Result<()> {
+        let name: Vec<u16> = dest.as_os_str().encode_wide().collect();
         let size = size_of::<FILE_RENAME_INFO>() + name.len() * 2;
         // A zeroed, aligned variable-length FILE_RENAME_INFO. Keep
         // ReplaceIfExists false and rename the same handle that was verified.
@@ -135,7 +140,7 @@ impl Published {
                 size as u32,
             )?;
         }
-        Ok(dest.into())
+        Ok(())
     }
 }
 
@@ -271,7 +276,15 @@ fn update<T>(dir: &Path, change: impl FnOnce(&mut Vec<Batch>) -> io::Result<T>) 
         .open(dir.join("activity.lock"))?;
     lock.lock()?;
     let path = dir.join("history.json");
-    let mut batches = read_batches(dir)?;
+    let mut batches = match read_batches(dir) {
+        // Unreadable text would block every later batch. Keep a copy, start over.
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+            crate::log::report(&format!("Activity: damaged history set aside: {e}"));
+            fs::rename(&path, dir.join("history.damaged.json"))?;
+            Vec::new()
+        }
+        result => result?,
+    };
     let result = change(&mut batches)?;
     config::write_atomic(&path, &serde_json::to_vec(&batches)?)?;
     Ok(result)
@@ -427,7 +440,8 @@ impl Recorder {
 
 fn read_batches(dir: &Path) -> io::Result<Vec<Batch>> {
     match fs::read(dir.join("history.json")) {
-        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(e),
     }
@@ -514,11 +528,21 @@ fn take_failed_in(dir: &Path, batch_id: &str, config: &Config) -> io::Result<(Ve
             .iter_mut()
             .find(|b| b.id == batch_id && b.retries(dir) > 0)
             .ok_or(io::ErrorKind::NotFound)?;
-        Ok(batch
+        // A file whose profile is gone, or whose operation this version does
+        // not know, stays in the list. It can run once that is back.
+        let runnable = |retry: &serde_json::Value| {
+            serde_json::from_value::<Retry>(retry.clone()).is_ok_and(|r| r.job(config).is_some())
+        };
+        let claimed: Vec<_> = batch
             .entries
             .iter_mut()
+            .filter(|e| e.retry.as_ref().is_some_and(runnable))
             .filter_map(|e| Some((e.id.clone(), e.retry.take()?)))
-            .collect::<Vec<_>>())
+            .collect();
+        if claimed.is_empty() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Ok(claimed)
     })?;
     let claim = Claim {
         dir: dir.to_owned(),
@@ -544,10 +568,7 @@ fn take_failed_in(dir: &Path, batch_id: &str, config: &Config) -> io::Result<(Ve
             None => merged.push(retry),
         }
     }
-    let jobs: Vec<_> = merged.into_iter().filter_map(|r| r.job(config)).collect();
-    if jobs.is_empty() {
-        return Err(io::ErrorKind::NotFound.into());
-    }
+    let jobs = merged.into_iter().filter_map(|r| r.job(config)).collect();
     Ok((jobs, claim))
 }
 
@@ -559,7 +580,8 @@ pub fn retry(batch_id: &str) -> Result<()> {
         let batch = batches.iter().find(|b| b.id == batch_id);
         Ok(batch.map_or(0, |b| b.retries(&dir)))
     };
-    if left()? == 0 {
+    let before = left()?;
+    if before == 0 {
         return Err(io::Error::from(io::ErrorKind::NotFound).into());
     }
     let program = crate::shell::registration_program()?;
@@ -567,9 +589,10 @@ pub fn retry(batch_id: &str) -> Result<()> {
         .args(["retry", batch_id])
         .spawn()?;
     let deadline = Instant::now() + Duration::from_secs(5);
-    while left()? > 0 {
+    // Files that cannot run now stay in the list.
+    while left()? >= before {
         // A worker that already ended without taking the files never will.
-        if Instant::now() >= deadline || (worker.try_wait()?.is_some() && left()? > 0) {
+        if Instant::now() >= deadline || (worker.try_wait()?.is_some() && left()? >= before) {
             return Err(io::Error::from(io::ErrorKind::TimedOut).into());
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -578,25 +601,39 @@ pub fn retry(batch_id: &str) -> Result<()> {
 }
 
 pub fn undo(batch_id: &str, entry_id: &str) -> io::Result<()> {
-    let dir = root()?;
+    undo_in(&root()?, batch_id, entry_id)
+}
+
+fn undo_in(dir: &Path, batch_id: &str, entry_id: &str) -> io::Result<()> {
     // Verification may read a large video. Do it outside the history lock,
     // then recheck that the receipt was not cleared in the meantime.
-    let receipt = find_entry(&mut read_batches(&dir)?, &dir, batch_id, entry_id)?
+    let receipt = find_entry(&mut read_batches(dir)?, dir, batch_id, entry_id)?
         .published
         .take()
         .ok_or(io::ErrorKind::NotFound)?;
     let file = receipt.verified()?;
-    update(&dir, |batches| {
-        let entry = find_entry(batches, &dir, batch_id, entry_id)?;
+    let dest = receipt.undo_path();
+    let mut moved = false;
+    let result = update(dir, |batches| {
+        let entry = find_entry(batches, dir, batch_id, entry_id)?;
         if entry.published.take().as_ref() != Some(&receipt) {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        let dest = receipt.rename(file)?;
+        Published::rename(&file, &dest)?;
+        moved = true;
         entry.detail = filename(&dest);
         entry.status = "undone".into();
-        entry.output = Some(dest);
+        entry.output = Some(dest.clone());
         Ok(())
-    })
+    });
+    if result.is_err() && moved {
+        // The history still lists the result, for example because the disk is
+        // full. Give it its name back so that both agree.
+        if let Err(e) = Published::rename(&file, &receipt.path) {
+            crate::log::report(&format!("Activity: {e}"));
+        }
+    }
+    result
 }
 
 fn location(dir: &Path, batch_id: &str, entry_id: &str, output: bool) -> io::Result<PathBuf> {
@@ -621,7 +658,9 @@ mod tests {
 
     impl Published {
         fn undo(&self) -> io::Result<PathBuf> {
-            self.rename(self.verified()?)
+            let dest = self.undo_path();
+            Self::rename(&self.verified()?, &dest)?;
+            Ok(dest)
         }
     }
 
@@ -654,6 +693,58 @@ mod tests {
         assert!(receipt.undo().is_err());
         assert_eq!(fs::read(&input).unwrap(), b"original");
         assert_eq!(fs::read(input.with_extension("png")).unwrap(), b"existing");
+    }
+
+    #[test]
+    fn a_failed_history_write_gives_the_result_its_name_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let receipt = output(&tmp.path().join("photo.jpg"));
+        let dir = tmp.path().join("activity");
+        let mut job = Recorder::new(dir.clone(), 1).unwrap();
+        let task = Task {
+            file: tmp.path().join("photo.jpg"),
+            group: Vec::new(),
+            to: Operation::Convert(crate::formats::Format::Png),
+            opts: Default::default(),
+        };
+        let done = Ok(RunOutput {
+            output: receipt.path.clone(),
+            remux: false,
+            source: None,
+            stills: 0,
+            partial: 0,
+            sizes: None,
+        });
+        job.record(0, &task, &done, Some(receipt.clone()));
+        let batch = job.batch.id.clone();
+        drop(job);
+        let entry = read_batches(&dir).unwrap()[0].entries[0].id.clone();
+        let history = dir.join("history.json");
+        let lock = |on| {
+            let mut access = history.metadata().unwrap().permissions();
+            access.set_readonly(on);
+            fs::set_permissions(&history, access).unwrap();
+        };
+        lock(true);
+        assert!(undo_in(&dir, &batch, &entry).is_err());
+        assert!(receipt.path.exists() && !receipt.undo_path().exists());
+        lock(false);
+        undo_in(&dir, &batch, &entry).unwrap();
+        assert!(!receipt.path.exists() && receipt.undo_path().exists());
+    }
+
+    #[test]
+    fn damaged_history_is_set_aside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::write(dir.join("history.json"), br#"[{"id":"#).unwrap();
+        assert!(read_batches(dir).is_err());
+        drop(Recorder::new(dir.to_owned(), 1).unwrap());
+        assert_eq!(read_batches(dir).unwrap().len(), 1);
+        assert_eq!(
+            fs::read(dir.join("history.damaged.json")).unwrap(),
+            br#"[{"id":"#
+        );
     }
 
     #[test]
@@ -886,7 +977,10 @@ mod tests {
         assert_eq!(jobs[0].opts.jpeg_quality, 41);
         assert_eq!(jobs[2].opts.profile.as_ref().unwrap().id, "web");
         assert!(take_failed_in(dir, &id, &config).is_err());
-        assert_eq!(read_batches(dir).unwrap()[0].failed, 5);
+        let saved = read_batches(dir).unwrap();
+        assert_eq!(saved[0].failed, 5);
+        // The deleted profile and the unknown operation were not used up.
+        assert_eq!(saved[0].retries(dir), 2);
         // Without a worker the same files can be claimed again.
         claim.restore();
         let (again, _claim) = take_failed_in(dir, &id, &config).unwrap();

@@ -16,7 +16,7 @@ use resvg::{tiny_skia, usvg};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 fn svg(input: &Path) -> Result<DynamicImage> {
@@ -31,10 +31,22 @@ fn svg(input: &Path) -> Result<DynamicImage> {
             .clone(),
         ..Default::default()
     };
-    // Embedded data is allowed, arbitrary local files referenced by a drawing are not.
-    opts.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    // Embedded data is allowed, arbitrary local files referenced by a drawing
+    // are not. Report them, since the result would lack those pictures.
+    let linked = Arc::new(Mutex::new(None::<String>));
+    let found = linked.clone();
+    opts.image_href_resolver.resolve_string = Box::new(move |href, _| {
+        if let Ok(mut first) = found.lock() {
+            first.get_or_insert_with(|| href.chars().take(200).collect());
+        }
+        None
+    });
     let tree = usvg::Tree::from_data(&fs::read(input)?, &opts)
         .map_err(|e| FliqError::document(Code::SvgInvalid, e.to_string()))?;
+    if let Some(href) = linked.lock().ok().and_then(|mut first| first.take()) {
+        let text = format!("the drawing links to a picture outside the file: {href}");
+        return Err(FliqError::document(Code::SvgLinked, text));
+    }
     let w = (tree.size().width() * 2.0).ceil() as u32;
     let h = (tree.size().height() * 2.0).ceil() as u32;
     if u64::from(w) * u64::from(h) > 64_000_000 {
@@ -130,6 +142,29 @@ pub(crate) fn convert(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drawing_with_a_linked_picture_is_refused_but_embedded_ones_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = include_bytes!("../../tests/fixtures/sample.png");
+        fs::write(dir.path().join("photo.png"), png).unwrap();
+        let input = dir.path().join("poster.svg");
+        let draw = |href: &str| {
+            let text = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><image href="{href}" width="40" height="40"/></svg>"#
+            );
+            fs::write(&input, text).unwrap();
+            svg(&input)
+        };
+        for href in ["photo.png", "https://example.com/photo.png"] {
+            let error = draw(href).unwrap_err();
+            assert_eq!(error.code(), Code::SvgLinked);
+            assert!(error.to_string().contains(href));
+        }
+        let data = png.iter().map(|b| format!("%{b:02X}")).collect::<String>();
+        let image = draw(&format!("data:image/png,{data}")).unwrap();
+        assert!(image.into_rgba8().pixels().any(|p| p[3] != 0));
+    }
 
     #[test]
     fn names_sort_by_number_like_the_file_manager() {

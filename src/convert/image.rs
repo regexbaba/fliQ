@@ -230,6 +230,51 @@ pub(super) fn encode_webp(image: DynamicImage, lossless: bool, quality: u8) -> R
     picture.encode(quality)
 }
 
+/// Screenshots, logos and charts repeat the pixel to the left most of the time.
+/// Photos rarely do, because of their noise.
+fn is_drawing(image: &DynamicImage) -> bool {
+    let channels = usize::from(image.color().channel_count());
+    let row = image.width() as usize * channels;
+    if !matches!(
+        image,
+        DynamicImage::ImageRgb8(_) | DynamicImage::ImageRgba8(_)
+    ) || row == 0
+    {
+        return false;
+    }
+    let (mut same, mut all) = (0_u64, 0_u64);
+    for line in image.as_bytes().chunks_exact(row).step_by(4) {
+        let next = line.chunks_exact(channels).skip(1);
+        same += line
+            .chunks_exact(channels)
+            .zip(next)
+            .filter(|(a, b)| a == b)
+            .count() as u64;
+        all += u64::from(image.width() - 1);
+    }
+    same * 2 > all
+}
+
+/// Lossy WebP blurs text and is often larger than lossless for screenshots.
+/// Try both for those and keep the smaller file. The limit is above 4K, since
+/// lossless needs several times the memory.
+fn encode_smaller_webp(image: DynamicImage, quality: u8) -> Result<Vec<u8>> {
+    let image = match image {
+        rgb @ DynamicImage::ImageRgb8(_) => rgb,
+        other => DynamicImage::ImageRgba8(other.into_rgba8()),
+    };
+    if u64::from(image.width()) * u64::from(image.height()) > 9_000_000 || !is_drawing(&image) {
+        return encode_webp(image, false, quality);
+    }
+    let lossy = super::webp::Picture::import(&image)?.encode(quality)?;
+    let exact = super::webp::encode_lossless(&image, 75)?;
+    Ok(if exact.len() <= lossy.len() {
+        exact
+    } else {
+        lossy
+    })
+}
+
 // Each output pixel ends before the next unread RGBA pixel. Retain the
 // allocation so a large render does not need a second full RGB buffer.
 fn flatten_on_white(pixels: RgbaImage) -> RgbImage {
@@ -317,10 +362,12 @@ pub(crate) fn encode(
             .encode_image(&rgb)?;
         }
         Format::Webp => {
-            writer.write_all(&icc::webp(
-                encode_webp(image, opts.webp_lossless, opts.webp_quality)?,
-                profile,
-            )?)?;
+            let bytes = if opts.webp_lossless {
+                encode_webp(image, true, opts.webp_quality)?
+            } else {
+                encode_smaller_webp(image, opts.webp_quality)?
+            };
+            writer.write_all(&icc::webp(bytes, profile)?)?;
         }
         Format::Ico => write_icon(image, &mut writer)?,
         Format::Png => {
@@ -453,6 +500,34 @@ mod tests {
                 &*encode_webp(rgba, lossless, 82).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn drawings_become_lossless_webp_only_when_that_is_smaller() {
+        let kind = |bytes: &[u8]| bytes[12..16].to_vec();
+        // Hard-edged shapes on a plain background, as in a screenshot.
+        let drawing = DynamicImage::ImageRgb8(RgbImage::from_fn(400, 300, |x, y| {
+            let ink = (x / 20 + y / 12) % 3 == 0 && y % 12 < 7;
+            image::Rgb(if ink { [20, 30, 200] } else { [250; 3] })
+        }));
+        assert!(is_drawing(&drawing));
+        let bytes = encode_smaller_webp(drawing.clone(), 85).unwrap();
+        assert_eq!(kind(&bytes), b"VP8L");
+        assert_eq!(
+            image::load_from_memory(&bytes).unwrap().into_rgb8(),
+            drawing.clone().into_rgb8()
+        );
+        assert!(bytes.len() < encode_webp(drawing, false, 85).unwrap().len());
+        let mut seed = 7_u32;
+        let photo = DynamicImage::ImageRgb8(RgbImage::from_fn(400, 300, |x, y| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let grain = (seed >> 16) % 24;
+            image::Rgb([(x / 2 + grain) as u8, (y / 2 + grain) as u8, grain as u8])
+        }));
+        assert!(!is_drawing(&photo));
+        assert_eq!(kind(&encode_smaller_webp(photo, 85).unwrap()), b"VP8 ");
+        let dot = DynamicImage::ImageRgb8(RgbImage::new(1, 1));
+        assert!(!is_drawing(&dot));
     }
 
     #[test]

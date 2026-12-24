@@ -1,4 +1,9 @@
-use crate::{convert::image::ImageOptions, error::Result, formats::Format, i18n, log};
+use crate::{
+    convert::{image::ImageOptions, Action},
+    error::Result,
+    formats::Format,
+    i18n, log,
+};
 use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -60,6 +65,10 @@ pub struct Config {
     pub language: String,
     pub theme: Theme,
     pub adaptive_ordering: bool,
+    /// Actions left out of the menu, for every extension. `profile` stands for
+    /// all image profiles. The CLI still runs them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_actions: Vec<Action>,
     /// Enabled conversion targets per source extension, in menu order.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub formats: BTreeMap<String, Vec<String>>,
@@ -86,6 +95,7 @@ impl Default for Config {
             language: "en".into(),
             theme: Theme::default(),
             adaptive_ordering: true,
+            hidden_actions: vec![],
             formats: BTreeMap::new(),
         }
     }
@@ -137,7 +147,7 @@ impl Config {
             (
                 (c.language.clone(), c.adaptive_ordering, c.formats.clone()),
                 (c.resize.clone(), c.pdf_pages.clone(), limits),
-                c.profiles.clone(),
+                (c.profiles.clone(), c.hidden_actions.clone()),
             )
         };
         parts(self) == parts(other)
@@ -209,6 +219,12 @@ impl Config {
                 .any(|l| l.eq_ignore_ascii_case(primary))
         });
         config.language = i18n::normalize_locale(&config.language).to_owned();
+        if let Some(value) = table.remove("hidden_actions") {
+            match value {
+                toml::Value::Array(items) => config.hidden_actions = read_actions(items, &mut warn),
+                _ => warn("warning: invalid hidden_actions in config.toml, using default"),
+            }
+        }
         if let Some(value) = table.remove("formats") {
             match value {
                 toml::Value::Table(formats) => config.formats = read_formats(formats, &mut warn),
@@ -244,6 +260,19 @@ impl Config {
             self.max_threads.min(available)
         }
     }
+}
+
+/// Keep known actions once each, so a file from a newer version still works.
+fn read_actions(items: Vec<toml::Value>, warn: &mut impl FnMut(&str)) -> Vec<Action> {
+    let mut actions = Vec::new();
+    for item in items {
+        match item.try_into::<Action>() {
+            Ok(action) if actions.contains(&action) => {}
+            Ok(action) => actions.push(action),
+            Err(_) => warn("warning: unknown action in config.toml hidden_actions, ignoring"),
+        }
+    }
+    actions
 }
 
 /// Keep valid `extension = ["target", ...]` entries, canonicalized and deduplicated.
@@ -447,6 +476,33 @@ mod tests {
         let cfg = Config::load_from(&path, |s| warnings.push(s.to_owned()));
         assert!(cfg.formats.is_empty());
         assert_eq!(warnings.len(), 1);
+    }
+    #[test]
+    fn hidden_actions_are_validated_and_change_the_menu() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(
+            &path,
+            "hidden_actions = [\"strip\", \"fit-size\", \"strip\", \"later\", 5, \"profile\", \"combine-pdf\"]\n",
+        )
+        .unwrap();
+        let mut warnings = Vec::new();
+        let cfg = Config::load_from(&path, |s| warnings.push(s.to_owned()));
+        let hidden = [
+            Action::Strip,
+            Action::FitSize,
+            Action::Profile,
+            Action::Combine,
+        ];
+        assert_eq!(cfg.hidden_actions, hidden);
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(!cfg.same_menu(&Config::default()));
+        cfg.save_to(&path).unwrap();
+        assert_eq!(Config::load_from(&path, |s| panic!("{s}")), cfg);
+        fs::write(&path, "hidden_actions = \"strip\"").unwrap();
+        let mut warnings = Vec::new();
+        let cfg = Config::load_from(&path, |s| warnings.push(s.to_owned()));
+        assert_eq!((cfg, warnings.len()), (Config::default(), 1));
     }
     #[test]
     fn save_to_roundtrips_atomically() {

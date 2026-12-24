@@ -283,11 +283,16 @@ fn delimiter_here(bytes: &[u8], truncated: bool) -> u8 {
 
 fn detect_delimiter(bytes: &[u8], truncated: bool) -> u8 {
     let sample = &bytes[..bytes.len().min(SAMPLE_BYTES)];
-    // In rows such as "Apple;12,50" every comma belongs to a number.
+    // In rows such as "Apple;12,50" every comma belongs to a number. Commas
+    // inside quotes separate nothing either way.
+    let mut quoted = false;
     let decimal_commas = sample
         .iter()
         .enumerate()
-        .filter(|(_, byte)| **byte == b',')
+        .filter(|(_, byte)| {
+            quoted ^= **byte == b'"';
+            **byte == b',' && !quoted
+        })
         .all(|(at, _)| {
             let digit = |byte: Option<&u8>| byte.is_none_or(u8::is_ascii_digit);
             at > 0 && digit(sample.get(at - 1)) && digit(sample.get(at + 1))
@@ -375,6 +380,16 @@ fn uses_decimal_comma(bytes: &[u8], truncated: bool) -> bool {
     })
 }
 
+/// Quote text with any separator that a reader may guess, not only the one in
+/// use. Otherwise a column of names such as `Smith, John` becomes two columns.
+fn csv_text(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains([',', ';', '\t', '"', '\r', '\n']) {
+        format!("\"{}\"", text.replace('"', "\"\"")).into()
+    } else {
+        text.into()
+    }
+}
+
 fn has_non_ascii(range: &Range<Data>) -> bool {
     range.rows().flatten().any(|cell| match cell {
         Data::String(text) | Data::DateTimeIso(text) | Data::DurationIso(text) => !text.is_ascii(),
@@ -415,17 +430,27 @@ fn xlsx_to_csv_with(input: &Path, semicolons: bool) -> Result<PathBuf> {
             // Write before csv::Writer so the BOM precedes quotes on cell (0, 0).
             file.write_all(b"\xef\xbb\xbf")?;
         }
-        let mut writer = csv::WriterBuilder::new()
-            .delimiter(if semicolons { b';' } else { b',' })
-            .from_writer(file);
+        let mut writer = std::io::BufWriter::new(file);
         for row in range.rows() {
-            writer
-                .write_record(row.iter().map(|cell| match cell {
-                    Data::String(text) => plain_text(text),
-                    Data::Float(value) if semicolons => format_float(*value).replace('.', ","),
-                    other => cell_to_csv_string(other),
-                }))
-                .map_err(csv_write_err)?;
+            for (index, cell) in row.iter().enumerate() {
+                if index > 0 {
+                    writer.write_all(if semicolons { b";" } else { b"," })?;
+                }
+                match cell {
+                    Data::String(text) => {
+                        writer.write_all(csv_text(&plain_text(text)).as_bytes())?;
+                    }
+                    Data::Float(value) if semicolons => {
+                        writer.write_all(format_float(*value).replace('.', ",").as_bytes())?;
+                    }
+                    other => writer.write_all(csv_text(&cell_to_csv_string(other)).as_bytes())?,
+                }
+            }
+            // A lone empty cell would otherwise be a blank line, which readers skip.
+            if matches!(row, [cell] if cell_to_csv_string(cell).is_empty()) {
+                writer.write_all(b"\"\"")?;
+            }
+            writer.write_all(b"\n")?;
         }
         writer.flush()?;
         Ok(())
@@ -820,10 +845,6 @@ fn format_excel_datetime(dt: &ExcelDateTime) -> String {
 
 fn csv_read_err(err: csv::Error) -> FliqError {
     csv_err(err, Code::CsvUnreadable, "read")
-}
-
-fn csv_write_err(err: csv::Error) -> FliqError {
-    csv_err(err, Code::SheetWrite, "write")
 }
 
 fn csv_err(err: csv::Error, code: Code, verb: &str) -> FliqError {
@@ -1458,13 +1479,39 @@ mod tests {
         }
         workbook.save(&input).unwrap();
         for (semicolons, expected) in [
-            (true, "Item;\"a;b\";a,b\n-12,5;1,125;1250\n"),
-            (false, "Item,a;b,\"a,b\"\n-12.5,1.125,1250\n"),
+            (true, "Item;\"a;b\";\"a,b\"\n-12,5;1,125;1250\n"),
+            (false, "Item,\"a;b\",\"a,b\"\n-12.5,1.125,1250\n"),
         ] {
             let csv = xlsx_to_csv_with(&input, semicolons).unwrap();
             assert_eq!(fs::read_to_string(&csv).unwrap(), expected);
             let back = read_first_sheet(&csv_to_xlsx(&csv).unwrap()).unwrap();
             assert_eq!(back, read_first_sheet(&input).unwrap());
+        }
+    }
+
+    #[test]
+    fn punctuation_in_text_does_not_add_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("people.xlsx");
+        for columns in [1, 2] {
+            let mut workbook = Workbook::new();
+            let sheet = workbook.add_worksheet();
+            for (row, text) in ["Smith, John", "Jones; Mary", "Tab\there", "He said \"no\""]
+                .into_iter()
+                .chain(["Smith, John"; 5])
+                .enumerate()
+            {
+                sheet.write_string(row as u32, 0, text).unwrap();
+                if columns == 2 {
+                    sheet.write_number(row as u32, 1, 12.5).unwrap();
+                }
+            }
+            workbook.save(&input).unwrap();
+            for semicolons in [true, false] {
+                let csv = xlsx_to_csv_with(&input, semicolons).unwrap();
+                let back = read_first_sheet(&csv_to_xlsx(&csv).unwrap()).unwrap();
+                assert_eq!(back, read_first_sheet(&input).unwrap());
+            }
         }
     }
 

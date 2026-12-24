@@ -36,6 +36,19 @@ pub struct Menu {
 
 type Aliases = BTreeMap<String, String>;
 
+fn resizable(source: Format) -> bool {
+    matches!(
+        source,
+        Format::Jpeg | Format::Webp | Format::Png | Format::Heic
+    )
+}
+
+/// Whether the Explorer menu of an extension offers the image profiles.
+fn shows_profiles(ext: &str, config: &Config) -> bool {
+    Format::from_extension_str(ext).is_some_and(resizable)
+        && !config.hidden_actions.contains(&Action::Profile)
+}
+
 /// Validate the embedded map, returning canonical entries and their aliases.
 fn parse(json: &str) -> Result<(BTreeMap<String, Menu>, Aliases)> {
     let spec: ConversionMap = serde_json::from_str(json)?;
@@ -67,10 +80,7 @@ fn parse(json: &str) -> Result<(BTreeMap<String, Menu>, Aliases)> {
             Action::Compress | Action::Strip => {
                 !matches!(source, Format::Jpeg | Format::Webp | Format::Png)
             }
-            Action::Resize | Action::FitSize => !matches!(
-                source,
-                Format::Jpeg | Format::Webp | Format::Png | Format::Heic
-            ),
+            Action::Resize | Action::FitSize => !resizable(source),
         }) || entry
             .actions
             .iter()
@@ -121,7 +131,8 @@ pub fn default_menu_with_aliases() -> Result<BTreeMap<String, Menu>> {
     load(EMBEDDED)
 }
 
-/// The menu after the user's enabled targets and local adaptive ordering.
+/// The menu after the user's enabled targets, hidden actions and local adaptive
+/// ordering.
 pub fn effective_menu(config: &Config, usage: &Usage) -> Result<BTreeMap<String, Menu>> {
     let (mut menu, aliases) = parse(EMBEDDED)?;
     for (ext, entry) in &mut menu {
@@ -134,9 +145,12 @@ pub fn effective_menu(config: &Config, usage: &Usage) -> Result<BTreeMap<String,
             }
             entry.targets = targets;
         }
+        entry
+            .actions
+            .retain(|action| !config.hidden_actions.contains(action));
         // The classic Explorer menu shows 16 entries at most. "Combine into PDF"
         // does the same for one picture, so rather that than hide a profile.
-        if cfg!(windows) && entry.actions.contains(&Action::Resize) {
+        if cfg!(windows) && shows_profiles(ext, config) {
             let profiles = crate::profiles::all(&config.profiles).count();
             if entry.targets.len() + entry.actions.len() + profiles > 16 {
                 entry.targets.retain(|target| *target != Format::Pdf);
@@ -638,6 +652,32 @@ mod tests {
             assert_eq!(menu["webp"].targets.contains(&Format::Pdf), count < 4);
             assert!(menu["jpg"].targets.contains(&Format::Pdf));
         }
+    }
+
+    #[test]
+    fn hidden_actions_leave_every_menu_but_not_the_profiles() {
+        let mut config = Config {
+            hidden_actions: vec![Action::Resize, Action::Combine, Action::ExtractPages],
+            ..Config::default()
+        };
+        let menu = effective_menu(&config, &Usage::default()).unwrap();
+        assert_eq!(
+            menu["jpeg"].actions,
+            [Action::Compress, Action::FitSize, Action::Strip]
+        );
+        assert_eq!(menu["heic"].actions, [Action::FitSize]);
+        assert!(menu["gif"].actions.is_empty());
+        assert_eq!(menu["pdf"].actions, [Action::MergePdf, Action::SplitPdf]);
+        assert_eq!(menu["pdf"].targets, [Format::Png, Format::Jpeg]);
+        assert!(shows_profiles("jpeg", &config) && !shows_profiles("gif", &config));
+        // The room left by hidden entries lets WebP keep its PDF target.
+        config.profiles = vec![crate::profiles::all(&[]).next().unwrap(); 4];
+        let menu = effective_menu(&config, &Usage::default()).unwrap();
+        assert!(menu["webp"].targets.contains(&Format::Pdf));
+        config.hidden_actions = vec![Action::Profile];
+        assert!(!shows_profiles("jpeg", &config));
+        let menu = effective_menu(&config, &Usage::default()).unwrap();
+        assert_eq!(menu, load(EMBEDDED).unwrap());
     }
 
     #[test]

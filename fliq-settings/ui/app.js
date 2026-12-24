@@ -159,6 +159,8 @@
     "ui-theme-light": "Light",
     "ui-theme-system": "System",
     "ui-language-hint": "Previews in this window immediately. Click Save to also update the right-click menu.",
+    "ui-section-actions": "Actions in the menu",
+    "ui-actions-hint": "Uncheck the ones you never use. They leave the menu of every file type.",
     "ui-section-formats": "Formats & order",
     "ui-formats-hint": "Choose an extension, pick which targets appear, and drag to reorder.",
     "ui-reset-extension": "Reset to default",
@@ -194,6 +196,7 @@
     "section-media": { view: "conversion", targetId: "section-media" },
     menu: { view: "menu" },
     "view-menu": { view: "menu" },
+    "section-actions": { view: "menu", targetId: "section-actions" },
     "section-formats": { view: "menu", targetId: "section-formats" },
     tools: { view: "tools" },
     "view-tools": { view: "tools" },
@@ -227,6 +230,7 @@
       language: "en",
       theme: "dark",
       adaptive_ordering: false,
+      hidden_actions: [],
       formats: {}
     },
     draftTargetKb: "1 MB",
@@ -495,6 +499,7 @@
       language: normalizeLangCode(state.config.language),
       theme: state.config.theme,
       adaptive_ordering: Boolean(state.config.adaptive_ordering),
+      hidden_actions: [...state.config.hidden_actions].sort(),
       formats: cleanFormats
     });
   }
@@ -710,6 +715,7 @@
       language: state.config.language || "en",
       theme: state.config.theme,
       adaptive_ordering: Boolean(state.config.adaptive_ordering),
+      hidden_actions: [...state.config.hidden_actions],
       formats: cleanFormats
     };
   }
@@ -743,6 +749,7 @@
         performance_mode: normalizePerformanceMode(payload.config.performance_mode ?? state.config.performance_mode),
         theme: THEMES.has(payload.config.theme) ? payload.config.theme : "dark",
         profiles: payload.config.profiles || [],
+        hidden_actions: [...(payload.config.hidden_actions || [])],
         formats: payload.config.formats ? { ...payload.config.formats } : {}
       };
       const lang = normalizeLangCode(state.config.language);
@@ -844,6 +851,59 @@
     }
 
     return groups;
+  }
+
+  function actionLabel(action) {
+    if (action === "profile") return t("ui-profiles");
+    return state.strings["ui-action-" + action] || action;
+  }
+
+  // The catalogue decides which actions exist and in what order.
+  function renderActionGroups() {
+    const container = document.getElementById("action-groups");
+    const focused = focusedSelector();
+    container.textContent = "";
+    const listed = new Set();
+    for (const group of EXTENSION_GROUPS) {
+      const actions = [];
+      const add = (action) => {
+        if (listed.has(action)) return;
+        listed.add(action);
+        actions.push(action);
+      };
+      const offered = group.exts.flatMap((ext) => state.defaults[ext]?.actions || []);
+      offered.forEach(add);
+      // Only Explorer lists the image profiles.
+      if (offered.includes("resize") && state.platform === "windows") add("profile");
+      if (!actions.length) continue;
+
+      const set = document.createElement("fieldset");
+      set.className = "action-group";
+      const legend = document.createElement("legend");
+      legend.textContent = t("ui-" + group.id);
+      set.appendChild(legend);
+      for (const action of actions) {
+        const label = document.createElement("label");
+        label.className = "action-toggle";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.className = "target-check";
+        box.id = "action-" + action;
+        box.checked = !state.config.hidden_actions.includes(action);
+        box.addEventListener("change", () => {
+          const hidden = state.config.hidden_actions.filter((name) => name !== action);
+          state.config.hidden_actions = box.checked ? hidden : [...hidden, action];
+          renderTargetList();
+          updateDirtyUI();
+        });
+        const text = document.createElement("span");
+        text.textContent = actionLabel(action);
+        label.append(box, text);
+        set.appendChild(label);
+      }
+      container.appendChild(set);
+    }
+    restoreFocus(focused);
   }
 
   function renderExtensionList() {
@@ -965,9 +1025,10 @@
 
     if (Array.isArray(entry.actions)) {
       for (const action of entry.actions) {
+        if (state.config.hidden_actions.includes(action)) continue;
         const chip = document.createElement("span");
         chip.className = "action-chip";
-        chip.textContent = state.strings["ui-action-" + action] || action;
+        chip.textContent = actionLabel(action);
         el.selectedExtActions.appendChild(chip);
       }
     }
@@ -1161,6 +1222,7 @@
     document.getElementById("updates").dispatchEvent(new Event("updates-language"));
     document.getElementById("activity").dispatchEvent(new Event("activity-language"));
     renderControls();
+    renderActionGroups();
     renderExtensionList();
     renderTargetList();
   }

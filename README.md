@@ -254,7 +254,7 @@ These actions are also available after the conversion options in the Explorer me
 - These operations re-encode pixels and may remove metadata. Animated PNG and WebP are rejected to protect their frames.
 
 Compression creates a `-compressed` copy only if it saves at least 3%. Otherwise the CLI reports `already optimised`.
-JPEG compression applies EXIF orientation and uses MozJPEG. PNG optimisation is lossless. WebP compression preserves lossless mode or uses quality 80 for lossy input. Animated WebP compression is unsupported.
+JPEG compression applies EXIF orientation and uses MozJPEG. PNG optimisation is lossless. WebP compression preserves lossless mode or uses quality 80 for lossy input. Converting a screenshot, logo or chart to WebP tries both modes and keeps the smaller file, so text stays sharp. Photos use the quality setting. Animated WebP compression is unsupported.
 
 The **Remove location & metadata** action writes a `-clean` copy without re-encoding pixels.
 It removes EXIF (including GPS), XMP and IPTC metadata and keeps ICC profiles.
@@ -304,6 +304,8 @@ Performance mode also tries hardware H.264 for video compression (NVIDIA, Intel,
 To compare runs with Python 3 and `psutil`, install the optional pack for your input and run `python scripts/benchmark-resources.py target/release/fliq.exe sample.mp4 --copies 4 --mode balanced --max-mb 600 --max-seconds 20`. Add `--to mov` to measure conversion or use `sample.pdf --to jpg` for page export. The script uses temporary input copies and settings. It prints a JSON result and exits with an error if measured RAM or elapsed time exceeds either optional threshold. Timing covers the CLI process through exit, excluding preparation of test copies. The time check runs after completion and never interrupts conversions. Actual time varies with media duration, codecs, hardware and load. Compare output counts as well as time. Sampled process-tree RSS can count shared pages twice and excludes dedicated GPU memory. CPU time and process I/O counters can miss short-lived children. I/O includes cached reads and writes.
 
 To compare two builds on images, run `python scripts/benchmark-images.py old/fliq.exe new/fliq.exe photo.jpg=webp art.png=compress`. It alternates between the builds and reports time, CPU time, peak memory and whether the output bytes match. Pillow is optional and only compares pixels when the bytes differ.
+
+`hidden_actions` leaves actions out of the right-click menu of every file type, for example `hidden_actions = ["strip", "combine"]`. It accepts `compress`, `resize`, `fit-size`, `strip`, `combine`, `profile` (all image profiles), `extract` (audio), `compress-video`, `fit-video`, `merge-pdf`, `split-pdf` and `extract-pages`. In Settings, use **Right-click menu → Actions in the menu**. The CLI commands keep working.
 
 An optional `[formats]` table customizes which conversion targets appear and in what order for each source extension (for example, `webp = ["ico", "png"]`). Omitted extensions keep all built-in targets in their default order.
 

@@ -484,6 +484,25 @@
               "Fotoğraf telefondan geldiyse yeniden kopyalayın veya telefonu fotoğrafları JPEG olarak aktaracak şekilde ayarlayın."
             ]
           }
+        },
+        {
+          "code": "FQ-308",
+          "en": {
+            "title": "The SVG links to a picture outside the file",
+            "cause": "A picture in the drawing is stored in another file or on a website. fliQ does not open those, and the result would lack the picture.",
+            "fix": [
+              "In Inkscape, choose Extensions > Images > Embed Images and save.",
+              "In other programs, export the SVG again with embedded pictures."
+            ]
+          },
+          "tr": {
+            "title": "SVG, dosya dışındaki bir resme bağlı",
+            "cause": "Çizimdeki bir resim başka bir dosyada veya bir web sitesinde duruyor. fliQ bunları açmaz, sonuçta o resim eksik kalırdı.",
+            "fix": [
+              "Inkscape'te Uzantılar > Resimler > Resimleri Göm'ü seçip kaydedin.",
+              "Diğer programlarda SVG'yi resimler gömülü olarak yeniden dışa aktarın."
+            ]
+          }
         }
       ]
     },

@@ -148,9 +148,11 @@ struct FormatEntry {
     actions: Vec<Action>,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum Action {
+    /// All image profiles. Only used in `hidden_actions`.
+    Profile,
     #[serde(rename = "compress-video")]
     CompressVideo,
     #[serde(rename = "fit-video")]
@@ -167,13 +169,34 @@ enum Action {
     #[serde(rename = "fit-size")]
     FitSize,
     Strip,
+    #[serde(alias = "extract-audio")]
     Extract,
+    #[serde(alias = "combine-pdf")]
     Combine,
+}
+
+impl Action {
+    fn verb(self) -> Option<Verb> {
+        Some(match self {
+            Self::Profile => return None,
+            Self::CompressVideo => Verb::CompressVideo,
+            Self::FitVideo => Verb::FitVideo,
+            Self::MergePdf => Verb::MergePdf,
+            Self::SplitPdf => Verb::SplitPdf,
+            Self::ExtractPages => Verb::ExtractPages,
+            Self::Compress => Verb::Compress,
+            Self::Resize => Verb::Resize,
+            Self::FitSize => Verb::FitSize,
+            Self::Strip => Verb::Strip,
+            Self::Combine => Verb::Combine,
+            Self::Extract => Verb::Extract,
+        })
+    }
 }
 
 struct CanonicalEntry {
     targets: Vec<String>,
-    actions: Vec<Verb>,
+    actions: Vec<Action>,
 }
 
 struct ParsedSpec {
@@ -187,6 +210,7 @@ struct UserPrefs {
     profiles: Vec<profiles::Profile>,
     language: String,
     adaptive_ordering: bool,
+    hidden_actions: Vec<Action>,
     formats: BTreeMap<String, Vec<String>>,
     resize: String,
     target_kb: u32,
@@ -200,6 +224,7 @@ impl Default for UserPrefs {
             profiles: vec![],
             language: String::from("en"),
             adaptive_ordering: true,
+            hidden_actions: vec![],
             formats: BTreeMap::new(),
             resize: String::from("1920x1080"),
             target_kb: 1000,
@@ -246,21 +271,8 @@ fn parse_spec(json: &str) -> Option<ParsedSpec> {
         }
         let mut actions = Vec::with_capacity(entry.actions.len());
         for action in entry.actions {
-            let verb = match action {
-                Action::CompressVideo => Verb::CompressVideo,
-                Action::FitVideo => Verb::FitVideo,
-                Action::MergePdf => Verb::MergePdf,
-                Action::SplitPdf => Verb::SplitPdf,
-                Action::ExtractPages => Verb::ExtractPages,
-                Action::Compress => Verb::Compress,
-                Action::Resize => Verb::Resize,
-                Action::FitSize => Verb::FitSize,
-                Action::Strip => Verb::Strip,
-                Action::Combine => Verb::Combine,
-                Action::Extract => Verb::Extract,
-            };
-            if !actions.contains(&verb) {
-                actions.push(verb);
+            if !actions.contains(&action) {
+                actions.push(action);
             }
         }
         canonical.insert(
@@ -328,7 +340,9 @@ fn build_map(
         for target in targets {
             verbs.push(Verb::Convert(target));
         }
-        verbs.extend(entry.actions.iter().cloned());
+        let hidden = prefs.map_or(&[][..], |p| &p.hidden_actions);
+        let shown = entry.actions.iter().filter(|a| !hidden.contains(a));
+        verbs.extend(shown.filter_map(|a| a.verb()));
         map.insert(ext.clone(), verbs);
     }
 
@@ -423,6 +437,10 @@ fn load_prefs(config_dir: &Path) -> UserPrefs {
     if let Some(kb) = number("video_target_kb") {
         prefs.video_target_kb = kb;
     }
+    if let Some(items) = table.get("hidden_actions").and_then(toml::Value::as_array) {
+        let known = items.iter().filter_map(|item| item.clone().try_into().ok());
+        prefs.hidden_actions = known.collect();
+    }
     if let Some(formats) = table.get("formats").and_then(toml::Value::as_table) {
         for (ext, value) in formats {
             let Some(items) = value.as_array() else {
@@ -437,6 +455,14 @@ fn load_prefs(config_dir: &Path) -> UserPrefs {
         }
     }
     prefs
+}
+
+/// Profiles fit every picture that can be resized, even while the action itself
+/// is hidden.
+fn takes_profiles(spec: &ParsedSpec, path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| spec.canonical.get(&canonical_ext(ext.to_str()?)))
+        .is_some_and(|entry| entry.actions.contains(&Action::Resize))
 }
 
 fn load_usage(config_dir: &Path) -> UsageCounts {
@@ -469,7 +495,10 @@ pub(crate) fn common_with_prefs(
     if paths.len() < 2 {
         verbs.retain(|v| !matches!(v, Verb::Combine | Verb::MergePdf));
     }
-    if verbs.contains(&Verb::Resize) {
+    if !paths.is_empty()
+        && !prefs.hidden_actions.contains(&Action::Profile)
+        && paths.iter().all(|path| takes_profiles(spec, path))
+    {
         verbs.extend(profiles::all(&prefs.profiles).map(|p| {
             let label = profiles::label(&p, &locale);
             Verb::Profile(p.id, label)
@@ -534,6 +563,45 @@ format="png"
             common_with_prefs(&paths, Some(dir.path())).0.len(),
             verbs.len() - 1
         );
+    }
+
+    #[test]
+    fn hidden_actions_leave_the_menu_without_taking_the_profiles_along() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |text: &str| fs::write(dir.path().join("config.toml"), text).unwrap();
+        let shown = |names: &[&str]| -> Vec<&'static str> {
+            let paths: Vec<_> = names.iter().map(PathBuf::from).collect();
+            let (verbs, _) = common_with_prefs(&paths, Some(dir.path()));
+            let name = |verb: &Verb| match verb {
+                Verb::Convert(_) => "convert",
+                Verb::Profile(..) => "profile",
+                Verb::Compress => "compress",
+                Verb::FitSize => "fit-size",
+                Verb::MergePdf => "merge-pdf",
+                Verb::SplitPdf => "split-pdf",
+                other => panic!("{other:?} should be hidden"),
+            };
+            let mut names: Vec<_> = verbs.iter().map(name).collect();
+            names.dedup();
+            names
+        };
+        write(
+            r#"hidden_actions = ["resize", "strip", "combine-pdf", "extract-pages", "later", 5]"#,
+        );
+        let photo = ["convert", "compress", "fit-size", "profile"];
+        assert_eq!(shown(&["a.jpeg"]), photo);
+        assert_eq!(shown(&["a.jpg", "b.PNG"]), photo);
+        assert_eq!(shown(&["a.jpg", "b.gif"]), ["convert"]);
+        assert_eq!(
+            shown(&["a.pdf", "b.pdf"]),
+            ["convert", "merge-pdf", "split-pdf"]
+        );
+        write("hidden_actions = [\"resize\", \"fit-size\", \"combine\"]\n[formats]\nheic = []\n");
+        assert_eq!(shown(&["a.heic"]), ["profile"]);
+        write(
+            "hidden_actions = [\"resize\", \"fit-size\", \"combine\", \"profile\"]\n[formats]\nheic = []\n",
+        );
+        assert!(shown(&["a.heic"]).is_empty());
     }
 
     #[test]
