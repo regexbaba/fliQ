@@ -30,6 +30,8 @@ accepted = ["Unicode-3.0"]
 accepted = ["Unicode-3.0"]
 [unicode-ident]
 accepted = ["Unicode-3.0"]
+[unicode-normalization]
+accepted = ["Unicode-3.0"]
 [writeable]
 accepted = ["Unicode-3.0"]
 [yoke]
@@ -46,6 +48,10 @@ accepted = ["Unicode-3.0"]
 accepted = ["Unicode-3.0"]
 [zerovec-derive]
 accepted = ["Unicode-3.0"]
+
+# A public domain dedication without conditions, used by the AVIF decoder.
+[to_method]
+accepted = ["CC0-1.0"]
 
 # Only these five Tauri dependencies have an MPL exception.
 [option-ext]

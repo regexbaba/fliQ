@@ -17,6 +17,9 @@ menu-compress = Compress
 menu-strip = Remove location & metadata
 menu-combine = Combine into PDF
 menu-extract = Extract audio
+menu-compress-pdf = Compress PDF
+menu-extract-text = Extract text
+menu-custom = Custom…
 
 # Settings window
 ui-title = fliQ Settings
@@ -189,6 +192,62 @@ ui-invalid-target-kb = Enter an image size limit from 1 KB to 1000 MB.
 ui-action-strip = { menu-strip }
 ui-action-combine = { menu-combine }
 ui-action-extract = { menu-extract }
+ui-action-compress-pdf = { menu-compress-pdf }
+ui-action-extract-text = { menu-extract-text }
+ui-action-custom = { menu-custom }
+ui-custom-title = Custom
+ui-custom-aspect = Format
+ui-custom-resize = Size in pixels
+ui-custom-fit = File size
+ui-custom-pages = Pages
+ui-custom-shrink = Compress
+ui-custom-lock = Add password
+ui-custom-unlock = Remove password
+ui-custom-text = Extract text
+ui-custom-portrait = Portrait
+ui-custom-square = Square
+ui-custom-landscape = Landscape
+ui-custom-use-story = Reels, TikTok, Shorts, stories
+ui-custom-use-pin = Pinterest
+ui-custom-use-grid = Instagram profile grid
+ui-custom-use-feed = Instagram and Facebook feed
+ui-custom-use-square = Feed posts and profile pictures
+ui-custom-use-classic = Tablets and slides
+ui-custom-use-photo = Camera photos and prints
+ui-custom-use-wide = YouTube and TV
+ui-custom-fill = If the shape differs
+ui-custom-fill-crop = Crop
+ui-custom-fill-blur = Blur
+ui-custom-fill-white = White
+ui-custom-fill-black = Black
+ui-custom-full = Keep the full resolution
+ui-custom-full-hint = Off gives the exact size that platforms ask for.
+ui-custom-video-hint = Videos become MP4 (H.264, AAC) and can be uploaded as they are.
+ui-custom-limit = File size limit
+ui-custom-limit-none = No limit
+ui-custom-whatsapp = WhatsApp
+ui-custom-discord = Discord
+ui-custom-mail = E-mail
+ui-custom-other = Other…
+ui-custom-more = and { $count } more
+ui-custom-size-hint = Fits inside this size and keeps the shape. Never enlarges.
+ui-custom-fit-hint = Lowers quality first, then resolution if needed.
+ui-custom-pages-label = Pages to keep
+ui-custom-pages-hint = For example 1,3-5
+ui-custom-shrink-hint = Pages look the same. Files that cannot get smaller are left alone.
+ui-custom-password = Password
+ui-custom-password-again = Password again
+ui-custom-password-show = Show password
+ui-custom-password-differs = The passwords differ.
+ui-custom-lock-hint = fliQ does not keep the password. A forgotten one cannot be recovered.
+ui-custom-unlock-hint = Saves a copy that opens without a password. You need to know the current one.
+ui-custom-text-hint = Saves the text next to the file as TXT. Pictures are read by Windows on this computer.
+ui-custom-start = Start
+ui-custom-cancel = Cancel
+ui-custom-copy-hint = Originals stay as they are.
+ui-custom-mixed = These files have no option in common. Select files of one type.
+ui-custom-invalid = Check the highlighted value.
+ui-custom-failed = Could not start.
 
 ui-profiles = Image profiles
 ui-profile-hint = Works on JPEG, HEIC and still PNG or WebP images. Saves a new copy without metadata.
@@ -221,6 +280,7 @@ skip-video = already within video limit
 skip-pages = no pages changed
 skip-combined = already combined
 skip-audio = no audio
+skip-unlocked = no password to remove
 
 # Command line
 cli-warning = warning
@@ -233,6 +293,7 @@ cli-help = Error codes explained: { $url }
 cli-registered = Registered { $count } extensions.
 cli-unregistered = Unregistered { $count } extensions.
 cli-download = Download? [y/N]
+cli-password = Password:
 
 # Windows notifications
 partial-note = { $count ->
@@ -270,6 +331,9 @@ notify-work = { $kind ->
     [pages] processed (pages extracted)
     [combined] combined into PDF
     [audio] extracted to MP3
+    [locked] protected with a password
+    [unlocked] saved without the password
+    [text] read as text
    *[processed] processed
 }
 notify-part = { $kind ->
@@ -281,6 +345,9 @@ notify-part = { $kind ->
     [split] split
     [combined] combined into PDF
     [audio] extracted to MP3
+    [locked] protected with a password
+    [unlocked] saved without the password
+    [text] read as text
    *[processed] processed
 }
 notify-failed = { $count } failed

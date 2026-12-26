@@ -1,9 +1,12 @@
 mod animated;
 pub(crate) mod animation;
+pub mod aspect;
+pub(crate) mod avif;
 mod compress;
 pub(crate) mod icc;
 pub mod image;
 pub(crate) mod jpeg_end;
+pub(crate) mod scale;
 pub mod size;
 mod strip;
 pub(crate) mod tiff;
@@ -28,6 +31,18 @@ pub enum Action {
     SplitPdf,
     #[serde(rename = "extract-pages")]
     ExtractPages,
+    #[serde(rename = "compress-pdf")]
+    CompressPdf,
+    #[serde(rename = "lock-pdf")]
+    LockPdf,
+    #[serde(rename = "unlock-pdf")]
+    UnlockPdf,
+    #[serde(rename = "extract-text")]
+    ExtractText,
+    /// Opens the window that asks for the options of one job.
+    Custom,
+    /// A known picture format such as 9:16, ready to publish.
+    Aspect,
 
     Compress,
     Resize,
@@ -53,6 +68,12 @@ impl Action {
             Self::MergePdf => "merge-pdf",
             Self::SplitPdf => "split-pdf",
             Self::ExtractPages => "extract-pages",
+            Self::CompressPdf => "compress-pdf",
+            Self::LockPdf => "lock-pdf",
+            Self::UnlockPdf => "unlock-pdf",
+            Self::ExtractText => "extract-text",
+            Self::Custom => "custom",
+            Self::Aspect => "aspect",
             Self::Compress => "compress",
             Self::Resize => "resize",
             Self::FitSize => "fit-size",
@@ -74,6 +95,19 @@ pub(crate) struct RunOutput {
     pub(crate) sizes: Option<(u64, u64)>,
 }
 
+impl From<PathBuf> for RunOutput {
+    fn from(output: PathBuf) -> Self {
+        Self {
+            output,
+            remux: false,
+            source: None,
+            stills: 0,
+            partial: 0,
+            sizes: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum Operation {
@@ -89,7 +123,7 @@ fn convert_detected(
     windowed: bool,
 ) -> Result<RunOutput> {
     let (output, still) = if !source.is_picture()
-        || matches!(source, Format::Svg | Format::Heic)
+        || matches!(source, Format::Svg | Format::Heic | Format::Avif)
         || to == Format::Pdf
     {
         let output = crate::documents::convert(path, source, to, opts, windowed)?;
@@ -151,6 +185,7 @@ impl Operation {
             target_kb: config.target_kb,
             webp_quality: config.webp_quality,
             webp_lossless: config.webp_lossless,
+            ..Default::default()
         }
     }
 
@@ -187,7 +222,7 @@ impl Operation {
             Self::Convert(Format::Webp) => Reservation::image(path, 6),
             Self::Convert(Format::Jpeg | Format::Png | Format::Bmp | Format::Tiff)
             | Self::Action(Action::Compress) => Reservation::image(path, 3),
-            Self::Action(Action::Profile | Action::Resize | Action::FitSize) => {
+            Self::Action(Action::Profile | Action::Resize | Action::FitSize | Action::Aspect) => {
                 Reservation::image(path, 8)
             }
             Self::Action(Action::Strip) => Reservation::image(path, 0),
@@ -248,7 +283,7 @@ impl Operation {
                     }
                     let target =
                         (self == Self::Action(Action::FitVideo)).then_some(opts.video_target_kb);
-                    crate::ffmpeg::compress::compress(path, opts, target, notifications)
+                    crate::ffmpeg::compress::compress(path, opts, target, None, notifications)
                 }
                 #[cfg(not(windows))]
                 {
@@ -261,10 +296,37 @@ impl Operation {
             Self::Action(Action::ExtractPages) => {
                 crate::documents::edit::extract(path, &opts.pdf_pages, notifications.is_some())
             }
-            Self::Convert(_)
-            | Self::Action(Action::Extract | Action::Combine | Action::MergePdf) => {
-                Err(crate::error::FliqError::UnsupportedFormat)
+            Self::Action(Action::Aspect) => {
+                let aspect = opts.aspect.unwrap_or_default();
+                #[cfg(windows)]
+                if crate::formats::detect(path)?.is_video() {
+                    return crate::ffmpeg::compress::compress(
+                        path,
+                        opts,
+                        opts.limit_kb,
+                        Some(aspect),
+                        notifications,
+                    )
+                    .map(RunOutput::from);
+                }
+                aspect::transform(path, aspect, opts)
             }
+            Self::Action(Action::CompressPdf) => {
+                crate::documents::shrink::shrink(path, notifications.is_some())
+            }
+            Self::Action(Action::LockPdf) => {
+                crate::documents::password::lock(path, opts.password.as_ref())
+            }
+            Self::Action(Action::UnlockPdf) => {
+                crate::documents::password::unlock(path, opts.password.as_ref())
+            }
+            Self::Action(Action::ExtractText) => {
+                crate::documents::text::extract(path, notifications.is_some())
+            }
+            Self::Convert(_)
+            | Self::Action(
+                Action::Extract | Action::Combine | Action::MergePdf | Action::Custom,
+            ) => Err(crate::error::FliqError::UnsupportedFormat),
             Self::Action(Action::Profile) => size::profile(path, opts),
             Self::Action(Action::Compress) => compress::compress(path, opts),
             Self::Action(Action::Resize | Action::FitSize) => {
@@ -272,14 +334,7 @@ impl Operation {
             }
             Self::Action(Action::Strip) => strip::strip(path),
         }
-        .map(|output| RunOutput {
-            output,
-            remux: false,
-            source: None,
-            stills: 0,
-            partial: 0,
-            sizes: None,
-        })
+        .map(RunOutput::from)
     }
 
     pub(crate) fn skip_reason(self, text: &Translator) -> String {
@@ -288,14 +343,16 @@ impl Operation {
                 return text.fill("skip-format", &[("format", to.display_name().into())])
             }
             Self::Action(Action::Compress) => "skip-optimised",
-            Self::Action(Action::Profile | Action::Resize) => "skip-dimensions",
+            Self::Action(Action::Profile | Action::Resize | Action::Aspect) => "skip-dimensions",
             Self::Action(Action::FitSize) => "skip-size",
             Self::Action(Action::Strip) => "skip-clean",
-            Self::Action(Action::CompressVideo) => "skip-reduction",
+            Self::Action(Action::CompressVideo | Action::CompressPdf) => "skip-reduction",
             Self::Action(Action::FitVideo) => "skip-video",
             Self::Action(Action::SplitPdf | Action::ExtractPages) => "skip-pages",
             Self::Action(Action::Combine | Action::MergePdf) => "skip-combined",
             Self::Action(Action::Extract) => "skip-audio",
+            Self::Action(Action::UnlockPdf) => "skip-unlocked",
+            Self::Action(Action::LockPdf | Action::ExtractText | Action::Custom) => "skip-clean",
         })
     }
 }

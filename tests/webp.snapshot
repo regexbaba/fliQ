@@ -32,3 +32,9 @@ Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\09_strip\command|
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\10_combine-pdf|MUIVerb|Combine into PDF
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\10_combine-pdf|MultiSelectModel|Player
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\10_combine-pdf\command||"C:\Test App\fliqw.exe" combine-pdf "%1"
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\11_extract-text|MUIVerb|Extract text
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\11_extract-text|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\11_extract-text\command||"C:\Test App\fliqw.exe" extract-text "%1"
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\12_custom|MUIVerb|Custom…
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\12_custom|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\12_custom\command||"C:\Test App\fliqw.exe" custom "%1"

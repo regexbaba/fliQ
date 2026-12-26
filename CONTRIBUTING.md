@@ -34,7 +34,7 @@ To exercise the Windows portable format catalog, use Python 3.10+ with Pillow an
 python tests/windows-formats.py .\target\release\fliq.exe "$env:LOCALAPPDATA\fliQ" .\sample.heic
 ```
 
-For Windows packaging, run `cargo build --workspace --locked --release` and `.\scripts\package.ps1 -Tag v0.3.0-beta.6` with Inno Setup 6 available. Use the tag matching Cargo.toml. Pass `-OutputDirectory` to keep a local build separate from release artifacts. Packaging checks the ZIP against the built executables and license files. The hosted release test also checks the installed binaries, Start shortcut, notification identity, upgrade and removal.
+For Windows packaging, run `cargo build --workspace --locked --release` and `.\scripts\package.ps1 -Tag v0.3.0-beta.7` with Inno Setup 6 available. Use the tag matching Cargo.toml. Pass `-OutputDirectory` to keep a local build separate from release artifacts. Packaging checks the ZIP against the built executables and license files. The hosted release test also checks the installed binaries, Start shortcut, notification identity, upgrade and removal.
 
 ## Submit to WinGet
 

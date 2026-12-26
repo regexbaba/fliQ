@@ -180,7 +180,10 @@ fn entries(tasks: impl Iterator<Item = (usize, Retry)>) -> Vec<Entry> {
                 output: None,
                 sizes: None,
                 published: None,
-                retry: serde_json::to_value(task).ok(),
+                retry: task
+                    .possible()
+                    .then(|| serde_json::to_value(task).ok())
+                    .flatten(),
             })
         })
         .collect()

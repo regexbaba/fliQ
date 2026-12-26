@@ -66,6 +66,12 @@ impl Translator {
             Action::Resize => "menu-resize",
             Action::FitSize => "menu-fit-size",
             Action::Strip => "menu-strip",
+            Action::CompressPdf => "menu-compress-pdf",
+            Action::LockPdf => "ui-custom-lock",
+            Action::UnlockPdf => "ui-custom-unlock",
+            Action::ExtractText => "menu-extract-text",
+            Action::Custom => "menu-custom",
+            Action::Aspect => "ui-custom-aspect",
         })
     }
 

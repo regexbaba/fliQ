@@ -411,10 +411,15 @@ mod tests {
             register_in(&hive, exe, &menu, &en(), config).unwrap()
         };
         let all = install(&Config::default());
-        assert_eq!(verbs("jpg").len(), 12);
+        assert_eq!(verbs("jpg").len(), 14);
 
         let mut config = Config {
-            hidden_actions: vec![Action::Resize, Action::Strip, Action::Combine],
+            hidden_actions: vec![
+                Action::Resize,
+                Action::Strip,
+                Action::Combine,
+                Action::ExtractText,
+            ],
             ..Config::default()
         };
         config.formats.insert("jpg".into(), vec!["png".into()]);
@@ -426,16 +431,19 @@ mod tests {
                 "01_png",
                 "02_compress",
                 "03_fit-size",
-                "04_profile_web",
-                "05_profile_email",
-                "06_profile_social"
+                "04_custom",
+                "05_profile_web",
+                "06_profile_email",
+                "07_profile_social"
             ]
         );
         assert!(hive.open_subkey(root("gif")).is_err());
 
         // Profiles stay even when they are all that is left.
         config.formats.insert("heic".into(), vec![]);
-        config.hidden_actions.push(Action::FitSize);
+        config
+            .hidden_actions
+            .extend([Action::FitSize, Action::Custom]);
         install(&config);
         assert_eq!(verbs("heic").len(), 3);
         config.hidden_actions.push(Action::Profile);
@@ -460,6 +468,9 @@ mod tests {
             Action::MergePdf,
             Action::SplitPdf,
             Action::ExtractPages,
+            Action::CompressPdf,
+            Action::ExtractText,
+            Action::Custom,
         ];
         assert_eq!(install(&config), 0);
         assert!(registered_in(&hive, exe));
@@ -556,7 +567,7 @@ mod tests {
         for ext in ["heic", "heif"] {
             let heic_profiles = profile_entries(ext, &menus[ext], exe, "en", &Config::default());
             assert!(heic_profiles.iter().any(
-                |(path, name, _)| path.ends_with(r"\08_profile_web") && *name == "CommandFlags"
+                |(path, name, _)| path.ends_with(r"\10_profile_web") && *name == "CommandFlags"
             ));
             assert!(heic_profiles.iter().any(|(_, _, v)| matches!(v, Value::Text(t) if t == r#""C:\Test App\fliqw.exe" profile --id web "%1""#)));
             let heic_entries = super::entries(ext, &menus[ext], exe, &en(), &Config::default());
@@ -631,6 +642,8 @@ mod tests {
                 "Hedef boyuta sıkıştır (1 MB)",
                 "Konum ve meta verileri kaldır",
                 "PDF olarak birleştir",
+                "Metni çıkar",
+                "Özel ayarla…",
             ]
         );
         // Commands and key names stay language independent.

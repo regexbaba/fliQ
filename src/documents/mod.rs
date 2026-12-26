@@ -1,7 +1,10 @@
 pub(crate) mod edit;
 pub(crate) mod external;
 pub(crate) mod heif;
+pub(crate) mod password;
 mod pdf;
+pub(crate) mod shrink;
+pub(crate) mod text;
 pub(crate) use pdf::staged_pages;
 mod sheets;
 
@@ -77,6 +80,7 @@ fn picture(path: &Path) -> Result<raster::Decoded> {
     match detect(path)? {
         Format::Svg => Ok((svg(path)?, None)),
         Format::Heic => heif::decode(path),
+        Format::Avif => crate::convert::avif::decode(path),
         f if f.is_picture() => raster::decode(path),
         _ => Err(FliqError::UnsupportedFormat),
     }
@@ -127,7 +131,7 @@ pub(crate) fn convert(
         }
         (Csv, Xlsx) | (Xlsx, Csv | Json) => sheets::convert(input, source, to),
         (Pdf, Png | Jpeg) => pdf::pages(input, to, opts, windowed),
-        (Svg, Png | Jpeg | Ico) | (Heic, Png | Jpeg | Webp) => {
+        (Svg, Png | Jpeg | Ico) | (Heic | Avif, Png | Jpeg | Webp) => {
             let (pixels, profile) = picture(input)?;
             write_atomic(input, to, |f| {
                 raster::encode(pixels, profile.as_deref(), to, opts, f)

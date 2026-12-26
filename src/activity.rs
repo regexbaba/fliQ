@@ -5,7 +5,7 @@ pub(crate) use journal::Journal;
 
 use crate::{
     config::{self, Config},
-    convert::{Operation, RunOutput},
+    convert::{image::ImageOptions, Action, Operation, RunOutput},
     error::{FliqError, Result},
     i18n::{Translator, SUPPORTED_LOCALES},
     queue::{Job, Task},
@@ -190,6 +190,9 @@ struct Retry {
     files: Vec<PathBuf>,
     to: Operation,
     profile: Option<String>,
+    /// Options chosen for this job alone, without a password.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opts: Option<ImageOptions>,
 }
 
 impl Retry {
@@ -203,7 +206,19 @@ impl Retry {
             files,
             to: task.to,
             profile: task.opts.profile.as_ref().map(|p| p.id.clone()),
+            opts: task.opts.custom.then(|| ImageOptions {
+                password: None,
+                ..task.opts.clone()
+            }),
         }
+    }
+
+    /// The password is not kept, so the user has to start these again.
+    fn possible(&self) -> bool {
+        !matches!(
+            self.to,
+            Operation::Action(Action::LockPdf | Action::UnlockPdf)
+        )
     }
 
     /// All files together make one result.
@@ -213,13 +228,16 @@ impl Retry {
 
     /// Whether both can be one request.
     fn joins(&self, other: &Self) -> bool {
-        !self.grouped() && self.to == other.to && self.profile == other.profile
+        !self.grouped()
+            && self.to == other.to
+            && self.profile == other.profile
+            && self.opts == other.opts
     }
 
     fn describe(task: &Task) -> Option<serde_json::Value> {
         let retry = Self::of(task);
         // Keep the history small. A larger group has to be selected again.
-        (retry.files.len() <= DETAILS)
+        (retry.files.len() <= DETAILS && retry.possible())
             .then(|| serde_json::to_value(retry).ok())
             .flatten()
     }
@@ -234,7 +252,7 @@ impl Retry {
         Some(Job {
             files: self.files,
             to: self.to,
-            opts: self.to.options(&config),
+            opts: self.opts.unwrap_or_else(|| self.to.options(&config)),
         })
     }
 }

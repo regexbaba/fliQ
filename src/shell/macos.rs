@@ -49,6 +49,7 @@ pub(crate) fn uti(ext: &str) -> Option<&'static str> {
         "svg" => "public.svg-image",
         "heic" => "public.heic",
         "heif" => "public.heif",
+        "avif" => "public.avif",
         _ => return None,
     })
 }
@@ -563,7 +564,7 @@ mod tests {
     fn writes_one_quick_action_per_command() {
         let dir = tempfile::tempdir().unwrap();
         let menu = default_menu_with_aliases().unwrap();
-        assert_eq!(register(dir.path(), "en"), 18);
+        assert_eq!(register(dir.path(), "en"), 19);
         assert_eq!(bundles(dir.path()).len(), items(&menu).len());
         let contents = dir.path().join("fliQ - Convert to PNG.workflow/Contents");
         let info = fs::read_to_string(contents.join("Info.plist")).unwrap();

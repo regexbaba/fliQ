@@ -74,7 +74,7 @@ try {
     $note = 'Keep all three executables together. Open fliq-settings.exe to change preferences. From this folder run fliq register (PowerShell: .\fliq.exe register). Before moving or deleting this folder, run fliq unregister.'
     [IO.File]::WriteAllText("$dist\PORTABLE.txt", $note, $utf8)
     $media = New-Item -ItemType Directory -Force -Path "$dist\portable-$version\assets"
-    Copy-Item -LiteralPath 'assets\fliq-light.svg','assets\fliq-dark.svg','assets\windows-explorer-webp-to-png.gif' -Destination $media -Force
+    Copy-Item -LiteralPath 'assets\fliq-light.svg','assets\fliq-dark.svg','assets\windows-explorer-webp-to-png.gif','assets\custom-window.png' -Destination $media -Force
     Compress-Archive -LiteralPath @('target\release\fliq.exe','target\release\fliqw.exe','target\release\fliq-settings.exe','README.md','LICENSE','THIRD-PARTY-NOTICES.txt','THIRD_PARTY_LICENSES.md',"$dist\PORTABLE.txt",$media.FullName) -DestinationPath $zip -Force
     & "$PSScriptRoot\test-portable.ps1" -Archive $zip
     $checksums = foreach ($file in $setup, $zip) {

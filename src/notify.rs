@@ -435,9 +435,11 @@ impl Batch {
                 "format"
             }
             Some(Operation::Action(action)) => match action {
-                Action::Compress | Action::FitSize | Action::CompressVideo | Action::FitVideo => {
-                    "compressed"
-                }
+                Action::Compress
+                | Action::FitSize
+                | Action::CompressVideo
+                | Action::FitVideo
+                | Action::CompressPdf => "compressed",
                 Action::Combine | Action::MergePdf => {
                     count = self.combined;
                     "combined"
@@ -446,7 +448,12 @@ impl Batch {
                 Action::ExtractPages => "pages",
                 Action::Extract => "audio",
                 Action::Profile => "converted",
-                Action::Resize => "resized",
+                Action::Resize | Action::Aspect => "resized",
+                Action::LockPdf => "locked",
+                Action::UnlockPdf => "unlocked",
+                Action::ExtractText => "text",
+                // Opens a window and never reaches the queue.
+                Action::Custom => "processed",
                 Action::Strip => "cleaned",
             },
             None => "processed",
@@ -501,6 +508,8 @@ impl Batch {
                         | Action::Profile
                         | Action::CompressVideo
                         | Action::FitVideo
+                        | Action::CompressPdf
+                        | Action::Aspect
                 )
             ))
         );

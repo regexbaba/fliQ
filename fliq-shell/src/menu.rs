@@ -29,6 +29,9 @@ pub(crate) enum Verb {
     MergePdf,
     SplitPdf,
     ExtractPages,
+    CompressPdf,
+    ExtractText,
+    Custom,
 
     Convert(String),
     Compress,
@@ -92,6 +95,9 @@ impl Verb {
             Self::MergePdf => action_args("merge-pdf", paths),
             Self::SplitPdf => action_args("split-pdf", paths),
             Self::ExtractPages => action_args("extract-pages", paths),
+            Self::CompressPdf => action_args("compress-pdf", paths),
+            Self::ExtractText => action_args("extract-text", paths),
+            Self::Custom => action_args("custom", paths),
             Self::Compress => action_args("compress", paths),
             Self::Resize => action_args("resize", paths),
             Self::FitSize => action_args("fit-size", paths),
@@ -118,6 +124,9 @@ fn translate_verb(locale: &str, verb: &Verb) -> String {
         Verb::MergePdf => ("menu-merge-pdf", None),
         Verb::SplitPdf => ("menu-split-pdf", None),
         Verb::ExtractPages => ("menu-extract-pages", None),
+        Verb::CompressPdf => ("menu-compress-pdf", None),
+        Verb::ExtractText => ("menu-extract-text", None),
+        Verb::Custom => ("menu-custom", None),
         Verb::Compress => ("menu-compress", None),
         Verb::Resize => ("menu-resize", None),
         Verb::FitSize => ("menu-fit-size", None),
@@ -163,6 +172,11 @@ enum Action {
     SplitPdf,
     #[serde(rename = "extract-pages")]
     ExtractPages,
+    #[serde(rename = "compress-pdf")]
+    CompressPdf,
+    #[serde(rename = "extract-text")]
+    ExtractText,
+    Custom,
 
     Compress,
     Resize,
@@ -184,6 +198,9 @@ impl Action {
             Self::MergePdf => Verb::MergePdf,
             Self::SplitPdf => Verb::SplitPdf,
             Self::ExtractPages => Verb::ExtractPages,
+            Self::CompressPdf => Verb::CompressPdf,
+            Self::ExtractText => Verb::ExtractText,
+            Self::Custom => Verb::Custom,
             Self::Compress => Verb::Compress,
             Self::Resize => Verb::Resize,
             Self::FitSize => Verb::FitSize,
@@ -530,7 +547,7 @@ mod tests {
         let first = verb_map();
         let second = verb_map();
         assert!(std::ptr::eq(first, second));
-        assert_eq!(first.len(), 30);
+        assert_eq!(first.len(), 31);
         assert_eq!(first.get("jpeg"), first.get("jpg"));
         assert_eq!(first.get("jfif"), first.get("jpg"));
         assert_eq!(first.get("tif"), first.get("tiff"));
@@ -579,6 +596,9 @@ format="png"
                 Verb::FitSize => "fit-size",
                 Verb::MergePdf => "merge-pdf",
                 Verb::SplitPdf => "split-pdf",
+                Verb::CompressPdf => "compress-pdf",
+                Verb::ExtractText => "extract-text",
+                Verb::Custom => "custom",
                 other => panic!("{other:?} should be hidden"),
             };
             let mut names: Vec<_> = verbs.iter().map(name).collect();
@@ -586,20 +606,20 @@ format="png"
             names
         };
         write(
-            r#"hidden_actions = ["resize", "strip", "combine-pdf", "extract-pages", "later", 5]"#,
+            r#"hidden_actions = ["resize", "strip", "combine-pdf", "extract-pages", "extract-text", "compress-pdf", "later", 5]"#,
         );
-        let photo = ["convert", "compress", "fit-size", "profile"];
+        let photo = ["convert", "compress", "fit-size", "custom", "profile"];
         assert_eq!(shown(&["a.jpeg"]), photo);
         assert_eq!(shown(&["a.jpg", "b.PNG"]), photo);
         assert_eq!(shown(&["a.jpg", "b.gif"]), ["convert"]);
         assert_eq!(
             shown(&["a.pdf", "b.pdf"]),
-            ["convert", "merge-pdf", "split-pdf"]
+            ["convert", "merge-pdf", "split-pdf", "custom"]
         );
-        write("hidden_actions = [\"resize\", \"fit-size\", \"combine\"]\n[formats]\nheic = []\n");
+        write("hidden_actions = [\"resize\", \"fit-size\", \"combine\", \"extract-text\", \"custom\"]\n[formats]\nheic = []\n");
         assert_eq!(shown(&["a.heic"]), ["profile"]);
         write(
-            "hidden_actions = [\"resize\", \"fit-size\", \"combine\", \"profile\"]\n[formats]\nheic = []\n",
+            "hidden_actions = [\"resize\", \"fit-size\", \"combine\", \"extract-text\", \"custom\", \"profile\"]\n[formats]\nheic = []\n",
         );
         assert!(shown(&["a.heic"]).is_empty());
     }
@@ -615,6 +635,8 @@ format="png"
             Verb::Resize,
             Verb::FitSize,
             Verb::Strip,
+            Verb::ExtractText,
+            Verb::Custom,
             Verb::Profile("web".into(), "Profile · Web".into()),
             Verb::Profile("email".into(), "Profile · Email".into()),
             Verb::Profile("social".into(), "Profile · Social media".into()),
@@ -630,6 +652,7 @@ format="png"
                 Verb::Convert("jpg".into()),
                 Verb::Convert("webp".into()),
                 Verb::Convert("pdf".into()),
+                Verb::ExtractText,
             ]
         );
         assert_eq!(
@@ -642,6 +665,7 @@ format="png"
                 Verb::Extract,
                 Verb::CompressVideo,
                 Verb::FitVideo,
+                Verb::Custom,
             ]
         );
     }
@@ -656,7 +680,10 @@ format="png"
                 Verb::Convert("jpg".into()),
                 Verb::MergePdf,
                 Verb::SplitPdf,
-                Verb::ExtractPages
+                Verb::ExtractPages,
+                Verb::CompressPdf,
+                Verb::ExtractText,
+                Verb::Custom
             ]
         );
         assert_eq!(
@@ -683,6 +710,8 @@ format="png"
                 Verb::FitSize,
                 Verb::Strip,
                 Verb::Combine,
+                Verb::ExtractText,
+                Verb::Custom,
                 Verb::Profile("web".into(), "Profile · Web".into()),
                 Verb::Profile("email".into(), "Profile · Email".into()),
                 Verb::Profile("social".into(), "Profile · Social media".into()),
@@ -699,6 +728,8 @@ format="png"
                 Verb::FitSize,
                 Verb::Strip,
                 Verb::Combine,
+                Verb::ExtractText,
+                Verb::Custom,
                 Verb::Profile("web".into(), "Profile · Web".into()),
                 Verb::Profile("email".into(), "Profile · Email".into()),
                 Verb::Profile("social".into(), "Profile · Social media".into()),
@@ -713,6 +744,8 @@ format="png"
                 Verb::Resize,
                 Verb::FitSize,
                 Verb::Combine,
+                Verb::ExtractText,
+                Verb::Custom,
                 Verb::Profile("web".into(), "Profile · Web".into()),
                 Verb::Profile("email".into(), "Profile · Email".into()),
                 Verb::Profile("social".into(), "Profile · Social media".into()),
@@ -720,13 +753,23 @@ format="png"
         );
         assert_eq!(
             common(&[PathBuf::from("a.mp4"), PathBuf::from("b.mov")]),
-            vec![Verb::Extract, Verb::CompressVideo, Verb::FitVideo]
+            vec![
+                Verb::Extract,
+                Verb::CompressVideo,
+                Verb::FitVideo,
+                Verb::Custom
+            ]
         );
         assert_eq!(
             common(&[PathBuf::from("a.wav"), PathBuf::from("b.mp3")]),
-            vec![Verb::Convert("ogg".into())]
+            vec![Verb::Convert("m4a".into()), Verb::Convert("ogg".into())]
         );
-        assert!(common(&[PathBuf::from("a.jpg"), PathBuf::from("b.mp4")]).is_empty());
+        // Pictures and videos share only the window with the formats.
+        assert_eq!(
+            common(&[PathBuf::from("a.jpg"), PathBuf::from("b.mp4")]),
+            vec![Verb::Custom]
+        );
+        assert!(common(&[PathBuf::from("a.jpg"), PathBuf::from("b.mp3")]).is_empty());
     }
 
     #[test]
@@ -854,7 +897,10 @@ format="png"
                 Verb::Convert("png".into()),
                 Verb::Convert("jpg".into()),
                 Verb::SplitPdf,
-                Verb::ExtractPages
+                Verb::ExtractPages,
+                Verb::CompressPdf,
+                Verb::ExtractText,
+                Verb::Custom
             ]
         );
         assert_eq!(
@@ -883,6 +929,8 @@ format="png"
             Verb::Convert("pdf".into()),
             Verb::Resize,
             Verb::FitSize,
+            Verb::ExtractText,
+            Verb::Custom,
             Verb::Profile("web".into(), "Profile · Web".into()),
             Verb::Profile("email".into(), "Profile · Email".into()),
             Verb::Profile("social".into(), "Profile · Social media".into()),
@@ -897,6 +945,8 @@ format="png"
             Verb::Resize,
             Verb::FitSize,
             Verb::Combine,
+            Verb::ExtractText,
+            Verb::Custom,
             Verb::Profile("web".into(), "Profile · Web".into()),
             Verb::Profile("email".into(), "Profile · Email".into()),
             Verb::Profile("social".into(), "Profile · Social media".into()),
@@ -978,6 +1028,8 @@ format="png"
                 Verb::Resize,
                 Verb::FitSize,
                 Verb::Strip,
+                Verb::ExtractText,
+                Verb::Custom,
                 Verb::Profile("web".into(), "Profil · Web".into()),
                 Verb::Profile("email".into(), "Profil · E-posta".into()),
                 Verb::Profile("social".into(), "Profil · Sosyal medya".into()),
@@ -1013,6 +1065,8 @@ format="png"
                 Verb::Resize,
                 Verb::FitSize,
                 Verb::Strip,
+                Verb::ExtractText,
+                Verb::Custom,
                 Verb::Profile("web".into(), "Profile · Web".into()),
                 Verb::Profile("email".into(), "Profile · Email".into()),
                 Verb::Profile("social".into(), "Profile · Social media".into()),
@@ -1025,6 +1079,8 @@ format="png"
                 Verb::Convert("jpg".into()),
                 Verb::Resize,
                 Verb::FitSize,
+                Verb::ExtractText,
+                Verb::Custom,
                 Verb::Profile("web".into(), "Profile · Web".into()),
                 Verb::Profile("email".into(), "Profile · Email".into()),
                 Verb::Profile("social".into(), "Profile · Social media".into()),

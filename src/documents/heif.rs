@@ -199,10 +199,17 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded> {
         source
             .CopyPixels(std::ptr::null(), w * 4, pixels.as_mut())
             .map_err(failure)?;
-        let mut image = DynamicImage::ImageRgba8(pixels);
-        if let Some(o) = orientation(&frame) {
-            image.apply_orientation(o);
-        }
+        let image = match orientation(&frame) {
+            // Photos from a phone are large and usually lie on their side.
+            Some(o) if o.to_exif() >= 5 => {
+                DynamicImage::ImageRgba8(crate::convert::image::quarter_turn(pixels, o))
+            }
+            turn => {
+                let mut image = DynamicImage::ImageRgba8(pixels);
+                image.apply_orientation(turn.unwrap_or(image::metadata::Orientation::NoTransforms));
+                image
+            }
+        };
         Ok((image, profile(&factory, &frame)))
     }
 }

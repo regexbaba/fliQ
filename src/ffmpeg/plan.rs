@@ -26,6 +26,12 @@ pub(super) struct Probe {
     pub audio_codec: Option<String>,
     /// NVDEC can decode the video without changing what the encoder receives.
     pub gpu_decodable: bool,
+    /// Average frames per second as FFmpeg writes them, such as `30000/1001`.
+    pub rate: Option<String>,
+    /// Brightness beyond what a normal screen shows, as iPhones record it.
+    pub hdr: Option<super::tone::Hdr>,
+    /// HD video without a label for its colors.
+    pub hd_colors: bool,
 }
 
 /// How FFmpeg decodes the input for one attempt.
@@ -69,6 +75,12 @@ struct FfprobeStream {
     pix_fmt: Option<String>,
     #[serde(default)]
     field_order: Option<String>,
+    #[serde(default)]
+    avg_frame_rate: Option<String>,
+    #[serde(default)]
+    color_space: Option<String>,
+    #[serde(default)]
+    color_transfer: Option<String>,
     #[serde(default)]
     side_data_list: Vec<FfprobeSideData>,
 }
@@ -136,6 +148,9 @@ pub(super) fn probe(json: &[u8]) -> Result<Probe> {
     let mut video_codec = None;
     let mut audio_codec = None;
     let mut gpu_decodable = false;
+    let mut rate = None;
+    let mut hdr = None;
+    let mut hd_colors = false;
 
     for stream in parsed.streams {
         if let Some(secs) = parse_duration(stream.duration.as_ref()) {
@@ -152,6 +167,10 @@ pub(super) fn probe(json: &[u8]) -> Result<Probe> {
                 pixels = u64::from(stream.width.unwrap_or_default())
                     * u64::from(stream.height.unwrap_or_default());
                 gpu_decodable = stream.gpu_decodable();
+                rate = stream.avg_frame_rate;
+                hdr = super::tone::Hdr::from_transfer(stream.color_transfer.as_deref());
+                hd_colors = pixels >= 800_000
+                    && matches!(stream.color_space.as_deref(), None | Some("unknown"));
                 video_codec = normalize_codec(stream.codec_name);
             }
             Some("audio") if audio_codec.is_none() => {
@@ -169,6 +188,9 @@ pub(super) fn probe(json: &[u8]) -> Result<Probe> {
         video_codec,
         audio_codec,
         gpu_decodable,
+        rate,
+        hdr,
+        hd_colors,
     })
 }
 
@@ -736,6 +758,9 @@ Encoders:
                 video_codec: Some("mpeg4".into()),
                 audio_codec: None,
                 gpu_decodable: false,
+                rate: None,
+                hdr: None,
+                hd_colors: false,
             };
             let attempts = plans(&info, Format::Mov, FULL_ENCODERS).unwrap();
             let first = &attempts[0];
@@ -867,6 +892,9 @@ Encoders:
             video_codec: Some("hevc".into()),
             audio_codec: Some("aac".into()),
             gpu_decodable: false,
+            rate: None,
+            hdr: None,
+            hd_colors: false,
         };
         let hevc_plans = plans(&hevc, Format::Mp4, "").unwrap();
         assert_eq!(hevc_plans.len(), 1);
@@ -881,6 +909,9 @@ Encoders:
             video_codec: Some("h264".into()),
             audio_codec: None,
             gpu_decodable: false,
+            rate: None,
+            hdr: None,
+            hd_colors: false,
         };
         let silent_plans = plans(&silent, Format::Mov, "").unwrap();
         assert_eq!(silent_plans.len(), 1);
@@ -897,6 +928,9 @@ Encoders:
             video_codec: Some("vp9".into()),
             audio_codec: Some("opus".into()),
             gpu_decodable: false,
+            rate: None,
+            hdr: None,
+            hd_colors: false,
         };
 
         let all = plans(&vp9_opus, Format::Mp4, FULL_ENCODERS).unwrap();
@@ -922,6 +956,9 @@ Encoders:
             video_codec: Some("h264".into()),
             audio_codec: Some("opus".into()),
             gpu_decodable: false,
+            rate: None,
+            hdr: None,
+            hd_colors: false,
         };
         let subset = "\
  V....D h264_amf             AMD AMF H.264 Encoder
@@ -988,6 +1025,9 @@ Encoders:
             video_codec: Some("h264".into()),
             audio_codec: None,
             gpu_decodable: false,
+            rate: None,
+            hdr: None,
+            hd_colors: false,
         };
         let vp9_only = " V.S... libvpx-vp9           libvpx VP9\n";
         let silent_webm = plans(&silent, Format::Webm, vp9_only).unwrap();
@@ -1025,6 +1065,9 @@ Encoders:
             video_codec: None,
             audio_codec: Some("mp3".into()),
             gpu_decodable: false,
+            rate: None,
+            hdr: None,
+            hd_colors: false,
         };
         assert!(matches!(
             plans(&audio_only, Format::Gif, FULL_ENCODERS),
@@ -1059,6 +1102,9 @@ Encoders:
             video_codec: Some("h264".into()),
             audio_codec: None,
             gpu_decodable: false,
+            rate: None,
+            hdr: None,
+            hd_colors: false,
         };
         assert!(matches!(
             plans(&silent, Format::Mp3, FULL_ENCODERS),

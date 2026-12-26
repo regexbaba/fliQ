@@ -93,6 +93,11 @@ fn estimate(path: &std::path::Path, copies: u64) -> Option<u64> {
             let (w, h) = crate::documents::heif::dimensions(path)?;
             u64::from(w) * u64::from(h) * 4
         }
+        Format::Avif => {
+            let (w, h) = crate::convert::avif::dimensions(path)?;
+            // The decoder keeps its own planes next to the finished picture.
+            u64::from(w) * u64::from(h) * 8
+        }
         Format::Tiff => {
             // A later page can be much larger than the first. Run those files alone.
             let pages = crate::convert::tiff::pages(path).ok()?;

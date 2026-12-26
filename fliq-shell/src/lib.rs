@@ -439,6 +439,8 @@ mod tests {
                     "Resize",
                     "Fit file size",
                     "Remove location & metadata",
+                    "Extract text",
+                    "Custom…",
                     "Profile · Web",
                     "Profile · Email",
                 ] {

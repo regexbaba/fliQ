@@ -3,6 +3,8 @@ pub mod activity;
 pub mod cli;
 pub mod config;
 pub mod convert;
+#[cfg(windows)]
+pub mod custom;
 mod documents;
 pub mod error;
 #[cfg(windows)]
@@ -29,6 +31,7 @@ mod queue;
 #[cfg(windows)]
 mod recycle;
 mod resources;
+pub mod secret;
 #[cfg(windows)]
 pub mod settings_window;
 pub mod shell;
@@ -102,14 +105,16 @@ fn dispatch(
         ),
         Command::CompressVideo { files, quality } => {
             let mut config = Config::load();
+            let custom = quality.is_some();
             if let Some(q) = quality {
                 config.video_quality = q;
             }
-            process_config(
+            process_with(
                 files,
                 Some(Operation::Action(Action::CompressVideo)),
                 windowed,
                 config,
+                |opts| opts.custom = custom,
             )
         }
         Command::Profile { files, id } => {
@@ -128,26 +133,30 @@ fn dispatch(
         }
         Command::FitVideo { files, kb } => {
             let mut config = Config::load();
+            let custom = kb.is_some();
             if let Some(kb) = kb {
                 config.video_target_kb = kb;
             }
-            process_config(
+            process_with(
                 files,
                 Some(Operation::Action(Action::FitVideo)),
                 windowed,
                 config,
+                |opts| opts.custom = custom,
             )
         }
         Command::ExtractPages { files, pages } => {
             let mut config = Config::load();
+            let custom = pages.is_some();
             if let Some(pages) = pages {
                 config.pdf_pages = pages;
             }
-            process_config(
+            process_with(
                 files,
                 Some(Operation::Action(Action::ExtractPages)),
                 windowed,
                 config,
+                |opts| opts.custom = custom,
             )
         }
         Command::MergePdf { files } => {
@@ -164,30 +173,70 @@ fn dispatch(
         }
         Command::Resize { files, size } => {
             let mut config = Config::load();
+            let custom = size.is_some();
             if let Some(size) = size {
                 config.resize = size.to_string();
             }
-            process_config(
+            process_with(
                 files,
                 Some(Operation::Action(Action::Resize)),
                 windowed,
                 config,
+                |opts| opts.custom = custom,
             )
         }
         Command::FitSize { files, kb } => {
             let mut config = Config::load();
+            let custom = kb.is_some();
             if let Some(kb) = kb {
                 config.target_kb = kb;
             }
-            process_config(
+            process_with(
                 files,
                 Some(Operation::Action(Action::FitSize)),
                 windowed,
                 config,
+                |opts| opts.custom = custom,
             )
         }
         Command::Compress { files } => {
             process(files, Some(Operation::Action(Action::Compress)), windowed)
+        }
+        Command::CompressPdf { files } => process(
+            files,
+            Some(Operation::Action(Action::CompressPdf)),
+            windowed,
+        ),
+        Command::ExtractText { files } => process(
+            files,
+            Some(Operation::Action(Action::ExtractText)),
+            windowed,
+        ),
+        Command::LockPdf { files, password } => protect(files, Action::LockPdf, password, windowed),
+        Command::UnlockPdf { files, password } => {
+            protect(files, Action::UnlockPdf, password, windowed)
+        }
+        Command::Aspect {
+            files,
+            ratio,
+            fill,
+            full,
+            limit,
+        } => process_with(
+            files,
+            Some(Operation::Action(Action::Aspect)),
+            windowed,
+            Config::load(),
+            |opts| {
+                opts.aspect = Some(convert::aspect::Aspect { ratio, fill, full });
+                opts.limit_kb = limit;
+                opts.custom = true;
+            },
+        ),
+        #[cfg(windows)]
+        Command::Custom { files } => {
+            custom::open(&files)?;
+            Ok(ExitCode::SUCCESS)
         }
         Command::Strip { files } => {
             process(files, Some(Operation::Action(Action::Strip)), windowed)
@@ -250,6 +299,12 @@ fn read_shell_batch(input: impl std::io::Read) -> Result<Cli> {
         | Command::FitSize { files, .. }
         | Command::Compress { files }
         | Command::Strip { files }
+        | Command::CompressPdf { files }
+        | Command::LockPdf { files, .. }
+        | Command::UnlockPdf { files, .. }
+        | Command::ExtractText { files }
+        | Command::Aspect { files, .. }
+        | Command::Custom { files }
             if files.iter().all(|f| f.is_absolute()) =>
         {
             Ok(cli)
@@ -268,9 +323,51 @@ fn process_config(
     windowed: bool,
     config: Config,
 ) -> Result<ExitCode> {
+    process_with(files, target, windowed, config, |_| {})
+}
+
+/// Lock or unlock PDFs. The menu always sends the password along.
+fn protect(
+    files: Vec<PathBuf>,
+    action: Action,
+    password: Option<secret::Secret>,
+    windowed: bool,
+) -> Result<ExitCode> {
+    let password = match password {
+        None if !windowed => {
+            let text = Translator::current();
+            write!(std::io::stderr(), "{} ", text.text("cli-password"))?;
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            Some(secret::Secret::new(line.trim_end_matches(['\r', '\n'])))
+        }
+        password => password,
+    };
+    process_with(
+        files,
+        Some(Operation::Action(action)),
+        windowed,
+        Config::load(),
+        |opts| opts.password = password,
+    )
+}
+
+/// `adjust` changes the options for this job alone.
+fn process_with(
+    files: Vec<PathBuf>,
+    target: Option<Operation>,
+    windowed: bool,
+    config: Config,
+    adjust: impl FnOnce(&mut convert::image::ImageOptions),
+) -> Result<ExitCode> {
+    let request = target.map(|to| {
+        let mut opts = to.options(&config);
+        adjust(&mut opts);
+        (to, opts)
+    });
     #[cfg(windows)]
     if windowed {
-        let to = target.ok_or(FliqError::UnsupportedFormat)?;
+        let (to, opts) = request.ok_or(FliqError::UnsupportedFormat)?;
         return ipc::submit(
             vec![queue::Job {
                 files: files
@@ -278,7 +375,7 @@ fn process_config(
                     .map(std::path::absolute)
                     .collect::<std::io::Result<_>>()?,
                 to,
-                opts: to.options(&config),
+                opts,
             }],
             config,
         );
@@ -319,7 +416,7 @@ fn process_config(
             }
         };
     }
-    console(files, target, &config, &text)
+    console(files, request, &config, &text)
 }
 
 fn error_help(text: &Translator) -> Result<()> {
@@ -336,7 +433,7 @@ fn pool(config: &Config) -> Result<rayon::ThreadPool> {
 
 fn console(
     files: Vec<PathBuf>,
-    target: Option<Operation>,
+    request: Option<(Operation, convert::image::ImageOptions)>,
     config: &Config,
     text: &Translator,
 ) -> Result<ExitCode> {
@@ -346,7 +443,6 @@ fn console(
     for (index, file) in files.iter().enumerate() {
         groups.entry(file).or_insert_with(Vec::new).push(index);
     }
-    let request = target.map(|to| (to, to.options(config)));
     let request = request.as_ref();
     let mut results: Vec<_> = pool(config)?.install(|| {
         groups
@@ -445,10 +541,18 @@ mod tests {
             "extract-pages",
             "compress-video",
             "fit-video",
+            "compress-pdf",
+            "lock-pdf",
+            "unlock-pdf",
+            "extract-text",
+            "custom",
         ] {
             let batch = serde_json::to_vec(&[command, r"C:\test folder\photo.png"]).unwrap();
             assert!(read_shell_batch(batch.as_slice()).is_ok());
         }
+        let aspect = br#"["aspect","--ratio","9:16","--fill","blur","C:\\a.png"]"#;
+        assert!(read_shell_batch(&aspect[..]).is_ok());
+        assert!(read_shell_batch(&br#"["aspect","--ratio","9:16","a.png"]"#[..]).is_err());
         let mut args = vec!["convert".to_owned()];
         args.extend((0..2000).map(|i| format!(r"C:\test folder\photo {i}.webp")));
         args.extend(["--to".into(), "png".into()]);

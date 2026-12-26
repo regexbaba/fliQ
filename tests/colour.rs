@@ -87,7 +87,15 @@ fn untagged_formats_convert_to_srgb() {
         let pixels = image::open(result).unwrap().into_rgba8();
         let pixel = pixels.get_pixel(12, 12);
         assert_eq!(pixel[3], alpha);
-        assert_eq!(pixel.0[..3], expected, "{target:?}");
+        // Resizing weights the colour of a translucent pixel by its alpha, which
+        // can round it to the next of 256 steps.
+        let allowed = u8::from(target == Ico);
+        for (actual, expected) in pixel.0.iter().zip(expected) {
+            assert!(
+                actual.abs_diff(expected) <= allowed,
+                "{target:?}: {pixel:?}"
+            );
+        }
     }
 }
 

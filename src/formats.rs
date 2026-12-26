@@ -36,9 +36,11 @@ pub enum Format {
     Svg,
     #[serde(alias = "heif")]
     Heic,
+    Avif,
     Json,
     Html,
     Ico,
+    Txt,
 }
 
 impl Format {
@@ -54,6 +56,7 @@ impl Format {
                 | Self::Ico
                 | Self::Svg
                 | Self::Heic
+                | Self::Avif
         )
     }
     pub(crate) fn is_video(self) -> bool {
@@ -96,9 +99,11 @@ impl Format {
             Self::Csv => "csv",
             Self::Svg => "svg",
             Self::Heic => "heic",
+            Self::Avif => "avif",
             Self::Json => "json",
             Self::Html => "html",
             Self::Ico => "ico",
+            Self::Txt => "txt",
         }
     }
 
@@ -129,9 +134,11 @@ impl Format {
             Self::Csv => "CSV",
             Self::Svg => "SVG",
             Self::Heic => "HEIC",
+            Self::Avif => "AVIF",
             Self::Json => "JSON",
             Self::Html => "HTML",
             Self::Ico => "ICO",
+            Self::Txt => "TXT",
         }
     }
 
@@ -162,6 +169,23 @@ fn office_error(named: Option<Format>) -> FliqError {
             "the Office file is password protected, damaged or in an older format",
         ),
         _ => FliqError::UnsupportedFormat,
+    }
+}
+
+/// AVIF shares its container with HEIC, and some encoders write the generic
+/// `mif1` as the main brand. The list of compatible brands tells them apart.
+fn is_avif(header: &[u8]) -> bool {
+    let size = header
+        .first_chunk::<4>()
+        .map_or(0, |size| u32::from_be_bytes(*size) as usize);
+    let brands = &header[..size.min(header.len())];
+    let avif = |brand: &[u8]| matches!(brand, b"avif" | b"avis");
+    match brands.get(8..12) {
+        Some(main) if avif(main) => true,
+        Some(b"mif1" | b"msf1") => brands
+            .get(16..)
+            .is_some_and(|rest| rest.as_chunks::<4>().0.iter().any(|b| avif(b))),
+        _ => false,
     }
 }
 
@@ -239,6 +263,9 @@ pub fn detect(path: &Path) -> Result<Format> {
     }
     // Check container identifiers before generic MP4 and Matroska signatures.
     if header.get(4..8) == Some(b"ftyp") {
+        if is_avif(&header) {
+            return Ok(Format::Avif);
+        }
         match header.get(8..12) {
             Some(b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1") => {
                 return Ok(Format::Heic)
@@ -272,7 +299,7 @@ pub fn detect(path: &Path) -> Result<Format> {
     }
     let format = named
         .filter(|format| {
-            (format.is_picture() && !matches!(format, Format::Svg | Format::Heic))
+            (format.is_picture() && !matches!(format, Format::Svg | Format::Heic | Format::Avif))
                 || (matches!(format, Format::Csv | Format::Md) && text)
         })
         .ok_or(FliqError::UnsupportedFormat)?;
@@ -322,9 +349,11 @@ mod tests {
             (Csv, "CSV"),
             (Svg, "SVG"),
             (Heic, "HEIC"),
+            (Avif, "AVIF"),
             (Json, "JSON"),
             (Html, "HTML"),
             (Ico, "ICO"),
+            (Txt, "TXT"),
         ] {
             assert_eq!(format.display_name(), name);
             assert_eq!(Format::from_extension_str(format.extension()), Some(format));
@@ -334,7 +363,7 @@ mod tests {
         assert_eq!(Format::from_extension_str(".JfIf"), Some(Jpeg));
         assert_eq!(Format::from_extension_str(".HeIF"), Some(Heic));
         assert_eq!(Format::from_extension_str(""), None);
-        assert_eq!(Format::from_extension_str("txt"), None);
+        assert_eq!(Format::from_extension_str("exe"), None);
     }
 
     #[test]
@@ -412,6 +441,29 @@ mod tests {
             bytes.extend_from_slice(&[0; 12]);
             assert_eq!(detect_bytes(name, &bytes).unwrap(), Heic);
         }
+    }
+
+    #[test]
+    fn avif_brands() {
+        for (main, compatible, expected) in [
+            (b"avif", b"mif1miaf", Avif),
+            (b"avis", b"msf1miaf", Avif),
+            (b"mif1", b"miafavif", Avif),
+            (b"mif1", b"miafheic", Heic),
+        ] {
+            let mut bytes = vec![0, 0, 0, 0x18];
+            bytes.extend_from_slice(b"ftyp");
+            bytes.extend_from_slice(main);
+            bytes.extend_from_slice(&[0; 4]);
+            bytes.extend_from_slice(compatible);
+            // A brand that follows the box does not count.
+            bytes.extend_from_slice(b"avif");
+            assert_eq!(detect_bytes("photo.avif", &bytes).unwrap(), expected);
+        }
+        assert!(matches!(
+            detect_bytes("notes.txt", b"plain text"),
+            Err(FliqError::UnsupportedFormat)
+        ));
     }
 
     #[test]

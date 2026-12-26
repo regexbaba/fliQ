@@ -17,6 +17,9 @@ menu-compress = Sıkıştır
 menu-strip = Konum ve meta verileri kaldır
 menu-combine = PDF olarak birleştir
 menu-extract = Sesi ayıkla
+menu-compress-pdf = PDF dosyasını küçült
+menu-extract-text = Metni çıkar
+menu-custom = Özel ayarla…
 
 # Settings window
 ui-title = fliQ Ayarları
@@ -189,6 +192,62 @@ ui-invalid-target-kb = Görsel boyut sınırı için 1 KB ile 1000 MB arasında 
 ui-action-strip = { menu-strip }
 ui-action-combine = { menu-combine }
 ui-action-extract = { menu-extract }
+ui-action-compress-pdf = { menu-compress-pdf }
+ui-action-extract-text = { menu-extract-text }
+ui-action-custom = { menu-custom }
+ui-custom-title = Özel ayarla
+ui-custom-aspect = Oran
+ui-custom-resize = Piksel boyutu
+ui-custom-fit = Dosya boyutu
+ui-custom-pages = Sayfalar
+ui-custom-shrink = Küçült
+ui-custom-lock = Parola ekle
+ui-custom-unlock = Parolayı kaldır
+ui-custom-text = Metni çıkar
+ui-custom-portrait = Dikey
+ui-custom-square = Kare
+ui-custom-landscape = Yatay
+ui-custom-use-story = Reels, TikTok, Shorts, hikâye
+ui-custom-use-pin = Pinterest
+ui-custom-use-grid = Instagram profil ızgarası
+ui-custom-use-feed = Instagram ve Facebook akışı
+ui-custom-use-square = Akış gönderileri ve profil resmi
+ui-custom-use-classic = Tablet ve slayt
+ui-custom-use-photo = Fotoğraf makinesi ve baskı
+ui-custom-use-wide = YouTube ve TV
+ui-custom-fill = Şekil uymazsa
+ui-custom-fill-crop = Kırp
+ui-custom-fill-blur = Bulanık
+ui-custom-fill-white = Beyaz
+ui-custom-fill-black = Siyah
+ui-custom-full = Özgün çözünürlüğü koru
+ui-custom-full-hint = Kapalıyken platformların istediği tam boyut çıkar.
+ui-custom-video-hint = Videolar MP4 (H.264, AAC) olur ve olduğu gibi yüklenebilir.
+ui-custom-limit = Dosya boyutu sınırı
+ui-custom-limit-none = Sınır yok
+ui-custom-whatsapp = WhatsApp
+ui-custom-discord = Discord
+ui-custom-mail = E-posta
+ui-custom-other = Başka…
+ui-custom-more = ve { $count } dosya daha
+ui-custom-size-hint = Bu boyuta sığdırır, oranı korur. Görseli büyütmez.
+ui-custom-fit-hint = Önce kaliteyi, gerekirse çözünürlüğü düşürür.
+ui-custom-pages-label = Alınacak sayfalar
+ui-custom-pages-hint = Örneğin 1,3-5
+ui-custom-shrink-hint = Sayfaların görünümü değişmez. Küçülmeyen dosyaya dokunulmaz.
+ui-custom-password = Parola
+ui-custom-password-again = Parola tekrar
+ui-custom-password-show = Parolayı göster
+ui-custom-password-differs = Parolalar aynı değil.
+ui-custom-lock-hint = fliQ parolayı saklamaz. Unutulan parola geri getirilemez.
+ui-custom-unlock-hint = Parolasız açılan bir kopya kaydeder. Şimdiki parolayı bilmeniz gerekir.
+ui-custom-text-hint = Metni dosyanın yanına TXT olarak kaydeder. Görseller bu bilgisayarda Windows ile okunur.
+ui-custom-start = Başlat
+ui-custom-cancel = Vazgeç
+ui-custom-copy-hint = Özgün dosyalar değişmez.
+ui-custom-mixed = Bu dosyaların ortak bir seçeneği yok. Tek türde dosya seçin.
+ui-custom-invalid = İşaretli değeri kontrol edin.
+ui-custom-failed = Başlatılamadı.
 
 ui-profiles = Görsel profilleri
 ui-profile-hint = JPEG ve HEIC ile hareketsiz PNG ve WebP görselleri için meta verisiz yeni bir kopya kaydeder.
@@ -221,6 +280,7 @@ skip-video = zaten video sınırının altında
 skip-pages = değişen sayfa yok
 skip-combined = zaten birleştirilmiş
 skip-audio = ses yok
+skip-unlocked = kaldırılacak parola yok
 
 # Command line
 cli-warning = uyarı
@@ -233,6 +293,7 @@ cli-help = Hata kodlarının açıklamaları: { $url }
 cli-registered = { $count } uzantı kaydedildi.
 cli-unregistered = { $count } uzantının kaydı kaldırıldı.
 cli-download = İndirilsin mi? [e/H]
+cli-password = Parola:
 
 # Windows notifications
 partial-note = { $count } kaynak dosya eksik, sonucu kontrol edin
@@ -261,6 +322,9 @@ notify-work = { $kind ->
     [pages] işlendi (sayfalar çıkarıldı)
     [combined] PDF olarak birleştirildi
     [audio] MP3 olarak ayıklandı
+    [locked] parolayla korundu
+    [unlocked] parolasız kaydedildi
+    [text] metne çevrildi
    *[processed] işlendi
 }
 notify-part = { $kind ->
@@ -273,6 +337,9 @@ notify-part = { $kind ->
     [pages] işlendi (sayfalar çıkarıldı)
     [combined] PDF olarak birleştirildi
     [audio] MP3 olarak ayıklandı
+    [locked] parolayla korundu
+    [unlocked] parolasız kaydedildi
+    [text] metne çevrildi
    *[processed] işlendi
 }
 notify-failed = { $count } başarısız

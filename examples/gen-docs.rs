@@ -54,6 +54,9 @@ fn render(readme: &str, data: &str) -> Result<String> {
                 "split-pdf" => "Split PDF",
                 "extract-pages" => "Extract PDF pages",
                 "compress" => "Compress",
+                "compress-pdf" => "Compress PDF",
+                "extract-text" => "Extract text",
+                "custom" => "Custom",
                 _ => bail!("unknown action {action}"),
             });
         }

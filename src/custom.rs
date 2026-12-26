@@ -1,0 +1,488 @@
+//! The window that asks for the options of one job. Explorer starts one
+//! process per selected file from the classic menu, so the files meet in a
+//! small list that the window reads.
+use crate::{
+    config,
+    error::{Code, FliqError, Result},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File},
+    io::{Read, Seek, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+const LIST: &str = "custom.json";
+/// A window that was started this recently is still opening.
+const OPENING: Duration = Duration::from_secs(8);
+/// Files that no window has picked up by now belong to an earlier click.
+const STALE: Duration = Duration::from_secs(20);
+const MAX_FILES: usize = 5000;
+
+/// The files of one process, and when it added them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Added {
+    pub at: u64,
+    pub files: Vec<PathBuf>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Waiting {
+    /// When a window was last started.
+    started: u64,
+    added: Vec<Added>,
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn within(at: u64, now: u64, limit: Duration) -> bool {
+    now.saturating_sub(at) < limit.as_millis() as u64
+}
+
+/// Change the list while no other process does.
+fn update<T>(dir: &Path, change: impl FnOnce(&mut Waiting) -> T) -> Result<T> {
+    fs::create_dir_all(dir)?;
+    let mut file = File::options()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(dir.join(LIST))?;
+    file.lock()?;
+    let mut text = String::new();
+    // A damaged list only loses a selection, which can be made again.
+    let mut waiting = match file.read_to_string(&mut text) {
+        Ok(_) => serde_json::from_str(&text).unwrap_or_default(),
+        Err(_) => Waiting::default(),
+    };
+    let result = change(&mut waiting);
+    let bytes = serde_json::to_vec(&waiting)?;
+    file.set_len(0)?;
+    file.rewind()?;
+    file.write_all(&bytes)?;
+    Ok(result)
+}
+
+/// Add files, and tell whether a window has to be started for them.
+fn add(dir: &Path, files: Vec<PathBuf>, now: u64, open: bool) -> Result<bool> {
+    update(dir, |waiting| {
+        waiting.added.retain(|added| within(added.at, now, STALE));
+        waiting.added.push(Added { at: now, files });
+        let start = !open && !within(waiting.started, now, OPENING);
+        if start {
+            waiting.started = now;
+        }
+        start
+    })
+}
+
+fn take_from(dir: &Path) -> Result<Vec<Added>> {
+    // The window asks often. Skip the lock while nothing can be there.
+    let empty = br#""added":[]}"#;
+    match fs::read(dir.join(LIST)) {
+        Ok(bytes) if bytes.ends_with(empty) => return Ok(Vec::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        // Another process may hold the lock right now.
+        _ => {}
+    }
+    update(dir, |waiting| std::mem::take(&mut waiting.added))
+}
+
+fn dir() -> Result<PathBuf> {
+    config::config_dir().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound).into())
+}
+
+/// Hand files to the window that is open, or open one.
+pub fn open(files: &[PathBuf]) -> Result<()> {
+    let files = files
+        .iter()
+        .map(std::path::absolute)
+        .collect::<std::io::Result<Vec<_>>>()?;
+    let running = crate::settings_window::Only::show(crate::settings_window::CUSTOM);
+    if add(&dir()?, files, now(), running)? {
+        let program = std::env::current_exe()?.with_file_name("fliq-settings.exe");
+        Command::new(program)
+            .arg("--custom")
+            .spawn()
+            .map_err(|e| FliqError::Start("fliQ Settings", e))?;
+    }
+    Ok(())
+}
+
+/// Files that were added since the last call. For the window itself.
+pub fn take() -> Result<Vec<Added>> {
+    take_from(&dir()?)
+}
+
+/// The window can be found from now on, so a click after it closes may start
+/// the next one at once.
+pub fn opened() -> Result<()> {
+    update(&dir()?, |waiting| waiting.started = 0)
+}
+
+/// What the window asked for. Everything ends up as the arguments of the
+/// command line, which validates them.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Choice {
+    Aspect {
+        ratio: crate::convert::aspect::Ratio,
+        fill: crate::convert::aspect::Fill,
+        #[serde(default)]
+        full: bool,
+        limit_kb: Option<u32>,
+    },
+    Resize {
+        size: String,
+    },
+    FitSize {
+        kb: u32,
+    },
+    FitVideo {
+        kb: u32,
+    },
+    CompressPdf,
+    ExtractPages {
+        pages: String,
+    },
+    LockPdf {
+        password: crate::secret::Secret,
+    },
+    UnlockPdf {
+        password: crate::secret::Secret,
+    },
+    ExtractText,
+}
+
+impl Choice {
+    /// Whether the command line accepts the values.
+    pub fn valid(&self) -> bool {
+        if let Self::ExtractPages { pages } = self {
+            return crate::documents::edit::ranges(pages, 65535).is_ok();
+        }
+        let mut args = self.args();
+        args.extend(["--".into(), r"C:\a".into()]);
+        serde_json::to_vec(&args).is_ok_and(|json| crate::read_shell_batch(&json[..]).is_ok())
+    }
+
+    /// `--name=value` keeps a value that starts with a dash from being taken
+    /// for another option.
+    fn args(&self) -> Vec<String> {
+        use clap::ValueEnum;
+        let name = |value: Option<clap::builder::PossibleValue>| {
+            value.map(|v| v.get_name().to_owned()).unwrap_or_default()
+        };
+        match self {
+            Self::Aspect {
+                ratio,
+                fill,
+                full,
+                limit_kb,
+            } => {
+                let mut args = vec![
+                    "aspect".to_owned(),
+                    format!("--ratio={}", name(ratio.to_possible_value())),
+                    format!("--fill={}", name(fill.to_possible_value())),
+                ];
+                if *full {
+                    args.push("--full".into());
+                }
+                args.extend(limit_kb.map(|kb| format!("--limit={kb}")));
+                args
+            }
+            Self::Resize { size } => vec!["resize".into(), format!("--size={size}")],
+            Self::FitSize { kb } => vec!["fit-size".into(), format!("--kb={kb}")],
+            Self::FitVideo { kb } => vec!["fit-video".into(), format!("--kb={kb}")],
+            Self::CompressPdf => vec!["compress-pdf".into()],
+            Self::ExtractPages { pages } => {
+                vec!["extract-pages".into(), format!("--pages={pages}")]
+            }
+            Self::LockPdf { password } => {
+                vec![
+                    "lock-pdf".into(),
+                    format!("--password={}", password.reveal()),
+                ]
+            }
+            Self::UnlockPdf { password } => vec![
+                "unlock-pdf".into(),
+                format!("--password={}", password.reveal()),
+            ],
+            Self::ExtractText => vec!["extract-text".into()],
+        }
+    }
+}
+
+/// What the files have in common, in the order of the window.
+pub fn sections(files: &[PathBuf]) -> Vec<&'static str> {
+    use crate::formats::Format;
+    let one = |path: &PathBuf| -> &'static [&'static str] {
+        let format = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .and_then(Format::from_extension_str);
+        match format {
+            Some(f) if crate::shell::resizable(f) => &["aspect", "resize", "fit-size", "text"],
+            Some(f) if f.is_video() => &["aspect", "fit-video"],
+            Some(Format::Pdf) => &["pages", "shrink", "lock", "unlock", "text"],
+            Some(Format::Bmp | Format::Tiff) => &["text"],
+            _ => &[],
+        }
+    };
+    let mut files = files.iter();
+    let mut common = files.next().map(|f| one(f).to_vec()).unwrap_or_default();
+    for file in files {
+        let other = one(file);
+        common.retain(|name| other.contains(name));
+    }
+    common
+}
+
+/// The picture that Explorer shows for a file, as PNG.
+pub fn preview(path: &Path) -> Result<Vec<u8>> {
+    use windows::{
+        core::HSTRING,
+        Win32::{
+            Foundation::SIZE,
+            Graphics::Gdi::{
+                CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP,
+                BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+            },
+            System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
+            UI::Shell::{
+                IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_THUMBNAILONLY,
+            },
+        },
+    };
+    let failure = |e: windows::core::Error| FliqError::document(Code::Internal, e.to_string());
+    // SAFETY: every handle is released on this thread before it returns, and
+    // the buffer has the size that the header describes.
+    unsafe {
+        let started = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let bitmap =
+            SHCreateItemFromParsingName::<_, _, IShellItemImageFactory>(&HSTRING::from(path), None)
+                .and_then(|item| item.GetImage(SIZE { cx: 480, cy: 480 }, SIIGBF_THUMBNAILONLY));
+        if started {
+            CoUninitialize();
+        }
+        let bitmap = bitmap.map_err(failure)?;
+        let mut info = BITMAP::default();
+        GetObjectW(
+            bitmap.into(),
+            size_of::<BITMAP>() as i32,
+            Some((&raw mut info).cast()),
+        );
+        let (width, height) = (info.bmWidth.max(0) as u32, info.bmHeight.unsigned_abs());
+        let mut pixels = Vec::new();
+        let mut rows = 0;
+        if (1..=2048).contains(&width) && (1..=2048).contains(&height) {
+            pixels = vec![0u8; width as usize * height as usize * 4];
+            let mut header = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width as i32,
+                    // Negative means that the first row is on top.
+                    biHeight: -(height as i32),
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let dc = CreateCompatibleDC(None);
+            rows = GetDIBits(
+                dc,
+                bitmap,
+                0,
+                height,
+                Some(pixels.as_mut_ptr().cast()),
+                &mut header,
+                DIB_RGB_COLORS,
+            );
+            let _ = DeleteDC(dc);
+        }
+        let _ = DeleteObject(bitmap.into());
+        if rows as u32 != height || rows == 0 {
+            return Err(FliqError::InvalidDimensions);
+        }
+        // Colors are stored as BGR, multiplied by an alpha that may be unused.
+        let opaque = pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 0);
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+            let alpha = u32::from(pixel[3]);
+            if opaque {
+                pixel[3] = 255;
+            } else if alpha != 0 && alpha != 255 {
+                for channel in &mut pixel[..3] {
+                    *channel = (u32::from(*channel) * 255 / alpha).min(255) as u8;
+                }
+            }
+        }
+        let image = image::RgbaImage::from_raw(width, height, pixels)
+            .ok_or(FliqError::InvalidDimensions)?;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png)?;
+        Ok(png.into_inner())
+    }
+}
+
+/// Start the job. The arguments travel through a pipe, because every program
+/// of the user can read the command line of another one, password included.
+pub fn run(files: &[PathBuf], choice: &Choice) -> Result<()> {
+    if files.is_empty() || files.len() > MAX_FILES {
+        return Err(FliqError::InvalidAction);
+    }
+    let mut args = choice.args();
+    args.push("--".into());
+    for file in files {
+        let text = file.to_str().ok_or(FliqError::InvalidExecutablePath)?;
+        args.push(text.to_owned());
+    }
+    let json = serde_json::to_vec(&args)?;
+    crate::read_shell_batch(json.as_slice())?;
+    let program = std::env::current_exe()?.with_file_name("fliqw.exe");
+    let mut worker = Command::new(program)
+        .arg("shell-batch")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| FliqError::Start("fliQ", e))?;
+    let mut input = worker
+        .stdin
+        .take()
+        .ok_or_else(|| FliqError::document(Code::Internal, "worker input unavailable"))?;
+    input.write_all(&json)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_of_many_processes_meet_in_one_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| vec![PathBuf::from(name)];
+        // Only the first process starts a window.
+        assert!(add(dir.path(), file("a"), 100_000, false).unwrap());
+        assert!(!add(dir.path(), file("b"), 100_050, false).unwrap());
+        assert!(!add(dir.path(), file("c"), 100_100, true).unwrap());
+        let names: Vec<_> = take_from(dir.path())
+            .unwrap()
+            .into_iter()
+            .flat_map(|added| added.files)
+            .collect();
+        assert_eq!(names, ["a", "b", "c"].map(PathBuf::from));
+        assert!(take_from(dir.path()).unwrap().is_empty());
+        // A window that never came up does not block the next click, and its
+        // files do not join a later selection.
+        assert!(!add(dir.path(), file("d"), 105_000, false).unwrap());
+        assert!(add(dir.path(), file("e"), 126_000, false).unwrap());
+        assert_eq!(take_from(dir.path()).unwrap().len(), 1);
+        fs::write(dir.path().join(LIST), b"damaged").unwrap();
+        assert!(add(dir.path(), file("f"), 200_000, false).unwrap());
+    }
+
+    #[test]
+    fn concurrent_processes_lose_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let started: usize = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..16)
+                .map(|i| {
+                    let dir = dir.path();
+                    scope.spawn(move || {
+                        add(dir, vec![PathBuf::from(i.to_string())], 100_000, false).unwrap()
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .map(|t| usize::from(t.join().unwrap()))
+                .sum()
+        });
+        assert_eq!(started, 1);
+        assert_eq!(take_from(dir.path()).unwrap().len(), 16);
+    }
+
+    #[test]
+    fn sections_are_what_all_files_have_in_common() {
+        let of = |names: &[&str]| {
+            sections(&names.iter().map(PathBuf::from).collect::<Vec<_>>()).join(" ")
+        };
+        assert_eq!(of(&["a.JPG", "b.avif"]), "aspect resize fit-size text");
+        assert_eq!(of(&["a.jpg", "b.mp4"]), "aspect");
+        assert_eq!(of(&["a.mov"]), "aspect fit-video");
+        assert_eq!(of(&["a.pdf"]), "pages shrink lock unlock text");
+        assert_eq!(of(&["a.pdf", "b.png"]), "text");
+        assert_eq!(of(&["a.pdf", "b.mp4"]), "");
+        assert_eq!(of(&[]), "");
+    }
+
+    #[test]
+    fn values_are_checked_before_the_window_closes() {
+        let valid = |json: &str| serde_json::from_str::<Choice>(json).unwrap().valid();
+        assert!(valid(r#"{"action":"resize","size":"50%"}"#));
+        assert!(!valid(r#"{"action":"resize","size":"0x5"}"#));
+        assert!(!valid(r#"{"action":"fit-size","kb":0}"#));
+        assert!(valid(r#"{"action":"extract-pages","pages":"2-4"}"#));
+        assert!(!valid(r#"{"action":"extract-pages","pages":"4-2"}"#));
+    }
+
+    #[test]
+    fn explorer_has_a_preview_of_a_photo() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wide.png");
+        image::RgbImage::from_pixel(900, 300, image::Rgb([200, 30, 40]))
+            .save(&path)
+            .unwrap();
+        // Windows Server and other systems without thumbnails have none.
+        if let Ok(png) = preview(&path) {
+            let image = image::load_from_memory(&png).unwrap().into_rgb8();
+            assert_eq!(image.width() / image.height(), 3);
+            assert_eq!(image.get_pixel(image.width() / 2, 5).0, [200, 30, 40]);
+        }
+        assert!(preview(&dir.path().join("missing.png")).is_err());
+    }
+
+    #[test]
+    fn every_choice_is_a_valid_command() {
+        for json in [
+            r#"{"action":"aspect","ratio":"9:16","fill":"blur","full":true,"limit_kb":15000}"#,
+            r#"{"action":"aspect","ratio":"16:9","fill":"crop","limit_kb":null}"#,
+            r#"{"action":"resize","size":"800x600"}"#,
+            r#"{"action":"resize","size":"50%"}"#,
+            r#"{"action":"fit-size","kb":500}"#,
+            r#"{"action":"fit-video","kb":15000}"#,
+            r#"{"action":"compress-pdf"}"#,
+            r#"{"action":"extract-pages","pages":"1,3-5"}"#,
+            r#"{"action":"lock-pdf","password":"--files -x \" ğüş"}"#,
+            r#"{"action":"unlock-pdf","password":""}"#,
+            r#"{"action":"extract-text"}"#,
+        ] {
+            let choice: Choice = serde_json::from_str(json).unwrap();
+            let mut args = choice.args();
+            args.extend(["--".into(), r"C:\a folder\-file.pdf".into()]);
+            let bytes = serde_json::to_vec(&args).unwrap();
+            let cli = crate::read_shell_batch(bytes.as_slice()).unwrap_or_else(|e| {
+                panic!("{json}: {e}");
+            });
+            if let crate::cli::Command::LockPdf { password, .. } = cli.command {
+                assert_eq!(password.unwrap().reveal(), "--files -x \" ğüş");
+            }
+        }
+        for json in [
+            r#"{"action":"register"}"#,
+            r#"{"action":"aspect","ratio":"5:1","fill":"crop"}"#,
+        ] {
+            assert!(serde_json::from_str::<Choice>(json).is_err());
+        }
+    }
+}

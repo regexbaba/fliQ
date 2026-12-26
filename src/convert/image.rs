@@ -6,7 +6,7 @@ use crate::{
 };
 use image::{
     codecs::{jpeg::JpegEncoder, png::PngEncoder, tiff::TiffEncoder},
-    imageops::{self, FilterType},
+    imageops,
     metadata::Orientation,
     DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbImage, Rgba, RgbaImage,
 };
@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ImageOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -31,6 +31,17 @@ pub struct ImageOptions {
     pub jpeg_quality: u8,
     pub webp_quality: u8,
     pub webp_lossless: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aspect: Option<super::aspect::Aspect>,
+    /// A size limit on top of another action.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit_kb: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password: Option<crate::secret::Secret>,
+    /// Chosen for this job alone, so running it again keeps these options
+    /// instead of the ones in Settings.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub custom: bool,
 }
 
 impl Default for ImageOptions {
@@ -47,6 +58,10 @@ impl Default for ImageOptions {
             jpeg_quality: 90,
             webp_quality: 85,
             webp_lossless: false,
+            aspect: None,
+            limit_kb: None,
+            password: None,
+            custom: false,
         }
     }
 }
@@ -145,7 +160,7 @@ fn decode_pixels(
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     let turned = orientation.to_exif() >= 5;
-    if image.as_bytes().len() >= 64 * 1024 * 1024 && turned {
+    if turned {
         image = match image {
             DynamicImage::ImageRgb8(buf) => DynamicImage::ImageRgb8(quarter_turn(buf, orientation)),
             DynamicImage::ImageRgba8(buf) => {
@@ -168,9 +183,81 @@ fn decode_pixels(
     Ok(((image, profile), turned))
 }
 
+/// Above this size a second copy of the picture takes too much memory.
+const TURN_IN_PLACE: usize = 256 * 1024 * 1024;
+
+pub(crate) fn quarter_turn<P>(
+    buf: image::ImageBuffer<P, Vec<P::Subpixel>>,
+    orientation: Orientation,
+) -> image::ImageBuffer<P, Vec<P::Subpixel>>
+where
+    P: image::Pixel + 'static,
+    P::Subpixel: Send + Sync,
+{
+    if size_of_val(buf.as_raw().as_slice()) > TURN_IN_PLACE {
+        return turn_in_place(buf, orientation);
+    }
+    match P::CHANNEL_COUNT {
+        3 => turn_copy::<P, 3>(buf, orientation),
+        4 => turn_copy::<P, 4>(buf, orientation),
+        _ => turn_in_place(buf, orientation),
+    }
+}
+
+/// Copies in small squares, which stay in the processor cache, on all threads
+/// of the pool. Walking along whole columns would miss the cache every time.
+fn turn_copy<P, const N: usize>(
+    buf: image::ImageBuffer<P, Vec<P::Subpixel>>,
+    orientation: Orientation,
+) -> image::ImageBuffer<P, Vec<P::Subpixel>>
+where
+    P: image::Pixel + 'static,
+    P::Subpixel: Send + Sync,
+{
+    use rayon::prelude::*;
+    const SIDE: usize = 32;
+    let (w, h) = buf.dimensions();
+    let (width, height) = (w as usize, h as usize);
+    let space = buf.color_space();
+    let mut output = vec![<P::Subpixel as image::Primitive>::DEFAULT_MIN_VALUE; width * height * N];
+    let source = buf.as_raw().as_chunks::<N>().0;
+    // Which way the rows and the columns of the source run in the result.
+    let (up, left) = match orientation {
+        Orientation::Rotate90 => (true, false),
+        Orientation::Rotate270 => (false, true),
+        Orientation::Rotate90FlipH => (false, false),
+        Orientation::Rotate270FlipH => (true, true),
+        _ => unreachable!(),
+    };
+    if height > 0 {
+        output
+            .as_chunks_mut::<N>()
+            .0
+            .par_chunks_mut(SIDE * height)
+            .enumerate()
+            .for_each(|(band, rows)| {
+                for start in (0..height).step_by(SIDE) {
+                    for (i, row) in rows.chunks_exact_mut(height).enumerate() {
+                        let line = band * SIDE + i;
+                        let x = if left { width - 1 - line } else { line };
+                        let end = (start + SIDE).min(height);
+                        for (at, pixel) in (start..end).zip(&mut row[start..end]) {
+                            let y = if up { height - 1 - at } else { at };
+                            *pixel = source[y * width + x];
+                        }
+                    }
+                }
+            });
+    }
+    let mut result =
+        image::ImageBuffer::from_raw(h, w, output).expect("rotation preserves pixel count");
+    result.set_color_space(space).expect("unchanged RGB space");
+    result
+}
+
 // Rotate rectangular buffers by following permutation cycles. One bit per
 // pixel replaces the full second image needed for an out-of-place transpose.
-fn quarter_turn<P: image::Pixel + 'static>(
+fn turn_in_place<P: image::Pixel + 'static>(
     mut buf: image::ImageBuffer<P, Vec<P::Subpixel>>,
     orientation: Orientation,
 ) -> image::ImageBuffer<P, Vec<P::Subpixel>> {
@@ -395,7 +482,7 @@ fn write_icon(image: DynamicImage, writer: impl Write) -> Result<()> {
     use ico::{IconDir, IconDirEntry, IconImage, ResourceType};
     let mut dir = IconDir::new(ResourceType::Icon);
     for size in [16, 32, 48, 256] {
-        let mut scaled = image.resize(size, size, FilterType::Lanczos3).into_rgba8();
+        let mut scaled = super::scale::within(&image, size)?.into_rgba8();
         if size <= 32 {
             let sharp = imageops::unsharpen(&scaled, 0.7, 3);
             for (pixel, detail) in scaled.pixels_mut().zip(sharp.pixels()) {
@@ -476,14 +563,21 @@ mod tests {
     fn quarter_turn_reuses_pixels_and_matches_exif() {
         use Orientation::*;
         for o in [Rotate90, Rotate270, Rotate90FlipH, Rotate270FlipH] {
-            for (w, h) in [(1, 9), (7, 5), (6, 6), (14, 17)] {
+            for (w, h) in [(1, 9), (7, 5), (6, 6), (14, 17), (70, 45), (33, 96)] {
                 let buf = RgbImage::from_fn(w, h, |x, y| image::Rgb([x as u8, y as u8, 42]));
                 let ptr = buf.as_ptr();
                 let mut expected = DynamicImage::ImageRgb8(buf.clone());
                 expected.apply_orientation(o);
-                let actual = quarter_turn(buf, o);
+                assert_eq!(quarter_turn(buf.clone(), o), expected.to_rgb8());
+                let actual = turn_in_place(buf, o);
                 assert_eq!(actual.as_ptr(), ptr);
-                assert_eq!(actual, expected.into_rgb8());
+                assert_eq!(actual, expected.to_rgb8());
+                let wide = image::RgbaImage::from_fn(w, h, |x, y| {
+                    image::Rgba([x as u8, y as u8, 7, (x * y) as u8])
+                });
+                let mut expected = DynamicImage::ImageRgba8(wide.clone());
+                expected.apply_orientation(o);
+                assert_eq!(quarter_turn(wide, o), expected.into_rgba8());
             }
         }
     }

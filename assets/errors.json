@@ -536,18 +536,18 @@
           "code": "FQ-402",
           "en": {
             "title": "The PDF is protected by a password",
-            "cause": "fliQ does not open password protected PDFs and never asks for the password.",
+            "cause": "fliQ opens a protected PDF only to remove a password that you know.",
             "fix": [
-              "If you are allowed to use the file, open it with its password and save a copy without one.",
-              "Convert the copy."
+              "Right-click the PDF, choose fliQ → Custom… → Remove password and enter the password.",
+              "Convert the copy without a password."
             ]
           },
           "tr": {
             "title": "PDF parola korumalı",
-            "cause": "fliQ parola korumalı PDF'leri açmaz ve parola sormaz.",
+            "cause": "fliQ korumalı bir PDF'i yalnızca bildiğiniz parolayı kaldırmak için açar.",
             "fix": [
-              "Dosyayı kullanma hakkınız varsa parolasıyla açıp parolasız bir kopya kaydedin.",
-              "Kopyayı dönüştürün."
+              "PDF'e sağ tıklayıp fliQ → Özel ayarla… → Parolayı kaldır'ı seçin ve parolayı girin.",
+              "Parolasız kopyayı dönüştürün."
             ]
           }
         },
@@ -795,6 +795,44 @@
             "cause": "Görsellerin toplamı bir PDF'in alabileceği boyutu aşıyor.",
             "fix": [
               "Tek seferde daha az görsel birleştirin veya önce onları küçültün."
+            ]
+          }
+        },
+        {
+          "code": "FQ-417",
+          "en": {
+            "title": "The password is wrong or missing",
+            "cause": "The PDF did not open with the password that was entered, or none was entered.",
+            "fix": [
+              "Check capital letters and the keyboard language, then enter the password again.",
+              "fliQ cannot find a forgotten password. Ask the person who sent the file for it."
+            ]
+          },
+          "tr": {
+            "title": "Parola yanlış veya eksik",
+            "cause": "PDF girilen parolayla açılmadı veya parola girilmedi.",
+            "fix": [
+              "Büyük harfleri ve klavye dilini denetleyip parolayı yeniden girin.",
+              "fliQ unutulan parolayı bulamaz. Parolayı dosyayı gönderen kişiden isteyin."
+            ]
+          }
+        },
+        {
+          "code": "FQ-418",
+          "en": {
+            "title": "No text was found",
+            "cause": "Windows did not recognize any text in this file.",
+            "fix": [
+              "Use a sharper or larger picture in which the text is upright.",
+              "Check that the language of the text is installed in Windows under Settings → Time & language → Language & region."
+            ]
+          },
+          "tr": {
+            "title": "Metin bulunamadı",
+            "cause": "Windows bu dosyada tanıyabildiği bir metin bulamadı.",
+            "fix": [
+              "Metnin düz durduğu, daha net veya daha büyük bir görsel kullanın.",
+              "Metnin dilinin Windows'ta Ayarlar → Zaman ve dil → Dil ve bölge altında kurulu olduğunu denetleyin."
             ]
           }
         }
@@ -1161,6 +1199,25 @@
             "cause": "Video, ses ve HEIC dönüştürme, fliQ'in yalnızca Windows'ta sunduğu bölümleri kullanır.",
             "fix": [
               "Bu dönüştürmeyi Windows 10 veya 11 yüklü bir bilgisayarda yapın."
+            ]
+          }
+        },
+        {
+          "code": "FQ-610",
+          "en": {
+            "title": "Windows text recognition is not installed",
+            "cause": "Reading text from pictures uses the recognizer of Windows, which comes with a language. No installed language has it.",
+            "fix": [
+              "Open Settings → Time & language → Language & region and add a language, such as Turkish or English.",
+              "Open the options of the language, install Optical character recognition if it is listed, and retry."
+            ]
+          },
+          "tr": {
+            "title": "Windows metin tanıma özelliği kurulu değil",
+            "cause": "Görsellerdeki metin, Windows'un dille birlikte gelen tanıma özelliğiyle okunur. Kurulu dillerin hiçbirinde bu özellik yok.",
+            "fix": [
+              "Ayarlar → Zaman ve dil → Dil ve bölge bölümünü açıp Türkçe veya İngilizce gibi bir dil ekleyin.",
+              "Dilin seçeneklerini açın, listede Optik karakter tanıma varsa kurun ve yeniden deneyin."
             ]
           }
         }

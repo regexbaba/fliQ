@@ -1,7 +1,7 @@
-use super::{encoders, execute, manager, probe_input};
+use super::{encoders, execute, manager, probe_input, social::Frame};
 use crate::{
     config::{PerformanceMode, VideoQuality},
-    convert::image::ImageOptions,
+    convert::{aspect::Aspect, image::ImageOptions},
     error::{Code, FliqError, Result},
     formats::Format,
     notify::MediaProgress,
@@ -66,7 +66,12 @@ fn enough_savings(input: u64, output: u64) -> bool {
     input > 0 && u128::from(output) * 100 <= u128::from(input) * 97
 }
 
-fn video_args(encoder: &str, preset: &Preset, kbps: Option<u64>) -> Vec<String> {
+fn video_args(
+    encoder: &str,
+    preset: &Preset,
+    kbps: Option<u64>,
+    frame: Option<&Frame>,
+) -> Vec<String> {
     let mut args: Vec<String> = [
         "-map", "0:V:0", "-map", "0:a:0?", "-sn", "-dn", "-c:v", encoder,
     ]
@@ -92,19 +97,16 @@ fn video_args(encoder: &str, preset: &Preset, kbps: Option<u64>) -> Vec<String> 
         }
         (_, None) => {}
     }
-    args.extend(
-        [
-            "-vf",
-            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-        ]
-        .map(String::from),
-    );
+    if encoder == "libx264" {
+        // The slow preset looks 50 frames ahead, which alone takes most of the
+        // memory limit at 1080p.
+        let buffers = frame.map_or("rc-lookahead=20", Frame::x264);
+        args.extend(["-x264-params", buffers].map(String::from));
+    }
+    let filter = frame.map_or("pad=ceil(iw/2)*2:ceil(ih/2)*2", |f| &f.filter);
+    args.extend(["-vf", filter, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a"].map(String::from));
     args.push(format!("{}k", preset.audio_kbps));
+    args.extend(frame.iter().flat_map(|f| f.args()));
     args.extend(["-movflags", "+faststart", "-f", "mp4"].map(String::from));
     args
 }
@@ -121,16 +123,21 @@ pub(crate) fn compress(
     input: &Path,
     opts: &ImageOptions,
     target_kb: Option<u32>,
+    aspect: Option<Aspect>,
     notifications: Option<bool>,
 ) -> Result<PathBuf> {
-    let preset = preset(opts.video_quality);
+    // The platforms encode every upload again, so it has to start out good.
+    let preset = preset(match aspect {
+        Some(_) => VideoQuality::High,
+        None => opts.video_quality,
+    });
     let size = std::fs::metadata(input)?.len();
     let cap = match target_kb {
         Some(0) => return Err(FliqError::SizeLimit),
         Some(kb) => Some(u64::from(kb) * 1000),
         None => None,
     };
-    if cap.is_some_and(|cap| size <= cap) {
+    if aspect.is_none() && cap.is_some_and(|cap| size <= cap) {
         return Ok(input.to_owned());
     }
     let threads = crate::resources::media_threads(opts);
@@ -147,6 +154,22 @@ pub(crate) fn compress(
         return Err(FliqError::media(Code::NoVideo, "input has no video stream"));
     }
     let listing = encoders(pack)?;
+    let frame = aspect.map(|aspect| Frame::new(aspect, &info));
+    // FFmpeg finds the table by its name in the folder where it runs.
+    let table = match (&frame, info.hdr) {
+        (Some(_), Some(hdr)) => {
+            let dir = tempfile::tempdir()?;
+            hdr.write(dir.path())?;
+            Some(dir)
+        }
+        _ => None,
+    };
+    let suffix = match aspect {
+        Some(aspect) => aspect.ratio.suffix(),
+        None if cap.is_some() => "-fitted".into(),
+        None => "-compressed".into(),
+    };
+    let pixels = frame.as_ref().map_or(info.pixels, |f| f.pixels());
     let audio = if info.audio_codec.is_some() {
         preset.audio_kbps
     } else {
@@ -160,12 +183,16 @@ pub(crate) fn compress(
     // or busy. Retry only encoder failures, never cancellation or I/O errors.
     let mut last = FliqError::media(Code::NoEncoder, "No H.264 encoder available");
     for encoder in candidates(listing, opts.performance_mode) {
-        if let Err(err) = super::check_frame_size(encoder, info.pixels) {
+        if let Err(err) = super::check_frame_size(encoder, pixels) {
             super::remember_failure(&mut last, err)?;
             continue;
         }
         let mut kbps = match cap {
-            Some(cap) => Some(video_kbps(cap, info.duration, audio).ok_or(FliqError::SizeLimit)?),
+            Some(cap) => {
+                let kbps = video_kbps(cap, info.duration, audio).ok_or(FliqError::SizeLimit)?;
+                Some(frame.as_ref().map_or(kbps, |f| kbps.min(f.kbps())))
+            }
+            None if frame.is_some() && encoder != "libx264" => frame.as_ref().map(Frame::kbps),
             // Without CRF support, derive a bitrate from the source's average rate.
             None if encoder != "libx264" => {
                 let source = size as f64 * 8.0 / info.duration.max(0.001) / 1000.0;
@@ -175,45 +202,39 @@ pub(crate) fn compress(
             None => None,
         };
         let mut skipped = false;
-        let output = write_media_variant(
-            input,
-            Format::Mp4,
-            if cap.is_some() {
-                "-fitted"
-            } else {
-                "-compressed"
-            },
-            |temp| {
-                for attempt in 0..=RETRIES {
-                    let mut cmd = super::media_command(pack, &absolute, &threads, "1", &[]);
-                    let mut args = video_args(encoder, &preset, kbps);
-                    super::plan::tune_video(&mut args, encoder, info.pixels, false);
-                    cmd.args(["-threads", &threads]).args(args).arg(temp);
-                    let span = if cap.is_some() { RETRIES + 1 } else { 1 };
-                    execute(&mut cmd, info.duration, |percent| {
-                        progress.update((attempt * 100 + percent) / span);
-                        progress.cancelled()
-                    })?;
-                    if progress.cancelled() {
+        let output = write_media_variant(input, Format::Mp4, &suffix, |temp| {
+            for attempt in 0..=RETRIES {
+                let mut cmd = super::media_command(pack, &absolute, &threads, "1", &[]);
+                if let Some(dir) = &table {
+                    cmd.current_dir(dir.path());
+                }
+                let mut args = video_args(encoder, &preset, kbps, frame.as_ref());
+                super::plan::tune_video(&mut args, encoder, pixels, false);
+                cmd.args(["-threads", &threads]).args(args).arg(temp);
+                let span = if cap.is_some() { RETRIES + 1 } else { 1 };
+                execute(&mut cmd, info.duration, |percent| {
+                    progress.update((attempt * 100 + percent) / span);
+                    progress.cancelled()
+                })?;
+                if progress.cancelled() {
+                    return Err(FliqError::Cancelled);
+                }
+                let actual = std::fs::metadata(temp)?.len();
+                let fits = cap.is_none_or(|cap| actual <= cap);
+                if fits {
+                    if cap.is_none() && frame.is_none() && !enough_savings(size, actual) {
+                        skipped = true;
                         return Err(FliqError::Cancelled);
                     }
-                    let actual = std::fs::metadata(temp)?.len();
-                    let fits = cap.is_none_or(|cap| actual <= cap);
-                    if fits {
-                        if cap.is_none() && !enough_savings(size, actual) {
-                            skipped = true;
-                            return Err(FliqError::Cancelled);
-                        }
-                        return Ok(());
-                    }
-                    let (Some(cap), Some(current)) = (cap, kbps) else {
-                        break;
-                    };
-                    kbps = Some(next_kbps(current, actual, cap).ok_or(FliqError::SizeLimit)?);
+                    return Ok(());
                 }
-                Err(FliqError::SizeLimit)
-            },
-        );
+                let (Some(cap), Some(current)) = (cap, kbps) else {
+                    break;
+                };
+                kbps = Some(next_kbps(current, actual, cap).ok_or(FliqError::SizeLimit)?);
+            }
+            Err(FliqError::SizeLimit)
+        });
         match output {
             Err(FliqError::Cancelled) if skipped => return Ok(input.to_owned()),
             Ok(path) => {
@@ -265,13 +286,13 @@ mod tests {
         assert!(original.len() > 200_000);
         let quality = &ImageOptions::default();
         assert!(matches!(
-            compress(&input, quality, Some(1), None),
+            compress(&input, quality, Some(1), None, None),
             Err(FliqError::SizeLimit)
         ));
         let existing = dir.path().join("video sample-fitted.mp4");
         assert!(!existing.exists());
         std::fs::write(&existing, b"keep").unwrap();
-        let output = compress(&input, quality, Some(200), None).unwrap();
+        let output = compress(&input, quality, Some(200), None, None).unwrap();
         assert_ne!(output, existing);
         assert!(std::fs::metadata(&output).unwrap().len() <= 200_000);
         let probe = probe_input(pack, &output).unwrap();
@@ -331,10 +352,10 @@ mod tests {
     #[test]
     fn args_switch_between_crf_and_bitrate() {
         let p = preset(VideoQuality::Balanced);
-        let crf = video_args("libx264", &p, None);
+        let crf = video_args("libx264", &p, None, None);
         assert!(crf.windows(2).any(|w| w == ["-crf", "26"]));
         assert!(crf.windows(2).any(|w| w == ["-map", "0:a:0?"]));
-        let abr = video_args("libopenh264", &p, Some(500));
+        let abr = video_args("libopenh264", &p, Some(500), None);
         assert!(abr.windows(2).any(|w| w == ["-b:v", "500k"]));
         assert!(!abr.iter().any(|a| a == "-crf"));
     }

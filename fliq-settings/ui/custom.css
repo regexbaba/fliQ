@@ -1,0 +1,267 @@
+/* The window behind "Custom". Colors, type and controls come from styles.css. */
+.custom-header {
+  align-items: baseline;
+  gap: 10px;
+}
+
+.custom-header h1 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.custom-header p {
+  flex-shrink: 0;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+/* This window is narrower than Settings and keeps its list on the side. */
+.app-shell .app-body {
+  flex-direction: row;
+}
+
+.app-body .custom-nav {
+  width: 164px;
+  max-height: none;
+  padding: 18px 12px;
+  flex-flow: column;
+  border-right: 1px solid var(--divider);
+  border-bottom: 0;
+}
+
+.custom-nav .nav-link {
+  width: 100%;
+  border-width: 0 0 0 2px;
+  background: transparent;
+  text-align: left;
+}
+
+.custom-nav .nav-link:hover {
+  background: var(--surface-hover);
+}
+
+.custom-nav .nav-link[aria-selected="true"] {
+  color: var(--accent);
+  font-weight: 600;
+  border-left-color: var(--accent);
+}
+
+.custom-main {
+  padding: 10px 24px 20px;
+}
+
+.custom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 52px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--divider);
+}
+
+.custom-field {
+  display: flex;
+  gap: 8px;
+}
+
+.custom-select {
+  width: auto;
+  font-family: inherit;
+  text-align: left;
+}
+
+.custom-password {
+  width: 220px;
+  font-family: inherit;
+  text-align: left;
+}
+
+.custom-note {
+  max-width: 52ch;
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 0;
+}
+
+.presets .btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.presets small,
+.ratio small {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* Formats */
+.aspect-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 148px;
+  gap: 24px;
+  align-items: start;
+}
+
+.aspect-panel[hidden] {
+  display: none;
+}
+
+.ratio-group {
+  margin: 0;
+  padding: 8px 0 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.ratio {
+  position: relative;
+  display: grid;
+  grid-template-columns: 28px 40px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  min-height: 34px;
+  padding: 3px 8px 3px 6px;
+  border-left: 2px solid transparent;
+  font-size: 13px;
+}
+
+.ratio:hover {
+  background: var(--surface-hover);
+}
+
+.ratio input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+}
+
+.ratio:has(:checked) {
+  border-left-color: var(--accent);
+}
+
+.ratio:has(:checked) .ratio-name,
+.ratio:has(:checked) svg {
+  color: var(--accent);
+}
+
+.ratio:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.ratio svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.ratio-name {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ratio-use {
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aspect-preview {
+  position: sticky;
+  top: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.aspect-preview p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.frame {
+  position: relative;
+  max-width: 148px;
+  overflow: hidden;
+  background: var(--surface-active);
+  outline: 1px solid var(--border-strong);
+}
+
+.frame img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.frame #frame-back {
+  filter: blur(8px);
+  transform: scale(1.15);
+}
+
+.frame[data-fill="blur"] #frame-front,
+.frame[data-fill="white"] #frame-front,
+.frame[data-fill="black"] #frame-front {
+  object-fit: contain;
+}
+
+.frame[data-fill="white"] {
+  background: #fff;
+}
+
+.frame[data-fill="black"] {
+  background: #000;
+}
+
+/* Footer */
+.custom-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 12px 24px;
+  border-top: 1px solid var(--divider);
+}
+
+.custom-footer p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.custom-footer p.error {
+  color: var(--danger);
+}
+
+@media (max-width: 700px) {
+  .ratio small {
+    display: none;
+  }
+
+  .ratio {
+    grid-template-columns: 28px 40px minmax(0, 1fr);
+  }
+}

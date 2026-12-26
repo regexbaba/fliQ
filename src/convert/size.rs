@@ -11,7 +11,6 @@ use image::{
         png::{PngDecoder, PngEncoder},
         webp::WebPDecoder,
     },
-    imageops::FilterType,
     DynamicImage,
 };
 use std::{
@@ -76,7 +75,7 @@ impl Resize {
     }
 }
 
-fn encode(
+pub(super) fn encode(
     image: &DynamicImage,
     format: Format,
     quality: u8,
@@ -107,7 +106,7 @@ fn encode(
 
 // Measure actual encoded bytes. Keep a passing candidate even when encoder
 // sizes fluctuate between adjacent quality settings.
-fn fit(
+pub(super) fn fit(
     image: &DynamicImage,
     format: Format,
     cap: usize,
@@ -117,26 +116,78 @@ fn fit(
         let bytes = encode(image, format, 100, true, profile)?;
         return Ok((bytes.len() <= cap).then_some(bytes));
     }
-    let mut low = 45;
-    let mut high = 95;
-    let mut best = None;
-    while low <= high {
-        let q = if best.is_none() {
-            low
-        } else {
+    let mut best = encode(image, format, LOWEST, false, profile)?;
+    if best.len() > cap {
+        return Ok(None);
+    }
+    // The best quality lies from `low` up to, but not including, `high`.
+    let (mut low, mut high) = (LOWEST, HIGHEST + 1);
+    let mut above = None;
+    let mut halve = false;
+    while high - low > 1 {
+        let q = if halve {
             low + (high - low) / 2
+        } else {
+            guess((low, best.len()), (high, above), cap)
         };
+        let width = high - low;
         let bytes = encode(image, format, q, false, profile)?;
         if bytes.len() <= cap {
-            best = Some(bytes);
-            low = q + 1;
-        } else if best.is_none() {
-            break;
+            best = bytes;
+            low = q;
         } else {
-            high = q - 1;
+            above = Some(bytes.len());
+            high = q;
+        }
+        // A guess that ruled out little is followed by a plain bisection.
+        halve = !halve && high - low > width / 2;
+    }
+    Ok(Some(best))
+}
+
+const LOWEST: u8 = 45;
+const HIGHEST: u8 = 95;
+
+/// Where the cap probably lies between two qualities. File sizes grow about
+/// exponentially with quality, so this finds it in fewer tries than halving.
+fn guess(low: (u8, usize), high: (u8, Option<usize>), cap: usize) -> u8 {
+    let log = |size: usize| (size.max(1) as f64).ln();
+    // From the lowest to the highest quality a photo grows about five times.
+    let above = high.1.map_or(log(low.1) + 1.6, log);
+    let part = (log(cap) - log(low.1)) / (above - log(low.1)).max(f64::EPSILON);
+    let step = (f64::from(high.0 - low.0) * part.clamp(0., 1.)) as u8;
+    (low.0 + step).clamp(low.0 + 1, high.0 - 1)
+}
+
+#[test]
+fn fit_finds_the_highest_quality_that_fits() {
+    let image = DynamicImage::ImageRgb8(image::RgbImage::from_fn(96, 64, |x, y| {
+        image::Rgb([
+            ((x * 37) ^ (y * 11)) as u8,
+            (x + y * 2) as u8,
+            (x * y) as u8,
+        ])
+    }));
+    for format in [Format::Jpeg, Format::Webp] {
+        let sizes: Vec<_> = (LOWEST..=HIGHEST)
+            .map(|q| encode(&image, format, q, false, None).unwrap().len())
+            .collect();
+        for cap in (sizes[0] - 1..sizes[50] + 40).step_by(97) {
+            let found = fit(&image, format, cap, None).unwrap().map(|b| b.len());
+            // Sizes hardly ever drop as quality rises, but do not have to grow.
+            let expected = sizes.iter().rposition(|&size| size <= cap);
+            match (found, expected) {
+                (None, _) => assert!(sizes[0] > cap),
+                (Some(size), Some(at)) => {
+                    assert!(
+                        size <= cap && size >= sizes[at] * 97 / 100,
+                        "{size} {at} {cap}"
+                    );
+                }
+                other => panic!("{other:?}"),
+            }
         }
     }
-    Ok(best)
 }
 
 #[test]
@@ -150,7 +201,7 @@ fn fit_rejects_a_cap_that_only_covers_pixels() {
     }
 }
 
-fn static_format(path: &Path) -> Result<Format> {
+pub(super) fn static_format(path: &Path) -> Result<Format> {
     let format = detect(path)?;
     let reader = || File::open(path).map(BufReader::new);
     match format {
@@ -160,17 +211,25 @@ fn static_format(path: &Path) -> Result<Format> {
         Format::Webp if WebPDecoder::new(reader()?)?.has_animation() => {
             return Err(FliqError::AnimatedImage)
         }
-        Format::Jpeg | Format::Png | Format::Webp | Format::Heic => {}
+        Format::Jpeg | Format::Png | Format::Webp | Format::Heic | Format::Avif => {}
         _ => return Err(FliqError::UnsupportedFormat),
     }
     Ok(format)
 }
 
-fn decode_input(path: &Path, format: Format) -> Result<super::image::Decoded> {
-    if format == Format::Heic {
-        crate::documents::heif::decode(path)
-    } else {
-        decode(path)
+/// fliQ does not write HEIC and AVIF, so edited copies are JPEG.
+pub(super) fn written_as(format: Format) -> Format {
+    match format {
+        Format::Heic | Format::Avif => Format::Jpeg,
+        other => other,
+    }
+}
+
+pub(super) fn decode_input(path: &Path, format: Format) -> Result<super::image::Decoded> {
+    match format {
+        Format::Heic => crate::documents::heif::decode(path),
+        Format::Avif => super::avif::decode(path),
+        _ => decode(path),
     }
 }
 
@@ -227,7 +286,7 @@ pub(super) fn profile(path: &Path, opts: &ImageOptions) -> Result<PathBuf> {
     let (w, h) = (image.width(), image.height());
     let (x, y) = Resize::Box(p.width.into(), p.height.into()).dimensions(w, h)?;
     if (x, y) != (w, h) {
-        image = image.resize_exact(x, y, FilterType::Lanczos3);
+        image = super::scale::exact(&image, x, y)?;
     }
     let options = ImageOptions {
         jpeg_quality: p.quality,
@@ -275,12 +334,7 @@ pub(super) fn transform(path: &Path, opts: &ImageOptions, limit: bool) -> Result
     if limit && fs::metadata(path)?.len() <= cap as u64 {
         return Ok(path.to_owned());
     }
-    // Windows cannot write HEIC, so resize and fit write a JPEG copy.
-    let output = if format == Format::Heic {
-        Format::Jpeg
-    } else {
-        format
-    };
+    let output = written_as(format);
     let (mut image, mut profile) = decode_input(path, format)?;
     // A large profile would leave too little room for the picture.
     if let Some(data) = profile.take_if(|data| limit && data.len() > cap / 4) {
@@ -306,7 +360,7 @@ pub(super) fn transform(path: &Path, opts: &ImageOptions, limit: bool) -> Result
         if (x, y) == (w, h) {
             return Ok(path.to_owned());
         }
-        let scaled = image.resize_exact(x, y, FilterType::Lanczos3);
+        let scaled = super::scale::exact(&image, x, y)?;
         let quality = if output == Format::Jpeg {
             opts.jpeg_quality
         } else {
@@ -329,7 +383,7 @@ pub(super) fn transform(path: &Path, opts: &ImageOptions, limit: bool) -> Result
         let candidate = if edge == w.max(h) {
             &image
         } else {
-            scaled = image.resize(edge, edge, FilterType::Lanczos3);
+            scaled = super::scale::within(&image, edge)?;
             &scaled
         };
         if let Some(bytes) = fit(candidate, output, cap, profile.as_deref())? {

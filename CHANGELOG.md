@@ -4,6 +4,33 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+## [0.3.0-beta.7] - 2026-12-26
+
+This Windows x64 beta adds a window for the options of a single job. It makes pictures and videos ready for social media, shrinks PDFs and protects them with a password, reads the text of scans, and opens AVIF pictures. Upgrading from an earlier version keeps your settings, profiles and operation history.
+
+Install manually or extract the portable ZIP. This build is unsigned. SmartScreen may warn about the publisher. Check the download against SHA256SUMS.txt before running it. On Windows 11, press Shift+F10 for the classic menu.
+
+### Added
+
+- The Explorer menu has a new **Custom…** entry for pictures, videos and PDFs. Its window asks for the options of one job, such as size, file size limit, PDF pages or a password, and leaves the saved settings alone.
+- Pictures and videos can be turned into 9:16, 2:3, 3:4, 4:5, 1:1, 4:3, 3:2 and 16:9 in the size that social media platforms publish. Each format has an icon that shows its shape. What does not fit is cropped, or shown whole in front of a blurred copy, white or black.
+- The window has ready file size limits for WhatsApp, Discord and mail.
+- AVIF pictures open without a codec from the Microsoft Store and convert to JPEG, PNG, WebP and PDF.
+- **Compress PDF** makes PDFs with photos smaller. Text stays sharp, and a copy is kept only if it saves space.
+- PDFs can be protected with a password, and a password that you know can be removed. The password is never written to the settings, the history or the log.
+- **Extract text** saves the text of pictures, scans and PDFs as a text file. Windows reads it on this computer; nothing is uploaded.
+- WAV, FLAC, OGG and MP3 files convert to M4A.
+
+### Changed
+
+- Resizing, icons, file size fitting and phone photos that lie on their side are faster: on a test PC shrinking a 24-megapixel photo took 247 ms instead of 457, an icon 246 ms instead of 694, fitting a 12-megapixel photo into 500 KB 833 ms instead of 1405, and turning a 24-megapixel photo upright 347 ms instead of 950.
+- The README is shorter and starts with what fliQ does. The details of every action and setting moved to the new `docs/guide.md`.
+- Automated tests also cover the new window in Edge, and the upgrade from 0.3.0-beta.6.
+
+### Fixed
+
+- Compressing a Full HD video in High quality no longer stops with FQ-509 when an FFmpeg from another source is used.
+
 ## [0.3.0-beta.6] - 2026-12-24
 
 This Windows x64 beta brings back files that a shutdown interrupted, lets you hide the menu actions you never use, and moves undone files to the Recycle Bin. Upgrading from an earlier version keeps your settings, profiles and operation history.

@@ -72,6 +72,53 @@ pub enum Command {
         #[arg(required=true,num_args=1..)]
         files: Vec<PathBuf>,
     },
+    /// Make a PDF smaller without changing what its pages show.
+    CompressPdf {
+        #[arg(required=true,num_args=1..)]
+        files: Vec<PathBuf>,
+    },
+    /// Protect PDFs with a password. Asks for it when --password is missing.
+    LockPdf {
+        #[arg(long, value_name = "TEXT")]
+        password: Option<crate::secret::Secret>,
+        #[arg(required=true,num_args=1..)]
+        files: Vec<PathBuf>,
+    },
+    /// Save copies of PDFs without the password that you know.
+    UnlockPdf {
+        #[arg(long, value_name = "TEXT")]
+        password: Option<crate::secret::Secret>,
+        #[arg(required=true,num_args=1..)]
+        files: Vec<PathBuf>,
+    },
+    /// Save the text of pictures and PDFs as a text file.
+    ExtractText {
+        #[arg(required=true,num_args=1..)]
+        files: Vec<PathBuf>,
+    },
+    /// Turn pictures and videos into a known format such as 9:16.
+    Aspect {
+        #[arg(long, value_enum)]
+        ratio: crate::convert::aspect::Ratio,
+        /// What to do with a picture of another shape.
+        #[arg(long, value_enum, default_value = "crop")]
+        fill: crate::convert::aspect::Fill,
+        /// Keep the resolution of pictures instead of the size to publish.
+        #[arg(long)]
+        full: bool,
+        /// Largest file size in decimal kilobytes.
+        #[arg(long, value_name = "KB", value_parser = clap::value_parser!(u32).range(1..=10_000_000))]
+        limit: Option<u32>,
+        #[arg(required=true,num_args=1..)]
+        files: Vec<PathBuf>,
+    },
+    /// Open the window that asks for the options of one job.
+    #[cfg(windows)]
+    #[command(hide = true)]
+    Custom {
+        #[arg(required=true,num_args=1..)]
+        files: Vec<PathBuf>,
+    },
     /// Remove location and metadata without re-encoding image pixels.
     Strip {
         #[arg(required = true, num_args = 1..)]

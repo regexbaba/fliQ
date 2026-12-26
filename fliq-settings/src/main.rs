@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod custom;
+
 use fliq::{
     config::{Config, Theme},
     formats::Format,
@@ -340,9 +343,25 @@ async fn report_open() -> Result<(), String> {
 
 fn main() {
     #[cfg(windows)]
-    let Some(mut only) = fliq::settings_window::Only::claim() else {
+    let asks = std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--custom");
+    #[cfg(not(windows))]
+    let asks = false;
+    #[cfg(windows)]
+    let Some(mut only) = fliq::settings_window::Only::claim(if asks {
+        fliq::settings_window::CUSTOM
+    } else {
+        fliq::settings_window::SETTINGS
+    }) else {
         return;
     };
+    #[cfg(windows)]
+    let selection = custom::Selection::default();
+    #[cfg(windows)]
+    if asks && !selection.refresh() {
+        return;
+    }
     if let Err(err) = tauri::Builder::default()
         .setup(move |app| {
             let config = Config::load();
@@ -359,23 +378,38 @@ fn main() {
                 dark,
                 std::time::Duration::from_millis(700),
             );
-            let mut window = tauri::WebviewWindowBuilder::from_config(
-                app,
-                &app.config().app.windows[0],
-            )?
-            .title(words.text("ui-title"))
-            .theme(theme)
-            .initialization_script(first_state(config))
-            // Starting the graphics process delays the first picture by about
-            // 200 ms, and this page draws as smoothly without it. The features
-            // are the ones that Tauri turns off by default.
-            .additional_browser_args(
-                "--disable-gpu --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
-            )
-            // The page changes its title with the language; the title bar follows.
-            .on_document_title_changed(|window, title| {
-                let _ = window.set_title(&title);
-            });
+            let mut shape = app.config().app.windows[0].clone();
+            if asks {
+                shape.url = tauri::WebviewUrl::App("custom.html".into());
+                #[cfg(windows)]
+                {
+                    (shape.width, shape.height) = selection.window_size();
+                }
+                (shape.min_width, shape.min_height) = (Some(620.0), Some(430.0));
+            }
+            let title = if asks { "ui-custom-title" } else { "ui-title" };
+            #[cfg(windows)]
+            let first = if asks {
+                selection.first_state(&config)
+            } else {
+                first_state(config)
+            };
+            #[cfg(not(windows))]
+            let first = first_state(config);
+            let mut window = tauri::WebviewWindowBuilder::from_config(app, &shape)?
+                .title(words.text(title))
+                .theme(theme)
+                .initialization_script(first)
+                // Starting the graphics process delays the first picture by about
+                // 200 ms, and this page draws as smoothly without it. The features
+                // are the ones that Tauri turns off by default.
+                .additional_browser_args(
+                    "--disable-gpu --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+                )
+                // The page changes its title with the language; the title bar follows.
+                .on_document_title_changed(|window, title| {
+                    let _ = window.set_title(&title);
+                });
             // Without this the window is white until the page is drawn.
             window = window.background_color(if dark {
                 (0x1e, 0x1e, 0x1e).into()
@@ -396,6 +430,10 @@ fn main() {
                 use tauri::Manager;
                 only.opened(_window.hwnd()?.0 as isize);
                 app.manage(std::sync::Mutex::new(only));
+                if asks {
+                    let _ = fliq::custom::opened();
+                }
+                app.manage(selection);
             }
             Ok(())
         })
@@ -437,7 +475,15 @@ fn main() {
             #[cfg(windows)]
             report_details,
             #[cfg(windows)]
-            report_open
+            report_open,
+            #[cfg(windows)]
+            custom::custom_files,
+            #[cfg(windows)]
+            custom::custom_preview,
+            #[cfg(windows)]
+            custom::custom_start,
+            #[cfg(windows)]
+            custom::custom_close
         ])
         .run(tauri::generate_context!())
     {

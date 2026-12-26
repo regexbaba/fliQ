@@ -75,7 +75,7 @@ def source(folder, ext, heic, exe, env):
         item.unlink()
     else:
         fixture = {"svg": "drawing.svg", "md": "notes.md", "csv": "table.csv",
-                   "mkv": "clip.mkv"}.get(ext, "sample." + ext)
+                   "mkv": "clip.mkv", "avif": "avif/rgb_420.avif"}.get(ext, "sample." + ext)
         shutil.copyfile(heic if ext == "heic" else FIXTURES / fixture, path)
     return path
 

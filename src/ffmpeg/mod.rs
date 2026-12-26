@@ -1,7 +1,9 @@
 pub(crate) mod compress;
 pub(crate) mod manager;
 mod plan;
+mod social;
 mod system;
+mod tone;
 
 use crate::{
     error::{Code, FliqError, Result},
@@ -233,7 +235,7 @@ fn probe_input(pack: &manager::Pack, absolute: &Path) -> Result<plan::Probe> {
             "-v",
             "error",
             "-show_entries",
-            "stream=codec_type,codec_name,width,height,duration,pix_fmt,field_order:stream_disposition=attached_pic:stream_side_data=side_data_type:format=duration",
+            "stream=codec_type,codec_name,width,height,duration,pix_fmt,field_order,avg_frame_rate,color_space,color_transfer:stream_disposition=attached_pic:stream_side_data=side_data_type:format=duration",
             "-of",
             "json",
             "-protocol_whitelist",

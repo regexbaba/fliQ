@@ -7,7 +7,7 @@ $app = "$env:LOCALAPPDATA\Programs\fliQ"
 $classes = 'HKCU:\Software\Classes\SystemFileAssociations'
 $uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $extensions = 'webp','png','jpg','jpeg','jfif','gif','bmp','tif','tiff','ico'
-$media = 'mp4','mov','mkv','avi','webm','wav','flac','m4a','ogg','mp3','md','docx','odt','pptx','xlsx','pdf','csv','svg','heic','heif'
+$media = 'mp4','mov','mkv','avi','webm','wav','flac','m4a','ogg','mp3','md','docx','odt','pptx','xlsx','pdf','csv','svg','heic','heif','avif'
 
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'fliQ.lnk'
 
@@ -76,7 +76,7 @@ try {
     $result = Start-Process "$app\fliqw.exe" -WindowStyle Hidden -ArgumentList ('convert "' + $sample + '" --to png') -Wait -PassThru
     if ($result.ExitCode -or !(Test-Path "$env:RUNNER_TEMP\test image.png")) { throw 'Conversion failed' }
 
-    foreach ($file in 'README.md','THIRD_PARTY_LICENSES.md','assets\fliq-light.svg','assets\fliq-dark.svg','assets\windows-explorer-webp-to-png.gif') {
+    foreach ($file in 'README.md','THIRD_PARTY_LICENSES.md','assets\fliq-light.svg','assets\fliq-dark.svg','assets\windows-explorer-webp-to-png.gif','assets\custom-window.png') {
         if (!(Test-Path "$app\$file")) { throw "Missing installed file $file" }
     }
     $config = "$env:APPDATA\fliQ\config.toml"
@@ -127,6 +127,7 @@ $releases = @(
     @{ Version = '0.0.1-preview'; Hash = '7A25051D4EA3CFE7EE183B4FD72CF8A5EDC4B2332237A1A8BA5E6588D0E1E98B' }
     @{ Version = '0.1.0'; Hash = '0144FD061515CDBFAA98365DE43D4A16177A832EC0AFCB4790DFB2B3F5959758' }
     @{ Version = '0.3.0-beta.5'; Hash = '45004971DC3F85421AAF5C5A710A304A94BE91FCFEF8C0297A076770155F7E98'; History = $true }
+    @{ Version = '0.3.0-beta.6'; Hash = '288A508FB199A8203A000B10C284165F70708852D17C169857B8E09A4070340D'; History = $true }
 )
 foreach ($release in $releases) {
     $old = $release.Version

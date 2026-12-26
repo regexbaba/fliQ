@@ -60,7 +60,7 @@ jobs:
           if ((Get-Item $key).GetValueNames() -contains $app) { throw 'Existing WebView2 override' }
           New-ItemProperty -Path $key -Name $app -PropertyType String -Value '--remote-debugging-port=0 --remote-debugging-address=127.0.0.1' | Out-Null
           try {
-            node --test --test-concurrency=1 tests/settings-ui.cjs tests/windows-live.cjs
+            node --test --test-concurrency=1 tests/settings-ui.cjs tests/custom-window.cjs tests/windows-live.cjs
           } finally {
             Remove-ItemProperty -Path $key -Name $app
           }

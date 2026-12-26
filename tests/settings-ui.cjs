@@ -1212,7 +1212,7 @@ test("customized users keep order and hidden targets while new targets appear at
     assert.equal(await row(target).locator(".target-check").isChecked(), false, target);
   }
   const actions = await page.locator("#selected-ext-actions .action-chip").allTextContents();
-  assert.deepEqual(actions, ["resize", "fit-size", "combine"]);
+  assert.deepEqual(actions, ["resize", "fit-size", "combine", "extract-text", "custom"]);
 
   await page.locator("#save-btn").click();
   await page.locator("#save-btn:disabled").waitFor();
@@ -1257,10 +1257,10 @@ test("unused actions can leave the right-click menu", async t => {
 
   const chips = () => page.locator("#selected-ext-actions .action-chip").allTextContents();
   await page.locator('.ext-item[data-ext="jpg"]').click();
-  assert.deepEqual(await chips(), ["compress", "resize", "fit-size", "strip", "combine"]);
+  assert.deepEqual(await chips(), ["compress", "resize", "fit-size", "strip", "combine", "extract-text", "custom"]);
   await page.locator("#action-strip").press("Space");
   assert.equal(await page.evaluate(() => document.activeElement.id), "action-strip");
-  assert.deepEqual(await chips(), ["compress", "resize", "fit-size", "combine"]);
+  assert.deepEqual(await chips(), ["compress", "resize", "fit-size", "combine", "extract-text", "custom"]);
   // Taking a change back leaves nothing to save.
   await page.locator("#action-strip").check();
   assert.equal(await page.locator("#save-btn").isDisabled(), true);

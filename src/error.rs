@@ -62,6 +62,8 @@ codes! {
     HelperNoOutput = 414,
     HelperTimeout = 415,
     PdfTooLarge = 416,
+    PdfPassword = 417,
+    NoText = 418,
     // Video and audio
     MediaUnreadable = 501,
     NoAudio = 502,
@@ -82,6 +84,7 @@ codes! {
     PdfEngineLoad = 607,
     ToolStart = 608,
     WindowsOnly = 609,
+    OcrMissing = 610,
     // The application itself
     Cancelled = 901,
     QueueFailed = 902,

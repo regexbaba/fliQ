@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Custom</title>
+  <link rel="preload" href="fonts/dm-sans-400.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="fonts/dm-sans-500.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="custom.css" />
+</head>
+<body>
+  <form class="app-shell" id="form" novalidate>
+    <header class="app-header custom-header">
+      <h1 id="file-name"></h1>
+      <p id="file-more" hidden></p>
+    </header>
+
+    <div class="app-body">
+      <nav class="app-nav custom-nav" id="nav" role="tablist" aria-orientation="vertical" data-label="title"></nav>
+
+      <main class="app-main custom-main">
+        <p id="mixed" class="custom-note" data-text="mixed" hidden></p>
+
+        <section id="panel-aspect" class="custom-panel aspect-panel" role="tabpanel" aria-labelledby="tab-aspect" hidden>
+          <div class="aspect-options">
+            <div id="ratios" role="radiogroup" data-label="aspect"></div>
+            <div class="custom-row">
+              <span id="fill-label" class="field-label" data-text="fill"></span>
+              <div class="segmented" id="fills" role="group" aria-labelledby="fill-label"></div>
+            </div>
+            <div class="custom-row">
+              <label class="field-label" for="limit" data-text="limit"></label>
+              <span class="custom-field">
+                <input id="limit-other" class="number-input" maxlength="12" value="10 MB" data-label="limit" hidden />
+                <select id="limit" class="number-input custom-select"></select>
+              </span>
+            </div>
+            <div class="custom-row" id="full-row">
+              <div class="toggle-copy">
+                <label for="full" data-text="full"></label>
+                <p id="full-hint" class="field-hint" data-text="full-hint"></p>
+              </div>
+              <label class="switch">
+                <input id="full" type="checkbox" aria-describedby="full-hint" />
+                <span class="switch-track" aria-hidden="true"></span>
+              </label>
+            </div>
+            <p id="video-hint" class="custom-note" data-text="video-hint" hidden></p>
+          </div>
+          <div class="aspect-preview" aria-hidden="true">
+            <div class="frame" id="frame">
+              <img id="frame-back" alt="" hidden />
+              <img id="frame-front" alt="" hidden />
+            </div>
+            <p id="frame-size" class="value-readout"></p>
+          </div>
+        </section>
+
+        <section id="panel-resize" class="custom-panel" role="tabpanel" aria-labelledby="tab-resize" hidden>
+          <div class="custom-row">
+            <div class="field-copy">
+              <label for="resize" data-text="resize"></label>
+              <p id="resize-hint" class="field-hint" data-text="size-hint"></p>
+            </div>
+            <input id="resize" class="number-input image-limit" maxlength="15" aria-describedby="resize-hint" />
+          </div>
+          <div class="presets" id="resize-presets"></div>
+        </section>
+
+        <section id="panel-fit" class="custom-panel" role="tabpanel" hidden>
+          <div class="custom-row">
+            <div class="field-copy">
+              <label for="fit" data-text="limit"></label>
+              <p id="fit-hint" class="field-hint" data-text="fit-hint"></p>
+            </div>
+            <input id="fit" class="number-input image-limit" maxlength="12" aria-describedby="fit-hint" />
+          </div>
+          <div class="presets" id="fit-presets"></div>
+        </section>
+
+        <section id="panel-pages" class="custom-panel" role="tabpanel" aria-labelledby="tab-pages" hidden>
+          <div class="custom-row">
+            <div class="field-copy">
+              <label for="pages" data-text="pages-label"></label>
+              <p id="pages-hint" class="field-hint" data-text="pages-hint"></p>
+            </div>
+            <input id="pages" class="number-input image-limit" maxlength="200" aria-describedby="pages-hint" />
+          </div>
+        </section>
+
+        <section id="panel-shrink" class="custom-panel" role="tabpanel" aria-labelledby="tab-shrink" hidden>
+          <p class="custom-note" data-text="shrink-hint"></p>
+        </section>
+
+        <section id="panel-password" class="custom-panel" role="tabpanel" hidden>
+          <div class="custom-row">
+            <label class="field-label" for="password" data-text="password"></label>
+            <input id="password" class="number-input custom-password" type="password" maxlength="127" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="custom-row" id="again-row">
+            <label class="field-label" for="again" data-text="password-again"></label>
+            <input id="again" class="number-input custom-password" type="password" maxlength="127" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="custom-row">
+            <label class="field-label" for="reveal" data-text="password-show"></label>
+            <label class="switch">
+              <input id="reveal" type="checkbox" />
+              <span class="switch-track" aria-hidden="true"></span>
+            </label>
+          </div>
+          <p id="password-hint" class="custom-note"></p>
+        </section>
+
+        <section id="panel-text" class="custom-panel" role="tabpanel" aria-labelledby="tab-text" hidden>
+          <p class="custom-note" data-text="text-hint"></p>
+        </section>
+      </main>
+    </div>
+
+    <footer class="custom-footer">
+      <p id="status" role="status" data-text="copy-hint"></p>
+      <button type="button" class="btn btn-secondary" id="cancel" data-text="cancel"></button>
+      <button type="submit" class="btn btn-primary" id="start" data-text="start"></button>
+    </footer>
+  </form>
+  <script src="custom.js"></script>
+</body>
+</html>

@@ -36,10 +36,10 @@ pub struct Menu {
 
 type Aliases = BTreeMap<String, String>;
 
-fn resizable(source: Format) -> bool {
+pub(crate) fn resizable(source: Format) -> bool {
     matches!(
         source,
-        Format::Jpeg | Format::Webp | Format::Png | Format::Heic
+        Format::Jpeg | Format::Webp | Format::Png | Format::Heic | Format::Avif
     )
 }
 
@@ -73,10 +73,15 @@ fn parse(json: &str) -> Result<(BTreeMap<String, Menu>, Aliases)> {
             return Err(FliqError::InvalidMap(format!("invalid targets for {ext}")));
         }
         if entry.actions.iter().any(|action| match action {
-            Action::Profile => true, // Requires a dynamic ID.
+            // Requires a dynamic ID, or options that only the window asks for.
+            Action::Profile | Action::Aspect | Action::LockPdf | Action::UnlockPdf => true,
+            Action::ExtractText => !source.is_picture() && source != Format::Pdf,
+            Action::Custom => false,
             Action::Combine => !source.is_picture(),
             Action::Extract | Action::CompressVideo | Action::FitVideo => !source.is_video(),
-            Action::MergePdf | Action::SplitPdf | Action::ExtractPages => source != Format::Pdf,
+            Action::MergePdf | Action::SplitPdf | Action::ExtractPages | Action::CompressPdf => {
+                source != Format::Pdf
+            }
             Action::Compress | Action::Strip => {
                 !matches!(source, Format::Jpeg | Format::Webp | Format::Png)
             }
@@ -149,11 +154,18 @@ pub fn effective_menu(config: &Config, usage: &Usage) -> Result<BTreeMap<String,
             .actions
             .retain(|action| !config.hidden_actions.contains(action));
         // The classic Explorer menu shows 16 entries at most. "Combine into PDF"
-        // does the same for one picture, so rather that than hide a profile.
+        // does the same for one picture, and the window behind "Custom" covers
+        // the others, so rather those than hide a profile.
         if cfg!(windows) && shows_profiles(ext, config) {
             let profiles = crate::profiles::all(&config.profiles).count();
-            if entry.targets.len() + entry.actions.len() + profiles > 16 {
+            let full = |entry: &Menu| entry.targets.len() + entry.actions.len() + profiles > 16;
+            if full(entry) {
                 entry.targets.retain(|target| *target != Format::Pdf);
+            }
+            for spare in [Action::FitSize, Action::Resize] {
+                if full(entry) && entry.actions.contains(&Action::Custom) {
+                    entry.actions.retain(|action| *action != spare);
+                }
             }
         }
         usage.reorder_targets(ext, &mut entry.targets, config.adaptive_ordering);
@@ -288,6 +300,11 @@ fn unix_source(ext: &str) -> bool {
         .is_some_and(|f| !f.is_video() && !f.is_audio() && f != Format::Heic)
 }
 
+/// Windows reads the text and shows the window of these two.
+fn unix_action(action: Action) -> bool {
+    !matches!(action, Action::ExtractText | Action::Custom)
+}
+
 fn unix_sources(menu: &Menus) -> impl Iterator<Item = (&String, &Menu)> {
     menu.iter().filter(|(ext, _)| unix_source(ext))
 }
@@ -335,11 +352,13 @@ fn write_file(path: &Path, contents: &str, executable: bool) -> Result<()> {
 pub(crate) fn items(menu: &BTreeMap<String, Menu>) -> Vec<Item> {
     let mut ranked: Vec<(usize, Item)> = Vec::new();
     for (ext, entry) in unix_sources(menu) {
-        let operations = entry
-            .targets
-            .iter()
-            .map(|&t| Operation::Convert(t))
-            .chain(entry.actions.iter().map(|&a| Operation::Action(a)));
+        let operations = entry.targets.iter().map(|&t| Operation::Convert(t)).chain(
+            entry
+                .actions
+                .iter()
+                .filter(|&&a| unix_action(a))
+                .map(|&a| Operation::Action(a)),
+        );
         for (position, operation) in operations.enumerate() {
             match ranked.iter_mut().find(|(_, i)| i.operation == operation) {
                 Some((rank, item)) => {
@@ -535,7 +554,7 @@ mod tests {
     #[test]
     fn embedded_menu_and_aliases() {
         let menu = load(EMBEDDED).unwrap();
-        assert_eq!(menu.len(), 30);
+        assert_eq!(menu.len(), 31);
         for (ext, entry) in &menu {
             if matches!(ext.as_str(), "jpg" | "jpeg" | "jfif" | "png" | "webp") {
                 assert_eq!(
@@ -545,24 +564,46 @@ mod tests {
                         Action::Resize,
                         Action::FitSize,
                         Action::Strip,
-                        Action::Combine
+                        Action::Combine,
+                        Action::ExtractText,
+                        Action::Custom
                     ]
                 );
-            } else if matches!(ext.as_str(), "heic" | "heif") {
+            } else if matches!(ext.as_str(), "heic" | "heif" | "avif") {
                 assert_eq!(
                     entry.actions,
-                    [Action::Resize, Action::FitSize, Action::Combine]
+                    [
+                        Action::Resize,
+                        Action::FitSize,
+                        Action::Combine,
+                        Action::ExtractText,
+                        Action::Custom
+                    ]
                 );
             } else if Format::from_extension_str(ext).unwrap().is_video() {
                 assert_eq!(
                     entry.actions,
-                    [Action::Extract, Action::CompressVideo, Action::FitVideo]
+                    [
+                        Action::Extract,
+                        Action::CompressVideo,
+                        Action::FitVideo,
+                        Action::Custom
+                    ]
                 );
             } else if ext == "pdf" {
                 assert_eq!(
                     entry.actions,
-                    [Action::MergePdf, Action::SplitPdf, Action::ExtractPages]
+                    [
+                        Action::MergePdf,
+                        Action::SplitPdf,
+                        Action::ExtractPages,
+                        Action::CompressPdf,
+                        Action::ExtractText,
+                        Action::Custom
+                    ]
                 );
+            } else if matches!(ext.as_str(), "bmp" | "tif" | "tiff") {
+                assert_eq!(entry.actions, [Action::Combine, Action::ExtractText]);
             } else if Format::from_extension_str(ext).unwrap().is_picture() {
                 assert_eq!(entry.actions, [Action::Combine]);
             } else {
@@ -587,7 +628,7 @@ mod tests {
             menu["heic"].targets,
             [Format::Jpeg, Format::Png, Format::Webp, Format::Pdf]
         );
-        for ext in ["jpg", "png", "webp", "gif", "bmp", "tiff", "heic"] {
+        for ext in ["jpg", "png", "webp", "gif", "bmp", "tiff", "heic", "avif"] {
             assert_eq!(menu[ext].targets.last(), Some(&Format::Pdf), "{ext}");
         }
         assert_eq!(menu["ico"].targets, [Format::Png]);
@@ -597,7 +638,7 @@ mod tests {
     #[test]
     fn default_menu_has_no_aliases() {
         let menu = default_menu().unwrap();
-        assert_eq!(menu.len(), 26);
+        assert_eq!(menu.len(), 27);
         for alias in ["jpeg", "jfif", "tif", "heif"] {
             assert!(!menu.contains_key(alias));
         }
@@ -649,8 +690,14 @@ mod tests {
                 let entries = entry.targets.len() + entry.actions.len();
                 assert!(entries + 3 + count <= 16, "{ext}: {entries}");
             }
-            assert_eq!(menu["webp"].targets.contains(&Format::Pdf), count < 4);
-            assert!(menu["jpg"].targets.contains(&Format::Pdf));
+            // The window has these, so they make room for the profiles.
+            assert!(menu["jpg"].actions.contains(&Action::Custom));
+            assert!(menu["jpg"].actions.contains(&Action::Compress));
+            assert!(menu["jpg"].actions.contains(&Action::Resize));
+            let webp = &menu["webp"];
+            assert_eq!(webp.targets.contains(&Format::Pdf), count < 2);
+            assert_eq!(webp.actions.contains(&Action::FitSize), count < 3);
+            assert_eq!(webp.actions.contains(&Action::Resize), count < 4);
         }
     }
 
@@ -663,15 +710,34 @@ mod tests {
         let menu = effective_menu(&config, &Usage::default()).unwrap();
         assert_eq!(
             menu["jpeg"].actions,
-            [Action::Compress, Action::FitSize, Action::Strip]
+            [
+                Action::Compress,
+                Action::FitSize,
+                Action::Strip,
+                Action::ExtractText,
+                Action::Custom
+            ]
         );
-        assert_eq!(menu["heic"].actions, [Action::FitSize]);
+        assert_eq!(
+            menu["heic"].actions,
+            [Action::FitSize, Action::ExtractText, Action::Custom]
+        );
         assert!(menu["gif"].actions.is_empty());
-        assert_eq!(menu["pdf"].actions, [Action::MergePdf, Action::SplitPdf]);
+        assert_eq!(
+            menu["pdf"].actions,
+            [
+                Action::MergePdf,
+                Action::SplitPdf,
+                Action::CompressPdf,
+                Action::ExtractText,
+                Action::Custom
+            ]
+        );
         assert_eq!(menu["pdf"].targets, [Format::Png, Format::Jpeg]);
         assert!(shows_profiles("jpeg", &config) && !shows_profiles("gif", &config));
         // The room left by hidden entries lets WebP keep its PDF target.
         config.profiles = vec![crate::profiles::all(&[]).next().unwrap(); 4];
+        config.hidden_actions.push(Action::ExtractText);
         let menu = effective_menu(&config, &Usage::default()).unwrap();
         assert!(menu["webp"].targets.contains(&Format::Pdf));
         config.hidden_actions = vec![Action::Profile];
@@ -706,7 +772,9 @@ mod tests {
                 Action::Resize,
                 Action::FitSize,
                 Action::Strip,
-                Action::Combine
+                Action::Combine,
+                Action::ExtractText,
+                Action::Custom
             ]
         );
         assert_eq!(menu["jpeg"], menu["jpg"]);
@@ -714,7 +782,13 @@ mod tests {
         assert_eq!(menu["heic"].targets, [Format::Jpeg]);
         assert_eq!(
             menu["heic"].actions,
-            [Action::Resize, Action::FitSize, Action::Combine]
+            [
+                Action::Resize,
+                Action::FitSize,
+                Action::Combine,
+                Action::ExtractText,
+                Action::Custom
+            ]
         );
         assert_eq!(menu["heif"], menu["heic"]);
         assert!(menu["mp4"].targets.is_empty());
@@ -762,7 +836,7 @@ mod tests {
         }
         assert!(!to_pdf.extensions.iter().any(|e| e == "ico"));
         assert_eq!(file_name("a/b:c"), "a-b-c");
-        assert_eq!(extension_count(&menu), 15);
+        assert_eq!(extension_count(&menu), 16);
         for unsupported in ["heif", "heic", "webm", "mp4", "mp3", "wav", "flac", "ogg"] {
             assert!(!all
                 .iter()

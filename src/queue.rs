@@ -44,6 +44,11 @@ enum Request {
         target_kb: Option<u32>,
         hardware: bool,
     },
+    Aspect {
+        aspect: Option<crate::convert::aspect::Aspect>,
+        limit_kb: Option<u32>,
+    },
+    Password(Operation, Option<crate::secret::Secret>),
     Other(Operation),
 }
 
@@ -71,6 +76,13 @@ fn request(to: Operation, opts: &ImageOptions) -> Request {
             target_kb: Some(opts.video_target_kb),
             hardware: opts.performance_mode == crate::config::PerformanceMode::Performance,
         },
+        Operation::Action(Action::Aspect) => Request::Aspect {
+            aspect: opts.aspect,
+            limit_kb: opts.limit_kb,
+        },
+        Operation::Action(Action::LockPdf | Action::UnlockPdf) => {
+            Request::Password(to, opts.password.clone())
+        }
         _ => Request::Other(to),
     }
 }

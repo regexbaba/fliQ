@@ -76,6 +76,7 @@ Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\fliq-light.svg"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "..\assets\fliq-dark.svg"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "..\assets\windows-explorer-webp-to-png.gif"; DestDir: "{app}\assets"; Flags: ignoreversion
+Source: "..\assets\custom-window.png"; DestDir: "{app}\assets"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\fliQ"; Filename: "{app}\fliq-settings.exe"; WorkingDir: "{app}"; AppUserModelID: "fliQ.fliQ"

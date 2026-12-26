@@ -48,6 +48,7 @@ pub(crate) fn mime(ext: &str) -> Option<&'static str> {
         "svg" => "image/svg+xml",
         "heic" => "image/heic",
         "heif" => "image/heif",
+        "avif" => "image/avif",
         _ => return None,
     })
 }
@@ -491,7 +492,7 @@ mod tests {
     #[test]
     fn nautilus_scripts_pass_selection_as_arguments() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(register(dir.path(), "en"), 18);
+        assert_eq!(register(dir.path(), "en"), 19);
         let scripts = nautilus_dir(dir.path());
         let menu = default_menu_with_aliases().unwrap();
         assert_eq!(files(&scripts).unwrap().len(), items(&menu).len());

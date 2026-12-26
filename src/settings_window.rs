@@ -1,4 +1,4 @@
-//! Keeps one Settings window per user, so that two windows cannot overwrite
+//! Keeps one window of each kind per user, so that two windows cannot overwrite
 //! each other's changes.
 use crate::config;
 use std::{
@@ -15,17 +15,21 @@ use windows::Win32::{
     UI::WindowsAndMessaging::{IsIconic, IsWindow, SetForegroundWindow, ShowWindow, SW_RESTORE},
 };
 
-/// Held while Settings runs. Windows removes the file when the process ends.
+/// The lock files of the two windows, which may be open side by side.
+pub const SETTINGS: &str = "settings.lock";
+pub const CUSTOM: &str = "custom.lock";
+
+/// Held while a window runs. Windows removes the file when the process ends.
 pub struct Only(Option<File>);
 
 impl Only {
     /// Returns `None` after bringing the window that is already open to the front.
-    pub fn claim() -> Option<Self> {
+    pub fn claim(name: &str) -> Option<Self> {
         let Some(dir) = config::config_dir() else {
             return Some(Self(None));
         };
         let _ = fs::create_dir_all(&dir);
-        let path = dir.join("settings.lock");
+        let path = dir.join(name);
         // The other process may still be opening its window, or closing.
         for _ in 0..100 {
             match lock(&path) {
@@ -41,6 +45,11 @@ impl Only {
             thread::sleep(Duration::from_millis(100));
         }
         None
+    }
+
+    /// Bring the window of another process to the front, if there is one.
+    pub(crate) fn show(name: &str) -> bool {
+        config::config_dir().is_some_and(|dir| show(&dir.join(name)))
     }
 
     /// Records the window for later starts.
