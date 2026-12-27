@@ -55,6 +55,7 @@ pub(crate) fn task_threads(config: &Config) -> std::io::Result<usize> {
     Ok(threads)
 }
 
+#[cfg(any(windows, test))]
 type Work = Box<dyn FnOnce() + Send>;
 
 /// Threads that take one file after the other. They end with the last sender.

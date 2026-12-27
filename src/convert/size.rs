@@ -218,6 +218,7 @@ pub(super) fn static_format(path: &Path) -> Result<Format> {
 }
 
 /// The size as shown, read without decoding pixels where the format allows it.
+#[cfg(windows)]
 pub(crate) fn dimensions(path: &Path) -> Option<(u32, u32)> {
     use image::{ImageDecoder, ImageReader};
     match detect(path).ok()? {
