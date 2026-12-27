@@ -149,6 +149,9 @@
   };
   const byPercent = () => pressed("size-mode") === "percent";
   const locked = () => $("lock-ratio").checked;
+  /** Whether the shown color belongs to the first file. */
+  let found = false;
+  const ownColor = () => $("own-color").getAttribute("aria-pressed") === "true";
 
   /** The Resize choice of src/custom.rs, or the field that needs another value. */
   function sizing() {
@@ -164,7 +167,7 @@
     } else {
       for (const id of ["size-width", "size-height"]) if (!pixels(id)) return { wrong: $(id) };
       exact = `${pixels("size-width")}x${pixels("size-height")}`;
-      shape = pressed("shapes") === "color" ? $("shape-color").value : pressed("shapes");
+      shape = pressed("shapes") !== "color" ? pressed("shapes") : ownColor() ? "own-color" : $("shape-color").value;
     }
     const limit = limitOf("size-limit");
     if (limit.wrong) return limit;
@@ -207,7 +210,8 @@
       "sides-row": sides, "long-row": sides && locked(), "lock-row": sides, "percent-row": !sides,
       "shape-row": placed, "color-row": placed && pressed("shapes") === "color",
     })) $(id).hidden = !visible;
-    $("color-name").textContent = $("shape-color").value;
+    const color = ownColor() && !found ? "" : $("shape-color").value;
+    $("color-name").textContent = color;
 
     const size = target();
     const [w, h] = size ?? [source?.width ?? 1, source?.height ?? 1];
@@ -216,13 +220,14 @@
     frame.style.width = `${Math.max(2, Math.round(w * scale))}px`;
     frame.style.height = `${Math.max(2, Math.round(h * scale))}px`;
     frame.dataset.fill = placed ? pressed("shapes") : "crop";
-    frame.style.background = placed && pressed("shapes") === "color" ? $("shape-color").value
+    frame.style.background = placed && pressed("shapes") === "color" ? color
       : placed && pressed("shapes") === "transparent" && $("size-format").value === "jpg" ? "#fff" : "";
     $("size-image").hidden = !picture;
 
     describe("size-before", source && [source.width, source.height], source?.type, source && bytesText(source.bytes));
     describe("size-after", size, $("size-format").value || source?.format, source && size ? "…" : "");
-    $("size-note").textContent = files.count > 1 && !placed ? text("others") : "";
+    const own = placed && pressed("shapes") === "color" && ownColor();
+    $("size-note").textContent = files.count < 2 ? "" : own ? text("own-color-hint") : placed ? "" : text("others");
     scheduleTrial();
   }
 
@@ -279,6 +284,19 @@
       if (section === "resize") $("size-width").select();
     }
     follow();
+    if (ownColor()) showOwnColor();
+    else showSize();
+  }
+
+  /** Show the general color of the first file. The engine gives every file its own. */
+  async function showOwnColor() {
+    const version = files.version;
+    found = false;
+    showSize();
+    const color = await invoke("custom_color").catch(() => null);
+    if (!color || version !== files.version || !ownColor()) return;
+    $("shape-color").value = color;
+    found = true;
     showSize();
   }
 
@@ -311,6 +329,12 @@
         showSize();
       });
     }
+    $("own-color").addEventListener("click", () => {
+      $("own-color").setAttribute("aria-pressed", String(!ownColor()));
+      if (ownColor()) showOwnColor();
+      else showSize();
+    });
+    $("shape-color").addEventListener("input", () => $("own-color").setAttribute("aria-pressed", "false"));
     $("lock-ratio").addEventListener("change", () => { follow(); showSize(); });
     for (const id of ["size-percent", "shape-color", "size-limit-other"]) $(id).addEventListener("input", showSize);
     for (const id of ["size-format", "size-limit"]) $(id).addEventListener("change", showSize);

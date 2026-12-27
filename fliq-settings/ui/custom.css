@@ -98,7 +98,8 @@
   padding: 14px 0;
 }
 
-.presets .btn[aria-pressed="true"] {
+.presets .btn[aria-pressed="true"],
+#own-color[aria-pressed="true"] {
   border-color: var(--accent);
   color: var(--accent);
 }

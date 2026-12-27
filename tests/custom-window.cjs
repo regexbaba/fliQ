@@ -29,6 +29,8 @@ async function open(files, language = "en", viewport = { width: 804, height: 660
   await page.addInitScript(first => {
     window.started = [];
     window.tried = [];
+    window.colored = 0;
+    window.color = "#336699";
     window.details = first.details;
     window.made = { width: 1200, height: 900, bytes: 214_300, format: "jpg" };
     window.__FLIQ_CUSTOM__ = first;
@@ -46,6 +48,10 @@ async function open(files, language = "en", viewport = { width: 804, height: 660
       } else if (command === "custom_details") {
         if (!window.details) throw "unreadable";
         return window.details;
+      } else if (command === "custom_color") {
+        window.colored += 1;
+        if (window.color === null) throw "unreadable";
+        return window.color;
       } else if (command === "custom_trial") {
         window.tried.push(args.choice);
         if (window.trialError) throw window.trialError;
@@ -163,6 +169,78 @@ test("a free size offers a background, a format and a limit", async () => {
   assert.deepEqual(await page.start(), resize({ exact: "1000x1000", shape: "transparent", to: "webp", limit_kb: 250 }));
 });
 
+test("image color picks the picture's own color until released", async () => {
+  const page = await open(ONE);
+  await page.waitForFunction(() => document.getElementById("size-width").value === "4000");
+  const row = page.locator("#color-row");
+  const own = page.locator("#own-color");
+  const frame = page.locator("#size-frame");
+  assert.equal(await row.isVisible(), false);
+  await page.locator(".switch:has(#lock-ratio)").click();
+  assert.equal(await row.isVisible(), false);
+  await page.locator('#shapes [value="color"]').click();
+  assert.equal(await row.isVisible(), true);
+  assert.equal(await own.textContent(), "Image color");
+  assert.equal(await own.getAttribute("aria-pressed"), "false");
+
+  await own.click();
+  assert.equal(await own.getAttribute("aria-pressed"), "true");
+  await page.locator("#color-name", { hasText: "#336699" }).waitFor();
+  assert.equal(await page.evaluate(() => window.colored), 1);
+  assert.equal(await page.locator("#shape-color").inputValue(), "#336699");
+  assert.equal(await frame.evaluate(node => getComputedStyle(node).backgroundColor), "rgb(51, 102, 153)");
+  assert.deepEqual(await page.start(), resize({ exact: "4000x3000", shape: "own-color" }));
+  await page.waitForFunction(() => window.tried.at(-1)?.shape === "own-color");
+
+  await page.locator("#shape-color").fill("#ff8800");
+  assert.equal(await own.getAttribute("aria-pressed"), "false");
+  assert.equal(await page.locator("#color-name").textContent(), "#ff8800");
+  assert.deepEqual(await page.start(), resize({ exact: "4000x3000", shape: "#ff8800" }));
+
+  // A second click on the pressed button releases it and keeps the shown color as hex.
+  await own.click();
+  await page.locator("#color-name", { hasText: "#336699" }).waitFor();
+  assert.equal(await page.evaluate(() => window.colored), 2);
+  await own.click();
+  assert.equal(await own.getAttribute("aria-pressed"), "false");
+  assert.equal(await page.evaluate(() => window.colored), 2);
+  assert.equal(await page.locator("#shape-color").inputValue(), "#336699");
+  assert.deepEqual(await page.start(), resize({ exact: "4000x3000", shape: "#336699" }));
+  assert.deepEqual(page.errors, []);
+});
+
+test("image color hints for multiple files, follows new selections and survives errors", async () => {
+  const many = { ...PHOTOS, section: "resize" };
+  const page = await open(many);
+  await page.waitForFunction(() => document.getElementById("size-width").value === "4000");
+  await page.locator(".switch:has(#lock-ratio)").click();
+  await page.locator('#shapes [value="color"]').click();
+  const own = page.locator("#own-color");
+  await own.click();
+  await page.locator("#color-name", { hasText: "#336699" }).waitFor();
+  assert.equal(await page.locator("#size-note").textContent(), strings("en")["ui-custom-own-color-hint"]);
+
+  await page.evaluate(files => {
+    window.color = "#22aa55";
+    window.next = { ...files, version: 2, clicks: 2, names: ["b.png", "c.png"] };
+  }, many);
+  await page.locator("#color-name", { hasText: "#22aa55" }).waitFor();
+  assert.equal(await page.evaluate(() => window.colored), 2);
+  assert.equal(await page.locator("#shape-color").inputValue(), "#22aa55");
+  assert.equal(await page.locator("#size-frame").evaluate(node => getComputedStyle(node).backgroundColor), "rgb(34, 170, 85)");
+  assert.equal(await own.getAttribute("aria-pressed"), "true");
+
+  await own.click();
+  await page.evaluate(() => { window.color = null; });
+  await own.click();
+  await page.waitForFunction(() => window.colored === 3);
+  // The color of another picture must not stay on screen.
+  assert.equal(await page.locator("#color-name").textContent(), "");
+  assert.equal(await own.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(await page.start(), resize({ exact: "4000x3000", shape: "own-color" }));
+  assert.deepEqual(page.errors, []);
+});
+
 test("the preview tells the size of the file before and after", async () => {
   const page = await open(ONE);
   const after = page.locator("#size-after");
@@ -252,7 +330,7 @@ test("nothing is cut off in either language or in a small window", async () => {
       }
       if (files.sections.includes("resize")) {
         await page.locator("#tab-resize").click();
-        for (const step of [null, ".switch:has(#lock-ratio)", '#shapes [value="color"]', '#size-mode [value="percent"]']) {
+        for (const step of [null, ".switch:has(#lock-ratio)", '#shapes [value="color"]', '#own-color', '#size-mode [value="percent"]']) {
           if (step) await page.locator(step).click();
           const cut = await page.evaluate(() => [...document.querySelectorAll("#panel-resize .custom-row, #panel-resize .segmented-btn, .app-main")]
             .filter(node => node.offsetParent && node.scrollWidth > node.clientWidth + 1).map(node => node.id || node.className));

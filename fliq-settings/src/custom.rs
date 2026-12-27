@@ -155,6 +155,14 @@ pub async fn custom_details(
     crate::settings_work(move || custom::details(&path)).await
 }
 
+/// The general color of the first file.
+#[tauri::command]
+pub async fn custom_color(selection: tauri::State<'_, Selection>) -> Result<String, String> {
+    let path = selection.files().paths.first().cloned();
+    let path = path.ok_or_else(String::new)?;
+    crate::settings_work(move || custom::color(&path)).await
+}
+
 /// What the choice would make of the first file. Nothing is written.
 #[tauri::command]
 pub async fn custom_trial(

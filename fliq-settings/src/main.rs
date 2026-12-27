@@ -485,6 +485,8 @@ fn main() {
             #[cfg(windows)]
             custom::custom_trial,
             #[cfg(windows)]
+            custom::custom_color,
+            #[cfg(windows)]
             custom::custom_start,
             #[cfg(windows)]
             custom::custom_close

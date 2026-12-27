@@ -5694,7 +5694,7 @@ SOFTWARE.
 
 ## MIT License
 
-- fliq 0.3.0-beta.8
+- fliq 0.3.0-beta.9
 
 ~~~~text
 MIT License
@@ -5723,8 +5723,8 @@ SOFTWARE.
 
 ## MIT License
 
-- fliq-settings 0.3.0-beta.8
-- fliq-shell 0.3.0-beta.8
+- fliq-settings 0.3.0-beta.9
+- fliq-shell 0.3.0-beta.9
 - atomig-macro 0.4.0
 - brotli-decompressor 5.0.3
 - cargo_toml 1.0.1

@@ -293,6 +293,12 @@ pub fn details(path: &Path) -> Result<Details> {
     })
 }
 
+/// The general color of a picture as `#rrggbb`, the same that a resized copy gets.
+pub fn color(path: &Path) -> Result<String> {
+    use crate::convert::exact;
+    exact::picture_color(path).map(|color| exact::Shape::Color(color).to_string())
+}
+
 /// Working out a larger picture would keep the computer busy for a preview.
 const MAX_TRIAL: u64 = 60_000_000;
 

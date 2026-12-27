@@ -36,7 +36,8 @@ pub enum Command {
         /// proportions: 1200x800, 1200x, x800 or 150%.
         #[arg(long, value_name = "SIZE")]
         exact: Option<crate::convert::exact::Exact>,
-        /// For another shape: crop, stretch, transparent or a color as #rrggbb.
+        /// For another shape: crop, stretch, transparent, a color as #rrggbb, or
+        /// own-color for the general color of the picture.
         #[arg(long, requires = "exact")]
         shape: Option<crate::convert::exact::Shape>,
         /// Save as jpg, png or webp.

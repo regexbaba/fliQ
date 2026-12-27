@@ -55,6 +55,7 @@ Choose **Custom…** in the Explorer menu for JPEG, PNG, WebP, HEIC, AVIF, video
 **Resize…** opens the same window at the size of the picture:
 
 - **Size** takes a width or a height in pixels. With **Keep proportions** the other side follows, and every selected file keeps its own proportions. Without it, both sides are free. A picture of another shape is then cropped evenly, stretched, or shown whole on a color or a transparent background.
+- **Image color** next to the background color takes the general color of the picture, which is the one that covers most of it. With several files, every picture gets its own. Choose a color yourself to turn this off.
 - **Percentage** goes from 1 to 400%. Unlike the quick **Resize** entry, this window also enlarges.
 - **Save as** converts to JPEG, PNG or WebP in the same step. HEIC and AVIF become JPEG otherwise. A transparent background turns a JPEG into a PNG.
 - **File size limit** lowers the quality until the file fits. A PNG has no quality setting. With **Original format** it becomes a JPEG if it is too big.
@@ -65,6 +66,7 @@ The result is a copy with its size in the name, such as `photo-1200x800.jpg`. La
 ```powershell
 fliq resize --exact 1200x photo.jpg
 fliq resize --exact 1000x1000 --shape "#ffffff" --to webp --limit 500 photo.jpg
+fliq resize --exact 1000x1000 --shape own-color photo.jpg
 ```
 
 | Format | Published size | Typical use |

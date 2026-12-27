@@ -4,6 +4,20 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+## [0.3.0-beta.9] - 2026-12-27
+
+This Windows x64 beta adds a background in the picture's own color to the Resize window. Upgrading from an earlier version keeps your settings, profiles and operation history.
+
+Install manually or extract the portable ZIP. This build is unsigned. SmartScreen may warn about the publisher. Check the download against SHA256SUMS.txt before running it. On Windows 11, press Shift+F10 for the classic menu.
+
+### Added
+
+- **Image color** in the Resize window uses the general color of the picture as its background. The preview shows it, and with several files every picture gets its own. On the command line, this is `--shape own-color`.
+
+### Changed
+
+- Tests cover the general color of a picture and the new button in both languages. The installer test also upgrades from 0.3.0-beta.8.
+
 ## [0.3.0-beta.8] - 2026-12-27
 
 This Windows x64 beta adds a window to resize pictures. Right-click a picture, type its new size and see the result before you start. It also fixes a hang when several pictures are processed at once. Upgrading from an earlier version keeps your settings, profiles and operation history.

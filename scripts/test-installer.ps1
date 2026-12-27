@@ -129,6 +129,7 @@ $releases = @(
     @{ Version = '0.3.0-beta.5'; Hash = '45004971DC3F85421AAF5C5A710A304A94BE91FCFEF8C0297A076770155F7E98'; History = $true }
     @{ Version = '0.3.0-beta.6'; Hash = '288A508FB199A8203A000B10C284165F70708852D17C169857B8E09A4070340D'; History = $true }
     @{ Version = '0.3.0-beta.7'; Hash = '017CF19C27F52D262FBF72C53F4AD57712489BE613EE44D63A0A98D5F478BAA6'; History = $true }
+    @{ Version = '0.3.0-beta.8'; Hash = '3C69A313E274BBB5CFD8FD1639511A6FE81C04C484AA370C462BB064C86BBD77'; History = $true }
 )
 foreach ($release in $releases) {
     $old = $release.Version

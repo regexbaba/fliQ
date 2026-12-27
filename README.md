@@ -20,7 +20,7 @@ Pictures, videos, music, PDFs, documents and spreadsheets work the same way, one
 **Resize pictures**
 
 - Type a width, a height or a percentage and see the new size and file size before you start.
-- Crop or stretch a picture into another shape, or place it on a color or a transparent background.
+- Crop or stretch a picture into another shape, or place it on a color, on its own general color or on a transparent background.
 - Save it as JPEG, PNG or WebP and keep it below a file size, all in one step.
 
 **Convert and clean up pictures**
@@ -69,22 +69,22 @@ Select several pictures to give all of them the same settings. For the size you 
 
 ## Install
 
-**Public beta v0.3.0-beta.8** for Windows 10 and 11 x64. The [stable v0.1.0 release](https://github.com/regexbaba/fliQ/releases/tag/v0.1.0) converts pictures only.
+**Public beta v0.3.0-beta.9** for Windows 10 and 11 x64. The [stable v0.1.0 release](https://github.com/regexbaba/fliQ/releases/tag/v0.1.0) converts pictures only.
 
 ### Installer
 
-Download [fliq-0.3.0-beta.8-setup-x64.exe](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.8/fliq-0.3.0-beta.8-setup-x64.exe) and run it. It installs for your user, without administrator rights. To upgrade, run a newer installer. Your settings and history stay.
+Download [fliq-0.3.0-beta.9-setup-x64.exe](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.9/fliq-0.3.0-beta.9-setup-x64.exe) and run it. It installs for your user, without administrator rights. To upgrade, run a newer installer. Your settings and history stay.
 
 ### Portable ZIP
 
-Extract [the portable ZIP](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.8/fliq-0.3.0-beta.8-portable-x64.zip) to a permanent folder and run `.\fliq.exe register` there to add the menu. Run `.\fliq.exe unregister` before you move or delete the folder.
+Extract [the portable ZIP](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.9/fliq-0.3.0-beta.9-portable-x64.zip) to a permanent folder and run `.\fliq.exe register` there to add the menu. Run `.\fliq.exe unregister` before you move or delete the folder.
 
 ### If Windows shows a warning
 
-Version 0.3.0-beta.8 is unsigned, so Microsoft Defender SmartScreen may warn about an unknown publisher. Download only from the [GitHub release](https://github.com/regexbaba/fliQ/releases/tag/v0.3.0-beta.8). Compare the output below with [SHA256SUMS.txt](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.8/SHA256SUMS.txt), and stop if it differs.
+Version 0.3.0-beta.9 is unsigned, so Microsoft Defender SmartScreen may warn about an unknown publisher. Download only from the [GitHub release](https://github.com/regexbaba/fliQ/releases/tag/v0.3.0-beta.9). Compare the output below with [SHA256SUMS.txt](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.9/SHA256SUMS.txt), and stop if it differs.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\fliq-0.3.0-beta.8-setup-x64.exe
+Get-FileHash -Algorithm SHA256 .\fliq-0.3.0-beta.9-setup-x64.exe
 ```
 
 ### Extra tools
@@ -245,7 +245,7 @@ cargo test --workspace
 
 The conversion engine, command line, menu extension (`fliq_shell.dll`) and the back end of the settings app are written in Rust. The settings window itself is plain HTML, CSS and JavaScript in Tauri.
 
-To package a release, build the release workspace and run `.\scripts\package.ps1 -Tag v0.3.0-beta.8 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'` with the tag matching Cargo.toml and CHANGELOG.md. For a development install with a Start menu shortcut, run `.\scripts\dev-install.ps1`, and `.\scripts\dev-uninstall.ps1` to remove it. `.\scripts\make-icon.ps1` builds the Windows icon from the original mark. See [CONTRIBUTING.md](https://github.com/regexbaba/fliQ/blob/main/CONTRIBUTING.md) for the checks and [signing a release](https://github.com/regexbaba/fliQ/blob/main/docs/guide.md#signing-a-windows-release) for certificates.
+To package a release, build the release workspace and run `.\scripts\package.ps1 -Tag v0.3.0-beta.9 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'` with the tag matching Cargo.toml and CHANGELOG.md. For a development install with a Start menu shortcut, run `.\scripts\dev-install.ps1`, and `.\scripts\dev-uninstall.ps1` to remove it. `.\scripts\make-icon.ps1` builds the Windows icon from the original mark. See [CONTRIBUTING.md](https://github.com/regexbaba/fliQ/blob/main/CONTRIBUTING.md) for the checks and [signing a release](https://github.com/regexbaba/fliQ/blob/main/docs/guide.md#signing-a-windows-release) for certificates.
 
 [MIT license](LICENSE)
 

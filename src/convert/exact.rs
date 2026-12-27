@@ -10,7 +10,7 @@ use crate::{
     error::{FliqError, Result},
     formats::Format,
 };
-use image::{DynamicImage, Rgba, RgbaImage};
+use image::{DynamicImage, GenericImageView, Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::{fmt, path::Path, str::FromStr};
 
@@ -77,6 +77,8 @@ pub enum Shape {
     Transparent,
     /// Show it whole on a color.
     Color([u8; 3]),
+    /// Show it whole on its dominant color.
+    OwnColor,
 }
 
 impl FromStr for Shape {
@@ -86,6 +88,7 @@ impl FromStr for Shape {
             "crop" => Self::Crop,
             "stretch" => Self::Stretch,
             "transparent" => Self::Transparent,
+            "own-color" => Self::OwnColor,
             _ => {
                 let hex = text
                     .strip_prefix('#')
@@ -105,6 +108,7 @@ impl fmt::Display for Shape {
             Self::Crop => f.write_str("crop"),
             Self::Stretch => f.write_str("stretch"),
             Self::Transparent => f.write_str("transparent"),
+            Self::OwnColor => f.write_str("own-color"),
             Self::Color([r, g, b]) => write!(f, "#{r:02x}{g:02x}{b:02x}"),
         }
     }
@@ -182,6 +186,64 @@ impl Sizing {
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn picture_color(path: &Path) -> Result<[u8; 3]> {
+    let (mut image, profile) = decode_input(path, static_format(path)?)?;
+    if let Some(data) = profile {
+        icc::to_srgb(&mut image, &data);
+    }
+    Ok(own_color(&image))
+}
+
+/// The color that covers most of the picture. The mean of all pixels would be
+/// a dull mix that appears nowhere in it.
+fn own_color(image: &DynamicImage) -> [u8; 3] {
+    // Sample cell centers so even a large picture needs at most 128 × 128 reads.
+    let samples = |side: u32| {
+        let n = side.min(128);
+        (0..n).map(move |i| (u64::from(2 * i + 1) * u64::from(side) / u64::from(2 * n)) as u32)
+    };
+    let pixels: Vec<[u8; 3]> = samples(image.height())
+        .flat_map(|y| samples(image.width()).map(move |x| image.get_pixel(x, y).0))
+        .filter(|pixel| pixel[3] >= 128)
+        .map(|[r, g, b, _]| [r, g, b])
+        .collect();
+    if pixels.is_empty() {
+        return [255; 3];
+    }
+    // Wide groups keep a gradient together. A flat background inside the group
+    // is taken as it is, so that no edge shows around the picture.
+    let mut group = largest_group(&pixels, 32);
+    let flat = largest_group(&group, 4);
+    if flat.len() * 2 >= group.len() {
+        group = flat;
+    }
+    let count = group.len() as u32;
+    [0, 1, 2].map(|i| {
+        let sum: u32 = group.iter().map(|pixel| u32::from(pixel[i])).sum();
+        ((sum + count / 2) / count) as u8
+    })
+}
+
+/// The pixels of the fullest cube with sides of two steps. Cubes overlap by
+/// half, so that a border cannot split similar shades.
+fn largest_group(pixels: &[[u8; 3]], step: u8) -> Vec<[u8; 3]> {
+    let mut counts = std::collections::BTreeMap::new();
+    for pixel in pixels {
+        let [r, g, b] = pixel.map(|v| v / step);
+        for corner in 0..8 {
+            let cube = [r + (corner & 1), g + (corner >> 1 & 1), b + (corner >> 2)];
+            *counts.entry(cube).or_insert(0u32) += 1;
+        }
+    }
+    let Some((cube, _)) = counts.into_iter().max_by_key(|(_, count)| *count) else {
+        return Vec::new();
+    };
+    let inside =
+        |pixel: &&[u8; 3]| (0..3).all(|i| matches!(cube[i].wrapping_sub(pixel[i] / step), 0 | 1));
+    pixels.iter().filter(inside).copied().collect()
+}
+
 pub(crate) struct Rendered {
     pub format: Format,
     pub size: (u32, u32),
@@ -216,7 +278,11 @@ pub(crate) fn render(
     }
     let fits =
         !matches!(sizing.exact, Exact::Both(..)) || cover(size, frame) == (0, 0, size.0, size.1);
-    let placed = !fits && matches!(sizing.shape, Shape::Color(_) | Shape::Transparent);
+    let placed = !fits
+        && matches!(
+            sizing.shape,
+            Shape::Color(_) | Shape::OwnColor | Shape::Transparent
+        );
     if placed && sizing.shape == Shape::Transparent && sizing.to.is_none() && output == Format::Jpeg
     {
         output = Format::Png;
@@ -228,7 +294,11 @@ pub(crate) fn render(
     {
         icc::to_srgb(&mut image, &data);
     }
-    let image = match sizing.shape {
+    let shape = match sizing.shape {
+        Shape::OwnColor if placed => Shape::Color(own_color(&image)),
+        shape => shape,
+    };
+    let image = match shape {
         _ if frame == size => image,
         Shape::Crop if !fits => filled(&image, frame)?,
         Shape::Color([r, g, b]) if placed => {
@@ -284,7 +354,6 @@ pub(super) fn transform(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::GenericImageView;
     use std::path::PathBuf;
 
     fn sizing(exact: &str) -> Sizing {
@@ -305,7 +374,7 @@ mod tests {
         ] {
             assert!(text.parse::<Exact>().is_err(), "{text}");
         }
-        for text in ["crop", "stretch", "transparent", "#00ff7f"] {
+        for text in ["crop", "stretch", "transparent", "own-color", "#00ff7f"] {
             assert_eq!(text.parse::<Shape>().unwrap().to_string(), text);
         }
         for text in ["", "#fff", "#+1ffff", "00ff7f", "#gggggg", "blur"] {
@@ -355,6 +424,84 @@ mod tests {
         .save(&path)
         .unwrap();
         path
+    }
+
+    fn two_colors() -> DynamicImage {
+        image::RgbImage::from_fn(100, 40, |x, _| {
+            image::Rgb(if x < 30 { [240, 20, 10] } else { [12, 80, 200] })
+        })
+        .into()
+    }
+
+    #[test]
+    fn own_color_picks_the_larger_group() {
+        assert_eq!(own_color(&two_colors()), [12, 80, 200]);
+    }
+
+    #[test]
+    fn own_color_ignores_transparent_pixels() {
+        let mut image = RgbaImage::from_pixel(10, 10, Rgba([255, 0, 0, 0]));
+        assert_eq!(own_color(&image.clone().into()), [255; 3]);
+        image.put_pixel(0, 0, Rgba([255, 0, 0, 127]));
+        image.put_pixel(1, 0, Rgba([255, 0, 0, 127]));
+        image.put_pixel(2, 0, Rgba([12, 80, 200, 128]));
+        assert_eq!(own_color(&image.into()), [12, 80, 200]);
+    }
+
+    #[test]
+    fn own_color_keeps_shades_across_a_boundary_together() {
+        let image = image::RgbImage::from_fn(10, 1, |x, _| {
+            image::Rgb(match x {
+                0..=2 => [63, 127, 191],
+                3..=5 => [65, 129, 193],
+                _ => [255, 0, 0],
+            })
+        });
+        assert_eq!(own_color(&image.into()), [64, 128, 192]);
+    }
+
+    #[test]
+    fn own_color_prefers_a_gradient_to_a_small_flat_part_and_keeps_white_clean() {
+        let sky = image::RgbImage::from_fn(100, 100, |x, y| {
+            image::Rgb(if x < 12 {
+                [250, 240, 230]
+            } else {
+                [20 + y as u8 / 2, 90 + y as u8 / 2, 160 + y as u8 / 2]
+            })
+        });
+        let [r, _, b] = own_color(&sky.into());
+        assert!(b > r + 100, "{r} {b}");
+        // The shadow of a product must not turn its white background gray.
+        let product = image::RgbImage::from_fn(100, 100, |x, y| {
+            image::Rgb(if y < 60 {
+                [255; 3]
+            } else {
+                [205 + x as u8 / 4; 3]
+            })
+        });
+        assert_eq!(own_color(&product.into()), [255; 3]);
+    }
+
+    #[test]
+    fn own_color_places_the_whole_picture_on_its_dominant_color() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("wide.png");
+        two_colors().save(&input).unwrap();
+        let sizing = Sizing {
+            shape: Shape::OwnColor,
+            ..sizing("100x100")
+        };
+        let made = render(&input, &sizing, &ImageOptions::default())
+            .unwrap()
+            .unwrap();
+        let image = image::load_from_memory(&made.bytes).unwrap();
+        let image = image.as_rgb8().unwrap();
+        assert_eq!(image.dimensions(), (100, 100));
+        assert_eq!(image.get_pixel(5, 50).0, [240, 20, 10]);
+        let corner = image.get_pixel(0, 0).0;
+        assert_eq!(corner, [12, 80, 200]);
+        #[cfg(windows)]
+        assert_eq!(corner, picture_color(&input).unwrap());
     }
 
     fn near(a: Rgba<u8>, b: [u8; 4]) -> bool {
