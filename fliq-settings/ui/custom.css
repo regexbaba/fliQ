@@ -68,6 +68,7 @@
 
 .custom-field {
   display: flex;
+  align-items: center;
   gap: 8px;
 }
 
@@ -234,6 +235,94 @@
   background: #000;
 }
 
+/* Sizes */
+#panel-resize {
+  grid-template-columns: minmax(0, 1fr) 180px;
+}
+
+#panel-resize .frame {
+  max-width: 180px;
+}
+
+.side {
+  flex: 1;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.side-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+}
+
+.side .number-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.custom-row .presets {
+  gap: 6px;
+  padding: 0;
+}
+
+.custom-row[hidden] {
+  display: none;
+}
+
+.color-input {
+  width: 44px;
+  height: 32px;
+  padding: 3px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--bg);
+}
+
+.color-input:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+.frame[data-fill="stretch"] img {
+  object-fit: fill;
+}
+
+.frame[data-fill="color"] img,
+.frame[data-fill="transparent"] img {
+  object-fit: contain;
+}
+
+/* The usual sign for transparency. */
+.frame[data-fill="transparent"] {
+  background: repeating-conic-gradient(#c8c8c8 0 25%, #fff 0 50%) 0 0 / 14px 14px;
+}
+
+.size-result {
+  width: 100%;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.size-result dt {
+  color: var(--text-muted);
+}
+
+.size-result dd {
+  min-height: 36px;
+  margin: 0 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.size-result dd span {
+  display: block;
+}
+
+.size-result #size-after {
+  font-weight: 600;
+}
+
 /* Footer */
 .custom-footer {
   display: flex;
@@ -257,6 +346,16 @@
 }
 
 @media (max-width: 700px) {
+  #panel-resize {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  #panel-resize .aspect-preview {
+    position: static;
+    align-items: flex-start;
+  }
+
   .ratio small {
     display: none;
   }

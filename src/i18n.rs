@@ -71,6 +71,7 @@ impl Translator {
             Action::UnlockPdf => "ui-custom-unlock",
             Action::ExtractText => "menu-extract-text",
             Action::Custom => "menu-custom",
+            Action::ResizeWindow => "menu-resize-window",
             Action::Aspect => "ui-custom-aspect",
         })
     }

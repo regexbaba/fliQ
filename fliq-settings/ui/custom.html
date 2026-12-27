@@ -57,15 +57,73 @@
           </div>
         </section>
 
-        <section id="panel-resize" class="custom-panel" role="tabpanel" aria-labelledby="tab-resize" hidden>
-          <div class="custom-row">
-            <div class="field-copy">
-              <label for="resize" data-text="resize"></label>
-              <p id="resize-hint" class="field-hint" data-text="size-hint"></p>
+        <section id="panel-resize" class="custom-panel aspect-panel" role="tabpanel" aria-labelledby="tab-resize" hidden>
+          <div>
+            <div class="custom-row">
+              <span id="mode-label" class="field-label" data-text="mode"></span>
+              <div class="segmented" id="size-mode" role="group" aria-labelledby="mode-label"></div>
             </div>
-            <input id="resize" class="number-input image-limit" maxlength="15" aria-describedby="resize-hint" />
+            <div class="custom-row" id="sides-row">
+              <label class="side">
+                <span data-text="width"></span>
+                <span class="side-field"><input id="size-width" class="number-input" inputmode="numeric" maxlength="5" autocomplete="off" /> px</span>
+              </label>
+              <label class="side">
+                <span data-text="height"></span>
+                <span class="side-field"><input id="size-height" class="number-input" inputmode="numeric" maxlength="5" autocomplete="off" /> px</span>
+              </label>
+            </div>
+            <div class="custom-row" id="long-row">
+              <span id="long-label" class="field-label" data-text="long-side"></span>
+              <div class="presets" id="long-presets" role="group" aria-labelledby="long-label"></div>
+            </div>
+            <div class="custom-row" id="lock-row">
+              <label class="field-label" for="lock-ratio" data-text="lock-ratio"></label>
+              <label class="switch">
+                <input id="lock-ratio" type="checkbox" checked />
+                <span class="switch-track" aria-hidden="true"></span>
+              </label>
+            </div>
+            <div class="custom-row" id="shape-row">
+              <span id="shape-label" class="field-label" data-text="shape"></span>
+              <div class="segmented" id="shapes" role="group" aria-labelledby="shape-label"></div>
+            </div>
+            <div class="custom-row" id="color-row">
+              <label class="field-label" for="shape-color" data-text="color"></label>
+              <span class="custom-field">
+                <output id="color-name" class="value-readout" for="shape-color"></output>
+                <input id="shape-color" class="color-input" type="color" value="#000000" />
+              </span>
+            </div>
+            <div class="custom-row" id="percent-row">
+              <label class="field-label" for="size-percent" data-text="percent"></label>
+              <span class="custom-field">
+                <span class="presets" id="percent-presets"></span>
+                <input id="size-percent" class="number-input" maxlength="4" value="50%" autocomplete="off" />
+              </span>
+            </div>
+            <div class="custom-row">
+              <label class="field-label" for="size-format" data-text="format"></label>
+              <select id="size-format" class="number-input custom-select"></select>
+            </div>
+            <div class="custom-row">
+              <label class="field-label" for="size-limit" data-text="limit"></label>
+              <span class="custom-field">
+                <input id="size-limit-other" class="number-input" maxlength="12" value="10 MB" data-label="limit" hidden />
+                <select id="size-limit" class="number-input custom-select"></select>
+              </span>
+            </div>
           </div>
-          <div class="presets" id="resize-presets"></div>
+          <div class="aspect-preview">
+            <div class="frame" id="size-frame" aria-hidden="true"><img id="size-image" alt="" hidden /></div>
+            <dl class="size-result" aria-live="polite">
+              <dt data-text="before"></dt>
+              <dd id="size-before"></dd>
+              <dt data-text="after"></dt>
+              <dd id="size-after"></dd>
+            </dl>
+            <p id="size-note" class="field-hint"></p>
+          </div>
         </section>
 
         <section id="panel-fit" class="custom-panel" role="tabpanel" hidden>

@@ -217,8 +217,24 @@ pub(super) fn static_format(path: &Path) -> Result<Format> {
     Ok(format)
 }
 
+/// The size as shown, read without decoding pixels where the format allows it.
+pub(crate) fn dimensions(path: &Path) -> Option<(u32, u32)> {
+    use image::{ImageDecoder, ImageReader};
+    match detect(path).ok()? {
+        Format::Heic => crate::documents::heif::dimensions(path),
+        Format::Avif => super::avif::dimensions(path),
+        _ => {
+            let reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+            let mut decoder = reader.into_decoder().ok()?;
+            let (w, h) = decoder.dimensions();
+            let turned = decoder.orientation().ok()?.to_exif() >= 5;
+            Some(if turned { (h, w) } else { (w, h) })
+        }
+    }
+}
+
 /// fliQ does not write HEIC and AVIF, so edited copies are JPEG.
-pub(super) fn written_as(format: Format) -> Format {
+pub(crate) fn written_as(format: Format) -> Format {
     match format {
         Format::Heic | Format::Avif => Format::Jpeg,
         other => other,

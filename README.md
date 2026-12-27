@@ -13,18 +13,24 @@ Pictures, videos, music, PDFs, documents and spreadsheets work the same way, one
 
 ![Windows 11 File Explorer illustration showing a right-click on lake.webp, Show more options, fliQ, Convert to PNG, and lake.png beside the original](assets/windows-explorer-webp-to-png.gif)
 
-[Install](#install) · [Supported formats](#supported-formats) · [Command line](#command-line) · [Guide](https://github.com/regexbaba/fliQ/blob/main/docs/guide.md) · [Changelog](https://github.com/regexbaba/fliQ/blob/main/CHANGELOG.md) · [Website](https://fliqconvert.vercel.app/en)
+[Install](#install) · [Resize a picture](#resize-a-picture) · [Supported formats](#supported-formats) · [Command line](#command-line) · [Guide](https://github.com/regexbaba/fliQ/blob/main/docs/guide.md) · [Changelog](https://github.com/regexbaba/fliQ/blob/main/CHANGELOG.md) · [Website](https://fliqconvert.vercel.app/en)
 
 ## What it does
 
-**Pictures**
+**Resize pictures**
+
+- Type a width, a height or a percentage and see the new size and file size before you start.
+- Crop or stretch a picture into another shape, or place it on a color or a transparent background.
+- Save it as JPEG, PNG or WebP and keep it below a file size, all in one step.
+
+**Convert and clean up pictures**
 
 - Convert between JPEG, PNG, WebP, GIF, BMP, TIFF and ICO. Open HEIC, AVIF and SVG.
-- Compress, resize, or fit a picture into a file size such as 500 KB.
+- Compress a picture, or fit it into a file size such as 500 KB.
 - Remove the location and other metadata without touching the pixels.
 - Combine pictures into one PDF.
 
-**Pictures and videos for social media**
+**Prepare pictures and videos for social media**
 
 - Turn them into 9:16, 4:5, 3:4, 2:3, 1:1, 16:9, 4:3 or 3:2 in the size to publish, such as 1080 × 1920 for Reels, TikTok and Shorts.
 - Crop what does not fit, or show the whole picture in front of a blurred copy, white or black.
@@ -42,30 +48,43 @@ Pictures, videos, music, PDFs, documents and spreadsheets work the same way, one
 - Save the text of a PDF, a scan or a photo as a text file.
 - Convert Word, PowerPoint, Excel, OpenDocument, Markdown and CSV files.
 
-## The Custom window
+## Resize a picture
 
-**fliQ → Custom…** asks for the options of a single job. Each format shows its shape, the size it will have and where it is used. The preview shows what will be cut off. File size limits for WhatsApp, Discord and mail are ready to pick. Your saved settings stay as they are.
+Right-click a JPEG, PNG, WebP, HEIC or AVIF file and choose **fliQ → Resize…**.
+
+![The Resize window for a photo of 1600 × 1000 pixels. It becomes a square of 1000 × 1000 pixels on a white background, saved as WebP. The preview shows the sizes before and after.](assets/resize-window.png)
+
+1. Type a width or a height. The other side follows. **Percentage** makes the picture smaller or larger, up to 400%.
+2. To set both sides yourself, turn off **Keep proportions** and choose what happens to a picture of another shape.
+3. If you like, choose another format or a file size limit.
+4. Check the preview and choose **Start**. The result is a copy such as `holiday-1000x1000.webp`.
+
+Select several pictures to give all of them the same settings. For the size you use most, the menu also has a quick **Resize** entry that asks nothing. Its size is in the settings of fliQ.
+
+## Set other options for one job
+
+**fliQ → Custom…** opens the same window with everything that fits the selected files: social media formats, size, file size, PDF pages, passwords or text. File size limits for WhatsApp, Discord and mail are ready to pick. Your saved settings stay as they are.
 
 ![The Custom window with the picture formats 9:16, 4:5, 3:4, 2:3, 1:1, 16:9, 4:3 and 3:2, their sizes, and a preview of the photo](assets/custom-window.png)
 
 ## Install
 
-**Public beta v0.3.0-beta.7** for Windows 10 and 11 x64. The [stable v0.1.0 release](https://github.com/regexbaba/fliQ/releases/tag/v0.1.0) converts pictures only.
+**Public beta v0.3.0-beta.8** for Windows 10 and 11 x64. The [stable v0.1.0 release](https://github.com/regexbaba/fliQ/releases/tag/v0.1.0) converts pictures only.
 
 ### Installer
 
-Download [fliq-0.3.0-beta.7-setup-x64.exe](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.7/fliq-0.3.0-beta.7-setup-x64.exe) and run it. It installs for your user, without administrator rights. To upgrade, run a newer installer. Your settings and history stay.
+Download [fliq-0.3.0-beta.8-setup-x64.exe](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.8/fliq-0.3.0-beta.8-setup-x64.exe) and run it. It installs for your user, without administrator rights. To upgrade, run a newer installer. Your settings and history stay.
 
 ### Portable ZIP
 
-Extract [the portable ZIP](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.7/fliq-0.3.0-beta.7-portable-x64.zip) to a permanent folder and run `.\fliq.exe register` there to add the menu. Run `.\fliq.exe unregister` before you move or delete the folder.
+Extract [the portable ZIP](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.8/fliq-0.3.0-beta.8-portable-x64.zip) to a permanent folder and run `.\fliq.exe register` there to add the menu. Run `.\fliq.exe unregister` before you move or delete the folder.
 
 ### If Windows shows a warning
 
-Version 0.3.0-beta.7 is unsigned, so Microsoft Defender SmartScreen may warn about an unknown publisher. Download only from the [GitHub release](https://github.com/regexbaba/fliQ/releases/tag/v0.3.0-beta.7). Compare the output below with [SHA256SUMS.txt](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.7/SHA256SUMS.txt), and stop if it differs.
+Version 0.3.0-beta.8 is unsigned, so Microsoft Defender SmartScreen may warn about an unknown publisher. Download only from the [GitHub release](https://github.com/regexbaba/fliQ/releases/tag/v0.3.0-beta.8). Compare the output below with [SHA256SUMS.txt](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.8/SHA256SUMS.txt), and stop if it differs.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\fliq-0.3.0-beta.7-setup-x64.exe
+Get-FileHash -Algorithm SHA256 .\fliq-0.3.0-beta.8-setup-x64.exe
 ```
 
 ### Extra tools
@@ -111,15 +130,15 @@ The menu offers these conversions. The command line also accepts every pair of P
 | Input | Extensions | Explorer conversions | Other actions |
 | --- | --- | --- | --- |
 | AVI | .avi | MP4 | Extract audio, Compress video, Fit video to size, Custom |
-| AVIF | .avif | JPEG, PNG, WebP, PDF | Resize, Fit file size, Combine into PDF, Extract text, Custom |
+| AVIF | .avif | JPEG, PNG, WebP, PDF | Resize, Resize window, Fit file size, Combine into PDF, Extract text, Custom |
 | BMP | .bmp | PNG, JPEG, WebP, PDF | Combine into PDF, Extract text |
 | CSV | .csv | XLSX | — |
 | DOCX | .docx | PDF | — |
 | FLAC | .flac | MP3, M4A, WAV, OGG | — |
 | GIF | .gif | PNG, JPEG, WebP, PDF | Combine into PDF |
-| HEIC | .heic, .heif | JPEG, PNG, WebP, PDF | Resize, Fit file size, Combine into PDF, Extract text, Custom |
+| HEIC | .heic, .heif | JPEG, PNG, WebP, PDF | Resize, Resize window, Fit file size, Combine into PDF, Extract text, Custom |
 | ICO | .ico | PNG | Combine into PDF |
-| JPEG | .jpg, .jfif, .jpeg | PNG, WebP, ICO, PDF | Compress, Resize, Fit file size, Remove metadata, Combine into PDF, Extract text, Custom |
+| JPEG | .jpg, .jfif, .jpeg | PNG, WebP, ICO, PDF | Compress, Resize, Resize window, Fit file size, Remove metadata, Combine into PDF, Extract text, Custom |
 | M4A | .m4a | MP3, WAV, FLAC | — |
 | Markdown | .md | HTML, PDF, DOCX | — |
 | MKV | .mkv | MP4 | Extract audio, Compress video, Fit video to size, Custom |
@@ -129,13 +148,13 @@ The menu offers these conversions. The command line also accepts every pair of P
 | ODT | .odt | PDF | — |
 | OGG | .ogg | MP3, M4A, WAV, FLAC | — |
 | PDF | .pdf | PNG, JPEG | Merge PDFs, Split PDF, Extract PDF pages, Compress PDF, Extract text, Custom |
-| PNG | .png | JPEG, WebP, ICO, PDF | Compress, Resize, Fit file size, Remove metadata, Combine into PDF, Extract text, Custom |
+| PNG | .png | JPEG, WebP, ICO, PDF | Compress, Resize, Resize window, Fit file size, Remove metadata, Combine into PDF, Extract text, Custom |
 | PPTX | .pptx | PDF | — |
 | SVG | .svg | PNG, JPEG, ICO, PDF | Combine into PDF |
 | TIFF | .tiff, .tif | PNG, JPEG, WebP, PDF | Combine into PDF, Extract text |
 | WAV | .wav | MP3, M4A, FLAC, OGG | — |
 | WebM | .webm | MP4, MP3 | Extract audio, Compress video, Fit video to size, Custom |
-| WebP | .webp | PNG, JPEG, GIF, ICO, PDF | Compress, Resize, Fit file size, Remove metadata, Combine into PDF, Extract text, Custom |
+| WebP | .webp | PNG, JPEG, GIF, ICO, PDF | Compress, Resize, Resize window, Fit file size, Remove metadata, Combine into PDF, Extract text, Custom |
 | XLSX | .xlsx | PDF, CSV, JSON | — |
 <!-- formats:end -->
 
@@ -154,6 +173,8 @@ Everything in the menu also works in a terminal. Open one in the folder of fliQ,
 # Pictures
 .\fliq.exe convert photo.heic scan.webp --to jpg
 .\fliq.exe resize --size 1920x1080 photo.jpg
+.\fliq.exe resize --exact 1200x photo.jpg
+.\fliq.exe resize --exact 1000x1000 --shape "#ffffff" --to webp photo.jpg
 .\fliq.exe fit-size --kb 500 photo.jpg
 .\fliq.exe strip photo.jpg
 
@@ -224,7 +245,7 @@ cargo test --workspace
 
 The conversion engine, command line, menu extension (`fliq_shell.dll`) and the back end of the settings app are written in Rust. The settings window itself is plain HTML, CSS and JavaScript in Tauri.
 
-To package a release, build the release workspace and run `.\scripts\package.ps1 -Tag v0.3.0-beta.7 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'` with the tag matching Cargo.toml and CHANGELOG.md. For a development install with a Start menu shortcut, run `.\scripts\dev-install.ps1`, and `.\scripts\dev-uninstall.ps1` to remove it. `.\scripts\make-icon.ps1` builds the Windows icon from the original mark. See [CONTRIBUTING.md](https://github.com/regexbaba/fliQ/blob/main/CONTRIBUTING.md) for the checks and [signing a release](https://github.com/regexbaba/fliQ/blob/main/docs/guide.md#signing-a-windows-release) for certificates.
+To package a release, build the release workspace and run `.\scripts\package.ps1 -Tag v0.3.0-beta.8 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'` with the tag matching Cargo.toml and CHANGELOG.md. For a development install with a Start menu shortcut, run `.\scripts\dev-install.ps1`, and `.\scripts\dev-uninstall.ps1` to remove it. `.\scripts\make-icon.ps1` builds the Windows icon from the original mark. See [CONTRIBUTING.md](https://github.com/regexbaba/fliQ/blob/main/CONTRIBUTING.md) for the checks and [signing a release](https://github.com/regexbaba/fliQ/blob/main/docs/guide.md#signing-a-windows-release) for certificates.
 
 [MIT license](LICENSE)
 

@@ -481,6 +481,10 @@ fn main() {
             #[cfg(windows)]
             custom::custom_preview,
             #[cfg(windows)]
+            custom::custom_details,
+            #[cfg(windows)]
+            custom::custom_trial,
+            #[cfg(windows)]
             custom::custom_start,
             #[cfg(windows)]
             custom::custom_close

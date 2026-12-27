@@ -4,6 +4,29 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+## [0.3.0-beta.8] - 2026-12-27
+
+This Windows x64 beta adds a window to resize pictures. Right-click a picture, type its new size and see the result before you start. It also fixes a hang when several pictures are processed at once. Upgrading from an earlier version keeps your settings, profiles and operation history.
+
+Install manually or extract the portable ZIP. This build is unsigned. SmartScreen may warn about the publisher. Check the download against SHA256SUMS.txt before running it. On Windows 11, press Shift+F10 for the classic menu.
+
+### Added
+
+- **Resize…** in the Explorer menu of JPEG, PNG, WebP, HEIC and AVIF files opens a window for the size of this one job. Type a width or a height and the other side follows, or choose a percentage up to 400%. Without **Keep proportions**, both sides are free, and a picture of another shape is cropped, stretched, or shown whole on a color or on a transparent background.
+- The same window can save the resized picture as JPEG, PNG or WebP and keep it below a file size limit. The preview shows the new shape, and the size in pixels and the file size before and after. fliQ works the file size out by making the picture in memory.
+- `fliq resize --exact` takes a size such as `1200x800`, `1200x`, `x800` or `150%`, together with `--shape`, `--to` and `--limit`.
+
+### Changed
+
+- **Size in pixels** in the Custom window is now **Resize** and has the options above. The quick **Resize** entry with the size from Settings stays in the menu.
+- When custom profiles fill the 16 entries that the classic menu can show, the entries that the window also offers make room for them: Fit file size, the quick Resize, then Extract text.
+- Tests cover the new sizes, shapes, formats and limits, the preview of the result, the menu entry in both Explorer menus, the window in Edge in both languages, and files that wait for memory. The installer test also upgrades from 0.3.0-beta.7.
+- The README describes the current features by task and shows the Resize window.
+
+### Fixed
+
+- Working on several pictures at once could hang forever, from the Explorer menu and from the command line. A thread that was working on one picture could pick up another one that waited for the first to finish.
+
 ## [0.3.0-beta.7] - 2026-12-26
 
 This Windows x64 beta adds a window for the options of a single job. It makes pictures and videos ready for social media, shrinks PDFs and protects them with a password, reads the text of scans, and opens AVIF pictures. Upgrading from an earlier version keeps your settings, profiles and operation history.

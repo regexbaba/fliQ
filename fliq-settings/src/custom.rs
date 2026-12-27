@@ -21,6 +21,10 @@ struct Files {
     paths: Vec<PathBuf>,
     /// Counts selections, so that the page notices a change.
     version: u32,
+    /// The section that the menu asked for, and how many clicks there were. The
+    /// page follows a new click and leaves the user alone otherwise.
+    section: Option<String>,
+    clicks: u32,
 }
 
 impl Files {
@@ -28,6 +32,8 @@ impl Files {
         for batch in added {
             if batch.at.saturating_sub(self.at) > TOGETHER {
                 self.paths.clear();
+                self.section = batch.section;
+                self.clicks += 1;
             }
             self.at = self.at.max(batch.at);
             for path in batch.files {
@@ -46,6 +52,8 @@ pub struct Shown {
     names: Vec<String>,
     count: usize,
     sections: Vec<&'static str>,
+    section: Option<String>,
+    clicks: u32,
     /// Pictures alone can keep their resolution.
     videos: bool,
 }
@@ -82,6 +90,8 @@ impl Selection {
                 .collect(),
             count: files.paths.len(),
             sections: custom::sections(&files.paths),
+            section: files.section.clone(),
+            clicks: files.clicks,
             videos: files
                 .paths
                 .iter()
@@ -108,7 +118,6 @@ impl Selection {
             "strings": strings,
             "language": config.language,
             "files": self.shown(),
-            "resize": config.resize,
             "target_kb": config.target_kb,
             "video_target_kb": config.video_target_kb,
             "pages": config.pdf_pages,
@@ -134,6 +143,30 @@ pub async fn custom_preview(
     crate::settings_work(move || custom::preview(&path))
         .await
         .map(tauri::ipc::Response::new)
+}
+
+/// The size of the first file.
+#[tauri::command]
+pub async fn custom_details(
+    selection: tauri::State<'_, Selection>,
+) -> Result<custom::Details, String> {
+    let path = selection.files().paths.first().cloned();
+    let path = path.ok_or_else(String::new)?;
+    crate::settings_work(move || custom::details(&path)).await
+}
+
+/// What the choice would make of the first file. Nothing is written.
+#[tauri::command]
+pub async fn custom_trial(
+    selection: tauri::State<'_, Selection>,
+    choice: Choice,
+) -> Result<Option<custom::Details>, String> {
+    let path = selection.files().paths.first().cloned();
+    let path = path.ok_or_else(String::new)?;
+    crate::settings_work(move || {
+        custom::trial(&path, &choice).map_err(|e| e.message(&Config::load().language))
+    })
+    .await
 }
 
 /// `invalid` asks the user to correct a value. Other errors are shown as text.
@@ -169,12 +202,18 @@ mod tests {
         let batch = |at, name: &str| custom::Added {
             at,
             files: vec![name.into()],
+            section: (at < 15_000).then(|| "resize".into()),
         };
         let mut files = Files::default();
         files.add(vec![batch(10_000, "a.jpg"), batch(10_200, "b.jpg")]);
         files.add(vec![batch(12_000, "c.jpg"), batch(12_001, "a.jpg")]);
         assert_eq!(files.paths, ["a.jpg", "b.jpg", "c.jpg"].map(PathBuf::from));
+        assert_eq!(
+            (files.section.as_deref(), files.clicks),
+            (Some("resize"), 1)
+        );
         files.add(vec![batch(20_000, "d.pdf")]);
         assert_eq!(files.paths, ["d.pdf"].map(PathBuf::from));
+        assert_eq!((files.section.as_deref(), files.clicks), (None, 2));
     }
 }

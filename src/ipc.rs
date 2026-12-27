@@ -191,7 +191,7 @@ async fn serve(
     if let Some(list) = &mut journal {
         list.waiting(queue.waiting());
     }
-    let pool = crate::pool(&config)?;
+    let crew = crate::resources::crew(crate::resources::task_threads(&config)?)?;
     let mut used = Vec::new();
     let mut clients = JoinSet::new();
     let (tx, mut rx) = mpsc::unbounded_channel::<Completion>();
@@ -295,7 +295,7 @@ async fn serve(
                         let tx = tx.clone();
                         let cancel = cancel.clone();
                         let track = recorder.is_some() && index < crate::activity::DETAILS;
-                        pool.spawn(move || {
+                        let work = Box::new(move || {
                             crate::resources::cancel_with(cancel.clone());
                             let (result, published) = if cancel.load(Ordering::Relaxed) {
                                 (Err(FliqError::Cancelled), None)
@@ -311,6 +311,7 @@ async fn serve(
                                 result,
                             });
                         });
+                        crew.send(work).map_err(|e| FliqError::Ipc(e.to_string()))?;
                     }
                 }
             }

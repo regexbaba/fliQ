@@ -27,10 +27,24 @@ pub enum Command {
         #[arg(required = true, num_args = 1..)]
         files: Vec<PathBuf>,
     },
-    /// Fit static JPEG, PNG or WebP images inside a box or scale by percentage.
+    /// Fit static images inside a box or scale by percentage. With --exact,
+    /// give them a size of your own.
     Resize {
-        #[arg(long, value_name = "WIDTHxHEIGHT|PERCENT")]
+        #[arg(long, value_name = "WIDTHxHEIGHT|PERCENT", conflicts_with = "exact")]
         size: Option<crate::convert::size::Resize>,
+        /// Exactly this size, enlarged if needed. Leave a side out to keep the
+        /// proportions: 1200x800, 1200x, x800 or 150%.
+        #[arg(long, value_name = "SIZE")]
+        exact: Option<crate::convert::exact::Exact>,
+        /// For another shape: crop, stretch, transparent or a color as #rrggbb.
+        #[arg(long, requires = "exact")]
+        shape: Option<crate::convert::exact::Shape>,
+        /// Save as jpg, png or webp.
+        #[arg(long, value_name = "FORMAT", requires = "exact", value_parser = crate::convert::exact::writable)]
+        to: Option<crate::formats::Format>,
+        /// Largest file size in decimal kilobytes.
+        #[arg(long, value_name = "KB", requires = "exact", value_parser = clap::value_parser!(u32).range(1..=1_000_000))]
+        limit: Option<u32>,
         #[arg(required = true, num_args = 1..)]
         files: Vec<PathBuf>,
     },
@@ -116,6 +130,13 @@ pub enum Command {
     #[cfg(windows)]
     #[command(hide = true)]
     Custom {
+        #[arg(required=true,num_args=1..)]
+        files: Vec<PathBuf>,
+    },
+    /// Open the same window at the size.
+    #[cfg(windows)]
+    #[command(hide = true)]
+    ResizeWindow {
         #[arg(required=true,num_args=1..)]
         files: Vec<PathBuf>,
     },

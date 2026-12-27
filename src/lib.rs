@@ -48,7 +48,6 @@ use convert::{Action, Operation};
 use error::{FliqError, Result};
 use formats::Format;
 use i18n::Translator;
-use rayon::prelude::*;
 use std::{ffi::OsString, io::Write, path::PathBuf, process::ExitCode};
 
 /// Run the console front end, including the program name in args.
@@ -171,9 +170,21 @@ fn dispatch(
         Command::ExtractAudio { files } => {
             process(files, Some(Operation::Action(Action::Extract)), windowed)
         }
-        Command::Resize { files, size } => {
+        Command::Resize {
+            files,
+            size,
+            exact,
+            shape,
+            to,
+            limit,
+        } => {
             let mut config = Config::load();
-            let custom = size.is_some();
+            let custom = size.is_some() || exact.is_some();
+            let sizing = exact.map(|exact| convert::exact::Sizing {
+                exact,
+                shape: shape.unwrap_or_default(),
+                to,
+            });
             if let Some(size) = size {
                 config.resize = size.to_string();
             }
@@ -182,7 +193,11 @@ fn dispatch(
                 Some(Operation::Action(Action::Resize)),
                 windowed,
                 config,
-                |opts| opts.custom = custom,
+                |opts| {
+                    opts.sizing = sizing;
+                    opts.limit_kb = limit;
+                    opts.custom = custom;
+                },
             )
         }
         Command::FitSize { files, kb } => {
@@ -235,7 +250,12 @@ fn dispatch(
         ),
         #[cfg(windows)]
         Command::Custom { files } => {
-            custom::open(&files)?;
+            custom::open(&files, None)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        #[cfg(windows)]
+        Command::ResizeWindow { files } => {
+            custom::open(&files, Some("resize"))?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Strip { files } => {
@@ -305,6 +325,7 @@ fn read_shell_batch(input: impl std::io::Read) -> Result<Cli> {
         | Command::ExtractText { files }
         | Command::Aspect { files, .. }
         | Command::Custom { files }
+        | Command::ResizeWindow { files }
             if files.iter().all(|f| f.is_absolute()) =>
         {
             Ok(cli)
@@ -425,12 +446,6 @@ fn error_help(text: &Translator) -> Result<()> {
     Ok(writeln!(std::io::stderr(), "{help}")?)
 }
 
-fn pool(config: &Config) -> Result<rayon::ThreadPool> {
-    Ok(rayon::ThreadPoolBuilder::new()
-        .num_threads(resources::workers(config)?)
-        .build()?)
-}
-
 fn console(
     files: Vec<PathBuf>,
     request: Option<(Operation, convert::image::ImageOptions)>,
@@ -444,18 +459,32 @@ fn console(
         groups.entry(file).or_insert_with(Vec::new).push(index);
     }
     let request = request.as_ref();
-    let mut results: Vec<_> = pool(config)?.install(|| {
-        groups
-            .into_par_iter()
-            .flat_map_iter(|(file, indices)| {
-                indices.into_iter().map(move |index| {
-                    let result = request
-                        .ok_or_else(|| FliqError::UnsupportedFormat.for_file(file))
-                        .and_then(|(to, options)| {
-                            to.run(file, options, None).map(|outcome| (outcome, *to))
-                        });
-                    (index, result)
-                })
+    let groups: Vec<_> = groups.into_iter().collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let mut results = Vec::new();
+        while let Some((file, indices)) =
+            groups.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+        {
+            for &index in indices {
+                let result = request
+                    .ok_or_else(|| FliqError::UnsupportedFormat.for_file(file))
+                    .and_then(|(to, options)| {
+                        to.run(file, options, None).map(|outcome| (outcome, *to))
+                    });
+                results.push((index, result));
+            }
+        }
+        results
+    };
+    let threads = resources::task_threads(config)?.min(groups.len());
+    let mut results: Vec<_> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+        threads
+            .into_iter()
+            .flat_map(|thread| match thread.join() {
+                Ok(results) => results,
+                Err(panic) => std::panic::resume_unwind(panic),
             })
             .collect()
     });
@@ -546,6 +575,7 @@ mod tests {
             "unlock-pdf",
             "extract-text",
             "custom",
+            "resize-window",
         ] {
             let batch = serde_json::to_vec(&[command, r"C:\test folder\photo.png"]).unwrap();
             assert!(read_shell_batch(batch.as_slice()).is_ok());

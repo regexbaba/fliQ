@@ -32,6 +32,7 @@ pub(crate) enum Verb {
     CompressPdf,
     ExtractText,
     Custom,
+    ResizeWindow,
 
     Convert(String),
     Compress,
@@ -98,6 +99,7 @@ impl Verb {
             Self::CompressPdf => action_args("compress-pdf", paths),
             Self::ExtractText => action_args("extract-text", paths),
             Self::Custom => action_args("custom", paths),
+            Self::ResizeWindow => action_args("resize-window", paths),
             Self::Compress => action_args("compress", paths),
             Self::Resize => action_args("resize", paths),
             Self::FitSize => action_args("fit-size", paths),
@@ -127,6 +129,7 @@ fn translate_verb(locale: &str, verb: &Verb) -> String {
         Verb::CompressPdf => ("menu-compress-pdf", None),
         Verb::ExtractText => ("menu-extract-text", None),
         Verb::Custom => ("menu-custom", None),
+        Verb::ResizeWindow => ("menu-resize-window", None),
         Verb::Compress => ("menu-compress", None),
         Verb::Resize => ("menu-resize", None),
         Verb::FitSize => ("menu-fit-size", None),
@@ -177,6 +180,8 @@ enum Action {
     #[serde(rename = "extract-text")]
     ExtractText,
     Custom,
+    #[serde(rename = "resize-window")]
+    ResizeWindow,
 
     Compress,
     Resize,
@@ -201,6 +206,7 @@ impl Action {
             Self::CompressPdf => Verb::CompressPdf,
             Self::ExtractText => Verb::ExtractText,
             Self::Custom => Verb::Custom,
+            Self::ResizeWindow => Verb::ResizeWindow,
             Self::Compress => Verb::Compress,
             Self::Resize => Verb::Resize,
             Self::FitSize => Verb::FitSize,
@@ -599,6 +605,7 @@ format="png"
                 Verb::CompressPdf => "compress-pdf",
                 Verb::ExtractText => "extract-text",
                 Verb::Custom => "custom",
+                Verb::ResizeWindow => "resize-window",
                 other => panic!("{other:?} should be hidden"),
             };
             let mut names: Vec<_> = verbs.iter().map(name).collect();
@@ -606,7 +613,7 @@ format="png"
             names
         };
         write(
-            r#"hidden_actions = ["resize", "strip", "combine-pdf", "extract-pages", "extract-text", "compress-pdf", "later", 5]"#,
+            r#"hidden_actions = ["resize", "strip", "resize-window", "combine-pdf", "extract-pages", "extract-text", "compress-pdf", "later", 5]"#,
         );
         let photo = ["convert", "compress", "fit-size", "custom", "profile"];
         assert_eq!(shown(&["a.jpeg"]), photo);
@@ -616,10 +623,10 @@ format="png"
             shown(&["a.pdf", "b.pdf"]),
             ["convert", "merge-pdf", "split-pdf", "custom"]
         );
-        write("hidden_actions = [\"resize\", \"fit-size\", \"combine\", \"extract-text\", \"custom\"]\n[formats]\nheic = []\n");
+        write("hidden_actions = [\"resize\", \"resize-window\", \"fit-size\", \"combine\", \"extract-text\", \"custom\"]\n[formats]\nheic = []\n");
         assert_eq!(shown(&["a.heic"]), ["profile"]);
         write(
-            "hidden_actions = [\"resize\", \"fit-size\", \"combine\", \"extract-text\", \"custom\", \"profile\"]\n[formats]\nheic = []\n",
+            "hidden_actions = [\"resize\", \"resize-window\", \"fit-size\", \"combine\", \"extract-text\", \"custom\", \"profile\"]\n[formats]\nheic = []\n",
         );
         assert!(shown(&["a.heic"]).is_empty());
     }
@@ -633,6 +640,7 @@ format="png"
             Verb::Convert("pdf".into()),
             Verb::Compress,
             Verb::Resize,
+            Verb::ResizeWindow,
             Verb::FitSize,
             Verb::Strip,
             Verb::ExtractText,
@@ -707,6 +715,7 @@ format="png"
                 Verb::Convert("pdf".into()),
                 Verb::Compress,
                 Verb::Resize,
+                Verb::ResizeWindow,
                 Verb::FitSize,
                 Verb::Strip,
                 Verb::Combine,
@@ -725,6 +734,7 @@ format="png"
                 Verb::Convert("pdf".into()),
                 Verb::Compress,
                 Verb::Resize,
+                Verb::ResizeWindow,
                 Verb::FitSize,
                 Verb::Strip,
                 Verb::Combine,
@@ -742,6 +752,7 @@ format="png"
                 Verb::Convert("webp".into()),
                 Verb::Convert("pdf".into()),
                 Verb::Resize,
+                Verb::ResizeWindow,
                 Verb::FitSize,
                 Verb::Combine,
                 Verb::ExtractText,
@@ -928,6 +939,7 @@ format="png"
             Verb::Convert("webp".into()),
             Verb::Convert("pdf".into()),
             Verb::Resize,
+            Verb::ResizeWindow,
             Verb::FitSize,
             Verb::ExtractText,
             Verb::Custom,
@@ -943,6 +955,7 @@ format="png"
             Verb::Convert("webp".into()),
             Verb::Convert("pdf".into()),
             Verb::Resize,
+            Verb::ResizeWindow,
             Verb::FitSize,
             Verb::Combine,
             Verb::ExtractText,
@@ -1026,6 +1039,7 @@ format="png"
                 Verb::Convert("png".into()),
                 Verb::Compress,
                 Verb::Resize,
+                Verb::ResizeWindow,
                 Verb::FitSize,
                 Verb::Strip,
                 Verb::ExtractText,
@@ -1063,6 +1077,7 @@ format="png"
                 Verb::Convert("jpg".into()),
                 Verb::Compress,
                 Verb::Resize,
+                Verb::ResizeWindow,
                 Verb::FitSize,
                 Verb::Strip,
                 Verb::ExtractText,
@@ -1078,6 +1093,7 @@ format="png"
             vec![
                 Verb::Convert("jpg".into()),
                 Verb::Resize,
+                Verb::ResizeWindow,
                 Verb::FitSize,
                 Verb::ExtractText,
                 Verb::Custom,

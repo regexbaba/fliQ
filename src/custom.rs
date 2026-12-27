@@ -26,6 +26,9 @@ const MAX_FILES: usize = 5000;
 pub struct Added {
     pub at: u64,
     pub files: Vec<PathBuf>,
+    /// The part of the window that the menu entry stands for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -71,10 +74,20 @@ fn update<T>(dir: &Path, change: impl FnOnce(&mut Waiting) -> T) -> Result<T> {
 }
 
 /// Add files, and tell whether a window has to be started for them.
-fn add(dir: &Path, files: Vec<PathBuf>, now: u64, open: bool) -> Result<bool> {
+fn add(
+    dir: &Path,
+    files: Vec<PathBuf>,
+    section: Option<&str>,
+    now: u64,
+    open: bool,
+) -> Result<bool> {
     update(dir, |waiting| {
         waiting.added.retain(|added| within(added.at, now, STALE));
-        waiting.added.push(Added { at: now, files });
+        waiting.added.push(Added {
+            at: now,
+            files,
+            section: section.map(str::to_owned),
+        });
         let start = !open && !within(waiting.started, now, OPENING);
         if start {
             waiting.started = now;
@@ -99,14 +112,14 @@ fn dir() -> Result<PathBuf> {
     config::config_dir().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound).into())
 }
 
-/// Hand files to the window that is open, or open one.
-pub fn open(files: &[PathBuf]) -> Result<()> {
+/// Hand files to the window that is open, or open one. It shows `section` first.
+pub fn open(files: &[PathBuf], section: Option<&str>) -> Result<()> {
     let files = files
         .iter()
         .map(std::path::absolute)
         .collect::<std::io::Result<Vec<_>>>()?;
     let running = crate::settings_window::Only::show(crate::settings_window::CUSTOM);
-    if add(&dir()?, files, now(), running)? {
+    if add(&dir()?, files, section, now(), running)? {
         let program = std::env::current_exe()?.with_file_name("fliq-settings.exe");
         Command::new(program)
             .arg("--custom")
@@ -140,7 +153,10 @@ pub enum Choice {
         limit_kb: Option<u32>,
     },
     Resize {
-        size: String,
+        exact: crate::convert::exact::Exact,
+        shape: Option<crate::convert::exact::Shape>,
+        to: Option<String>,
+        limit_kb: Option<u32>,
     },
     FitSize {
         kb: u32,
@@ -197,7 +213,18 @@ impl Choice {
                 args.extend(limit_kb.map(|kb| format!("--limit={kb}")));
                 args
             }
-            Self::Resize { size } => vec!["resize".into(), format!("--size={size}")],
+            Self::Resize {
+                exact,
+                shape,
+                to,
+                limit_kb,
+            } => {
+                let mut args = vec!["resize".to_owned(), format!("--exact={exact}")];
+                args.extend(shape.map(|shape| format!("--shape={shape}")));
+                args.extend(to.as_ref().map(|to| format!("--to={to}")));
+                args.extend(limit_kb.map(|kb| format!("--limit={kb}")));
+                args
+            }
             Self::FitSize { kb } => vec!["fit-size".into(), format!("--kb={kb}")],
             Self::FitVideo { kb } => vec!["fit-video".into(), format!("--kb={kb}")],
             Self::CompressPdf => vec!["compress-pdf".into()],
@@ -242,6 +269,70 @@ pub fn sections(files: &[PathBuf]) -> Vec<&'static str> {
         common.retain(|name| other.contains(name));
     }
     common
+}
+
+/// What the window tells about a picture.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Details {
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+    /// The extension it is saved with when no other format is chosen.
+    pub format: &'static str,
+}
+
+/// The size of a picture as it is shown, with its file.
+pub fn details(path: &Path) -> Result<Details> {
+    use crate::convert::size;
+    let (width, height) = size::dimensions(path).ok_or(FliqError::InvalidDimensions)?;
+    Ok(Details {
+        width,
+        height,
+        bytes: path.metadata()?.len(),
+        format: size::written_as(crate::formats::detect(path)?).extension(),
+    })
+}
+
+/// Working out a larger picture would keep the computer busy for a preview.
+const MAX_TRIAL: u64 = 60_000_000;
+
+/// The file that a choice would make, worked out in memory. `None` when the
+/// picture is too large to try, or the choice does not resize.
+pub fn trial(path: &Path, choice: &Choice) -> Result<Option<Details>> {
+    use crate::convert::{exact, Action, Operation};
+    let Choice::Resize {
+        exact,
+        shape,
+        to,
+        limit_kb,
+    } = choice
+    else {
+        return Ok(None);
+    };
+    let now = details(path)?;
+    if u64::from(now.width) * u64::from(now.height) > MAX_TRIAL {
+        return Ok(None);
+    }
+    let sizing = exact::Sizing {
+        exact: *exact,
+        shape: shape.unwrap_or_default(),
+        to: to.as_deref().map(exact::writable).transpose()?,
+    };
+    let (width, height) = sizing.frame((now.width, now.height), crate::formats::Format::Png)?;
+    if u64::from(width) * u64::from(height) > MAX_TRIAL {
+        return Ok(None);
+    }
+    let mut opts = Operation::Action(Action::Resize).options(&config::Config::load());
+    opts.limit_kb = *limit_kb;
+    Ok(Some(match exact::render(path, &sizing, &opts)? {
+        Some(made) => Details {
+            width: made.size.0,
+            height: made.size.1,
+            bytes: made.bytes.len() as u64,
+            format: made.format.extension(),
+        },
+        None => now,
+    }))
 }
 
 /// The picture that Explorer shows for a file, as PNG.
@@ -372,23 +463,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = |name: &str| vec![PathBuf::from(name)];
         // Only the first process starts a window.
-        assert!(add(dir.path(), file("a"), 100_000, false).unwrap());
-        assert!(!add(dir.path(), file("b"), 100_050, false).unwrap());
-        assert!(!add(dir.path(), file("c"), 100_100, true).unwrap());
-        let names: Vec<_> = take_from(dir.path())
-            .unwrap()
-            .into_iter()
-            .flat_map(|added| added.files)
-            .collect();
+        assert!(add(dir.path(), file("a"), Some("resize"), 100_000, false).unwrap());
+        assert!(!add(dir.path(), file("b"), None, 100_050, false).unwrap());
+        assert!(!add(dir.path(), file("c"), None, 100_100, true).unwrap());
+        let taken = take_from(dir.path()).unwrap();
+        assert_eq!(taken[0].section.as_deref(), Some("resize"));
+        let names: Vec<_> = taken.into_iter().flat_map(|added| added.files).collect();
         assert_eq!(names, ["a", "b", "c"].map(PathBuf::from));
         assert!(take_from(dir.path()).unwrap().is_empty());
         // A window that never came up does not block the next click, and its
         // files do not join a later selection.
-        assert!(!add(dir.path(), file("d"), 105_000, false).unwrap());
-        assert!(add(dir.path(), file("e"), 126_000, false).unwrap());
+        assert!(!add(dir.path(), file("d"), None, 105_000, false).unwrap());
+        assert!(add(dir.path(), file("e"), None, 126_000, false).unwrap());
         assert_eq!(take_from(dir.path()).unwrap().len(), 1);
         fs::write(dir.path().join(LIST), b"damaged").unwrap();
-        assert!(add(dir.path(), file("f"), 200_000, false).unwrap());
+        assert!(add(dir.path(), file("f"), None, 200_000, false).unwrap());
     }
 
     #[test]
@@ -399,7 +488,8 @@ mod tests {
                 .map(|i| {
                     let dir = dir.path();
                     scope.spawn(move || {
-                        add(dir, vec![PathBuf::from(i.to_string())], 100_000, false).unwrap()
+                        let files = vec![PathBuf::from(i.to_string())];
+                        add(dir, files, None, 100_000, false).unwrap()
                     })
                 })
                 .collect();
@@ -429,11 +519,49 @@ mod tests {
     #[test]
     fn values_are_checked_before_the_window_closes() {
         let valid = |json: &str| serde_json::from_str::<Choice>(json).unwrap().valid();
-        assert!(valid(r#"{"action":"resize","size":"50%"}"#));
-        assert!(!valid(r#"{"action":"resize","size":"0x5"}"#));
+        assert!(valid(r#"{"action":"resize","exact":"50%"}"#));
+        assert!(!valid(r#"{"action":"resize","exact":"50%","to":"gif"}"#));
+        assert!(!valid(r#"{"action":"resize","exact":"50%","limit_kb":0}"#));
+        for json in [
+            r#"{"action":"resize","exact":"0x5"}"#,
+            r#"{"action":"resize","exact":"5x5","shape":"red"}"#,
+        ] {
+            assert!(serde_json::from_str::<Choice>(json).is_err());
+        }
         assert!(!valid(r#"{"action":"fit-size","kb":0}"#));
         assert!(valid(r#"{"action":"extract-pages","pages":"2-4"}"#));
         assert!(!valid(r#"{"action":"extract-pages","pages":"4-2"}"#));
+    }
+
+    #[test]
+    fn a_trial_tells_what_the_job_will_make() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wide.png");
+        image::RgbImage::from_pixel(900, 300, image::Rgb([200, 30, 40]))
+            .save(&path)
+            .unwrap();
+        let before = details(&path).unwrap();
+        assert_eq!((before.width, before.height), (900, 300));
+        assert_eq!(before.format, "png");
+        let of = |json: &str| trial(&path, &serde_json::from_str(json).unwrap());
+        let after = of(r#"{"action":"resize","exact":"300x","to":"webp"}"#);
+        let after = after.unwrap().unwrap();
+        assert_eq!((after.width, after.height), (300, 100));
+        assert_eq!(after.format, "webp");
+        assert!(after.bytes > 0);
+        // Nothing to do, too large to try, and impossible.
+        assert_eq!(
+            of(r#"{"action":"resize","exact":"100%"}"#).unwrap(),
+            Some(before)
+        );
+        assert_eq!(
+            of(r#"{"action":"resize","exact":"9000x9000"}"#).unwrap(),
+            None
+        );
+        assert!(of(r#"{"action":"resize","exact":"60000x60000"}"#).is_err());
+        assert_eq!(of(r#"{"action":"extract-text"}"#).unwrap(), None);
+        // A trial leaves no file behind.
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
@@ -457,8 +585,9 @@ mod tests {
         for json in [
             r#"{"action":"aspect","ratio":"9:16","fill":"blur","full":true,"limit_kb":15000}"#,
             r#"{"action":"aspect","ratio":"16:9","fill":"crop","limit_kb":null}"#,
-            r#"{"action":"resize","size":"800x600"}"#,
-            r#"{"action":"resize","size":"50%"}"#,
+            r##"{"action":"resize","exact":"800x600","shape":"#ff8800","to":"webp","limit_kb":500}"##,
+            r#"{"action":"resize","exact":"x600","shape":null,"to":null,"limit_kb":null}"#,
+            r#"{"action":"resize","exact":"150%"}"#,
             r#"{"action":"fit-size","kb":500}"#,
             r#"{"action":"fit-video","kb":15000}"#,
             r#"{"action":"compress-pdf"}"#,

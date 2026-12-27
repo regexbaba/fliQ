@@ -453,7 +453,7 @@ impl Batch {
                 Action::UnlockPdf => "unlocked",
                 Action::ExtractText => "text",
                 // Opens a window and never reaches the queue.
-                Action::Custom => "processed",
+                Action::Custom | Action::ResizeWindow => "processed",
                 Action::Strip => "cleaned",
             },
             None => "processed",

@@ -3,6 +3,7 @@ pub(crate) mod animation;
 pub mod aspect;
 pub(crate) mod avif;
 mod compress;
+pub mod exact;
 pub(crate) mod icc;
 pub mod image;
 pub(crate) mod jpeg_end;
@@ -41,6 +42,9 @@ pub enum Action {
     ExtractText,
     /// Opens the window that asks for the options of one job.
     Custom,
+    /// The same window, opened at the size.
+    #[serde(rename = "resize-window")]
+    ResizeWindow,
     /// A known picture format such as 9:16, ready to publish.
     Aspect,
 
@@ -73,6 +77,7 @@ impl Action {
             Self::UnlockPdf => "unlock-pdf",
             Self::ExtractText => "extract-text",
             Self::Custom => "custom",
+            Self::ResizeWindow => "resize-window",
             Self::Aspect => "aspect",
             Self::Compress => "compress",
             Self::Resize => "resize",
@@ -222,6 +227,9 @@ impl Operation {
             Self::Convert(Format::Webp) => Reservation::image(path, 6),
             Self::Convert(Format::Jpeg | Format::Png | Format::Bmp | Format::Tiff)
             | Self::Action(Action::Compress) => Reservation::image(path, 3),
+            Self::Action(Action::Resize) if opts.sizing.is_some_and(|s| s.may_be_large()) => {
+                Reservation::exclusive()
+            }
             Self::Action(Action::Profile | Action::Resize | Action::FitSize | Action::Aspect) => {
                 Reservation::image(path, 8)
             }
@@ -325,10 +333,17 @@ impl Operation {
             }
             Self::Convert(_)
             | Self::Action(
-                Action::Extract | Action::Combine | Action::MergePdf | Action::Custom,
+                Action::Extract
+                | Action::Combine
+                | Action::MergePdf
+                | Action::Custom
+                | Action::ResizeWindow,
             ) => Err(crate::error::FliqError::UnsupportedFormat),
             Self::Action(Action::Profile) => size::profile(path, opts),
             Self::Action(Action::Compress) => compress::compress(path, opts),
+            Self::Action(Action::Resize) if opts.sizing.is_some() => {
+                exact::transform(path, &opts.sizing.expect("checked above"), opts)
+            }
             Self::Action(Action::Resize | Action::FitSize) => {
                 size::transform(path, opts, self == Self::Action(Action::FitSize))
             }
@@ -352,7 +367,9 @@ impl Operation {
             Self::Action(Action::Combine | Action::MergePdf) => "skip-combined",
             Self::Action(Action::Extract) => "skip-audio",
             Self::Action(Action::UnlockPdf) => "skip-unlocked",
-            Self::Action(Action::LockPdf | Action::ExtractText | Action::Custom) => "skip-clean",
+            Self::Action(
+                Action::LockPdf | Action::ExtractText | Action::Custom | Action::ResizeWindow,
+            ) => "skip-clean",
         })
     }
 }

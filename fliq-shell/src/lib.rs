@@ -437,6 +437,7 @@ mod tests {
                 commands.Skip(6)?;
                 for expected in [
                     "Resize",
+                    "Resize…",
                     "Fit file size",
                     "Remove location & metadata",
                     "Extract text",

@@ -40,6 +40,45 @@ pub(crate) fn workers(config: &Config) -> std::io::Result<usize> {
     Ok(config.threads(cpus).min(threads).min((ram / 128).max(1)))
 }
 
+/// How many files to work on at a time. The shared pool gets as many threads for
+/// the parts of a picture.
+///
+/// Files must never be tasks of a Rayon pool. A thread that holds a reservation
+/// and waits for the parts of its picture would pick up the next file meanwhile,
+/// and that file waits for the same reservation forever.
+pub(crate) fn task_threads(config: &Config) -> std::io::Result<usize> {
+    let threads = workers(config)?;
+    // Fails only when the pool exists already.
+    let _ = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build_global();
+    Ok(threads)
+}
+
+type Work = Box<dyn FnOnce() + Send>;
+
+/// Threads that take one file after the other. They end with the last sender.
+#[cfg(any(windows, test))]
+pub(crate) fn crew(threads: usize) -> std::io::Result<std::sync::mpsc::Sender<Work>> {
+    let (sender, receiver) = std::sync::mpsc::channel::<Work>();
+    let receiver = Arc::new(Mutex::new(receiver));
+    for _ in 0..threads.max(1) {
+        let receiver = receiver.clone();
+        std::thread::Builder::new().spawn(move || loop {
+            let next = receiver
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .recv();
+            let Ok(work) = next else { break };
+            // The queue would wait forever for a task that is gone.
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).is_err() {
+                std::process::abort();
+            }
+        })?;
+    }
+    Ok(sender)
+}
+
 // Take the entire budget for media, PDF and unknown inputs. Still images run
 // side by side while their estimated memory fits. Acquire once per outer task,
 // never from nested Rayon work.
@@ -301,6 +340,28 @@ mod tests {
         assert!(matches!(waiting.join().unwrap(), Err(FliqError::Cancelled)));
         // Other threads and the memory it asked for are not affected.
         drop(Reservation::exclusive().unwrap());
+    }
+
+    #[test]
+    fn files_that_wait_for_memory_never_block_the_one_that_has_it() {
+        use rayon::prelude::*;
+        let crew = crew(4).unwrap();
+        let (done, all) = std::sync::mpsc::channel();
+        for _ in 0..40 {
+            let done = done.clone();
+            crew.send(Box::new(move || {
+                let _reservation = Reservation::exclusive().unwrap();
+                (0..64).into_par_iter().for_each(|_| {
+                    std::thread::sleep(std::time::Duration::from_micros(50));
+                });
+                done.send(()).unwrap();
+            }))
+            .unwrap();
+        }
+        for _ in 0..40 {
+            all.recv_timeout(std::time::Duration::from_secs(60))
+                .unwrap();
+        }
     }
 
     #[test]

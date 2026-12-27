@@ -122,7 +122,7 @@ pub struct Aspect {
 }
 
 /// The largest centered part of `w` × `h` with the shape of `to`.
-fn cover((w, h): (u32, u32), to: (u32, u32)) -> (u32, u32, u32, u32) {
+pub(super) fn cover((w, h): (u32, u32), to: (u32, u32)) -> (u32, u32, u32, u32) {
     let (w64, h64) = (u64::from(w), u64::from(h));
     let (a, b) = (u64::from(to.0), u64::from(to.1));
     let round = |n: u64, d: u64| ((n + d / 2) / d).max(1);
@@ -166,36 +166,24 @@ fn full_frame((w, h): (u32, u32), ratio: Ratio, fill: Fill) -> Result<(u32, u32)
     Ok((fw as u32, fh as u32))
 }
 
-/// Lay the picture out in the frame. Transparent areas stay with `Crop`.
-fn compose(image: DynamicImage, frame: (u32, u32), fill: Fill) -> Result<DynamicImage> {
+/// The middle of the picture, exactly as large as the frame.
+pub(super) fn filled(image: &DynamicImage, to: (u32, u32)) -> Result<DynamicImage> {
     let size = (image.width(), image.height());
-    let filled = |image: &DynamicImage, to: (u32, u32)| -> Result<DynamicImage> {
-        let (x, y, w, h) = cover(size, to);
-        if (w, h) == size {
-            return scale::exact(image, to.0, to.1);
-        }
-        let part = image.crop_imm(x, y, w, h);
-        if (w, h) == to {
-            return Ok(part);
-        }
-        scale::exact(&part, to.0, to.1)
-    };
-    if fill == Fill::Crop || cover(size, frame) == (0, 0, size.0, size.1) {
-        return filled(&image, frame);
+    let (x, y, w, h) = cover(size, to);
+    if (w, h) == size {
+        return scale::exact(image, to.0, to.1);
     }
-    let mut canvas = match fill {
-        Fill::Black => RgbaImage::from_pixel(frame.0, frame.1, Rgba([0, 0, 0, 255])),
-        Fill::Blur => {
-            // Blurring a small copy looks the same and takes a fraction of the time.
-            let shrink = (frame.0.max(frame.1) / 160).max(1);
-            let small = ((frame.0 / shrink).max(1), (frame.1 / shrink).max(1));
-            let small = opaque(filled(&image, small)?).fast_blur(6.0);
-            scale::exact(&small, frame.0, frame.1)?.into_rgba8()
-        }
-        Fill::White | Fill::Crop => {
-            RgbaImage::from_pixel(frame.0, frame.1, Rgba([255, 255, 255, 255]))
-        }
-    };
+    let part = image.crop_imm(x, y, w, h);
+    if (w, h) == to {
+        return Ok(part);
+    }
+    scale::exact(&part, to.0, to.1)
+}
+
+/// The whole picture in the middle of the canvas.
+pub(super) fn place(image: DynamicImage, mut canvas: RgbaImage) -> Result<DynamicImage> {
+    let size = (image.width(), image.height());
+    let frame = canvas.dimensions();
     let (w, h) = inside(size, frame);
     let front = if (w, h) == size {
         image
@@ -208,7 +196,29 @@ fn compose(image: DynamicImage, frame: (u32, u32), fill: Fill) -> Result<Dynamic
     Ok(DynamicImage::ImageRgba8(canvas))
 }
 
-fn opaque(image: DynamicImage) -> DynamicImage {
+/// Lay the picture out in the frame. Transparent areas stay with `Crop`.
+fn compose(image: DynamicImage, frame: (u32, u32), fill: Fill) -> Result<DynamicImage> {
+    let size = (image.width(), image.height());
+    if fill == Fill::Crop || cover(size, frame) == (0, 0, size.0, size.1) {
+        return filled(&image, frame);
+    }
+    let canvas = match fill {
+        Fill::Black => RgbaImage::from_pixel(frame.0, frame.1, Rgba([0, 0, 0, 255])),
+        Fill::Blur => {
+            // Blurring a small copy looks the same and takes a fraction of the time.
+            let shrink = (frame.0.max(frame.1) / 160).max(1);
+            let small = ((frame.0 / shrink).max(1), (frame.1 / shrink).max(1));
+            let small = opaque(filled(&image, small)?).fast_blur(6.0);
+            scale::exact(&small, frame.0, frame.1)?.into_rgba8()
+        }
+        Fill::White | Fill::Crop => {
+            RgbaImage::from_pixel(frame.0, frame.1, Rgba([255, 255, 255, 255]))
+        }
+    };
+    place(image, canvas)
+}
+
+pub(super) fn opaque(image: DynamicImage) -> DynamicImage {
     if !image.color().has_alpha() {
         return image;
     }
@@ -218,6 +228,28 @@ fn opaque(image: DynamicImage) -> DynamicImage {
         rgba.height(),
         |x, y| image::Rgb(super::image::on_white(rgba.get_pixel(x, y))),
     ))
+}
+
+/// The best quality within `cap` bytes. The size in pixels is part of the
+/// request, so only the quality may drop. PNG has none, and a photo in it is
+/// replaced by a JPEG when it is too big, unless `strict` rules that out.
+pub(super) fn fitted(
+    picture: DynamicImage,
+    output: Format,
+    cap: usize,
+    profile: Option<&[u8]>,
+    strict: bool,
+) -> Result<(Format, Vec<u8>)> {
+    if let Some(bytes) = fit(&picture, output, cap, profile)? {
+        return Ok((output, bytes));
+    }
+    if output == Format::Png && !strict {
+        let picture = DynamicImage::ImageRgb8(opaque(picture).into_rgb8());
+        if let Some(bytes) = fit(&picture, Format::Jpeg, cap, profile)? {
+            return Ok((Format::Jpeg, bytes));
+        }
+    }
+    Err(FliqError::SizeLimit)
 }
 
 pub(super) fn transform(path: &Path, aspect: Aspect, opts: &ImageOptions) -> Result<PathBuf> {
@@ -268,18 +300,8 @@ pub(super) fn transform(path: &Path, aspect: Aspect, opts: &ImageOptions) -> Res
         let bytes = encode(&image, output, quality, opts.webp_lossless, None)?;
         return write_variant(path, output, &suffix, &bytes);
     };
-    // The size in pixels is part of the request, so only the quality may drop.
-    // PNG has none, and a photo in it is replaced by a JPEG when it is too big.
-    let picture = ready(image, output);
-    if let Some(bytes) = fit(&picture, output, cap, None)? {
-        return write_variant(path, output, &suffix, &bytes);
-    }
-    if output == Format::Png {
-        if let Some(bytes) = fit(&ready(picture, Format::Jpeg), Format::Jpeg, cap, None)? {
-            return write_variant(path, Format::Jpeg, &suffix, &bytes);
-        }
-    }
-    Err(FliqError::SizeLimit)
+    let (output, bytes) = fitted(ready(image, output), output, cap, None, false)?;
+    write_variant(path, output, &suffix, &bytes)
 }
 
 #[cfg(test)]

@@ -33,6 +33,8 @@ enum Request {
     Profile(Option<crate::profiles::Profile>),
     Resize {
         size: crate::convert::size::Resize,
+        sizing: Option<crate::convert::exact::Sizing>,
+        limit_kb: Option<u32>,
         jpeg_quality: u8,
         webp_quality: u8,
         webp_lossless: bool,
@@ -60,6 +62,8 @@ fn request(to: Operation, opts: &ImageOptions) -> Request {
         Operation::Action(Action::Profile) => Request::Profile(opts.profile.clone()),
         Operation::Action(Action::Resize) => Request::Resize {
             size: opts.resize,
+            sizing: opts.sizing,
+            limit_kb: opts.limit_kb,
             jpeg_quality: opts.jpeg_quality,
             webp_quality: opts.webp_quality,
             webp_lossless: opts.webp_lossless,

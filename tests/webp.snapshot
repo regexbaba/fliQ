@@ -23,18 +23,21 @@ Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\06_compress\comma
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\07_resize|MUIVerb|Resize (1920 × 1080)
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\07_resize|MultiSelectModel|Player
 Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\07_resize\command||"C:\Test App\fliqw.exe" resize "%1"
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\08_fit-size|MUIVerb|Fit file size (1 MB)
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\08_fit-size|MultiSelectModel|Player
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\08_fit-size\command||"C:\Test App\fliqw.exe" fit-size "%1"
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\09_strip|MUIVerb|Remove location & metadata
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\09_strip|MultiSelectModel|Player
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\09_strip\command||"C:\Test App\fliqw.exe" strip "%1"
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\10_combine-pdf|MUIVerb|Combine into PDF
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\10_combine-pdf|MultiSelectModel|Player
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\10_combine-pdf\command||"C:\Test App\fliqw.exe" combine-pdf "%1"
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\11_extract-text|MUIVerb|Extract text
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\11_extract-text|MultiSelectModel|Player
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\11_extract-text\command||"C:\Test App\fliqw.exe" extract-text "%1"
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\12_custom|MUIVerb|Custom…
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\12_custom|MultiSelectModel|Player
-Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\12_custom\command||"C:\Test App\fliqw.exe" custom "%1"
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\08_resize-window|MUIVerb|Resize…
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\08_resize-window|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\08_resize-window\command||"C:\Test App\fliqw.exe" resize-window "%1"
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\09_fit-size|MUIVerb|Fit file size (1 MB)
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\09_fit-size|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\09_fit-size\command||"C:\Test App\fliqw.exe" fit-size "%1"
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\10_strip|MUIVerb|Remove location & metadata
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\10_strip|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\10_strip\command||"C:\Test App\fliqw.exe" strip "%1"
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\11_combine-pdf|MUIVerb|Combine into PDF
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\11_combine-pdf|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\11_combine-pdf\command||"C:\Test App\fliqw.exe" combine-pdf "%1"
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\12_extract-text|MUIVerb|Extract text
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\12_extract-text|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\12_extract-text\command||"C:\Test App\fliqw.exe" extract-text "%1"
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\13_custom|MUIVerb|Custom…
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\13_custom|MultiSelectModel|Player
+Software\Classes\SystemFileAssociations\.webp\shell\fliQ\shell\13_custom\command||"C:\Test App\fliqw.exe" custom "%1"

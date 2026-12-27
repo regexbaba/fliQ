@@ -1,9 +1,9 @@
 {
   "version": 2,
   "map": {
-    "webp": { "targets": ["png", "jpg", "gif", "ico", "pdf"], "actions": ["compress", "resize", "fit-size", "strip", "combine", "extract-text", "custom"] },
-    "png": { "targets": ["jpg", "webp", "ico", "pdf"], "actions": ["compress", "resize", "fit-size", "strip", "combine", "extract-text", "custom"] },
-    "jpg": { "targets": ["png", "webp", "ico", "pdf"], "actions": ["compress", "resize", "fit-size", "strip", "combine", "extract-text", "custom"] },
+    "webp": { "targets": ["png", "jpg", "gif", "ico", "pdf"], "actions": ["compress", "resize", "resize-window", "fit-size", "strip", "combine", "extract-text", "custom"] },
+    "png": { "targets": ["jpg", "webp", "ico", "pdf"], "actions": ["compress", "resize", "resize-window", "fit-size", "strip", "combine", "extract-text", "custom"] },
+    "jpg": { "targets": ["png", "webp", "ico", "pdf"], "actions": ["compress", "resize", "resize-window", "fit-size", "strip", "combine", "extract-text", "custom"] },
     "gif": { "targets": ["png", "jpg", "webp", "pdf"], "actions": ["combine"] },
     "bmp": { "targets": ["png", "jpg", "webp", "pdf"], "actions": ["combine", "extract-text"] },
     "tiff": { "targets": ["png", "jpg", "webp", "pdf"], "actions": ["combine", "extract-text"] },
@@ -26,8 +26,8 @@
     "pdf": { "targets": ["png", "jpg"], "actions": ["merge-pdf", "split-pdf", "extract-pages", "compress-pdf", "extract-text", "custom"] },
     "csv": { "targets": ["xlsx"], "actions": [] },
     "svg": { "targets": ["png", "jpg", "ico", "pdf"], "actions": ["combine"] },
-    "heic": { "targets": ["jpg", "png", "webp", "pdf"], "actions": ["resize", "fit-size", "combine", "extract-text", "custom"] },
-    "avif": { "targets": ["jpg", "png", "webp", "pdf"], "actions": ["resize", "fit-size", "combine", "extract-text", "custom"] }
+    "heic": { "targets": ["jpg", "png", "webp", "pdf"], "actions": ["resize", "resize-window", "fit-size", "combine", "extract-text", "custom"] },
+    "avif": { "targets": ["jpg", "png", "webp", "pdf"], "actions": ["resize", "resize-window", "fit-size", "combine", "extract-text", "custom"] }
   },
   "aliases": { "jpeg": "jpg", "tif": "tiff", "jfif": "jpg", "heif": "heic" },
   "ffmpeg": {

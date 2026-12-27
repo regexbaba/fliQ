@@ -34,6 +34,11 @@
   let section = null;
   let edited = false;
   let picture = null;
+  let clicks = null;
+  /** Size, file size and format of the first picture, once they are read. */
+  let source = null;
+  /** The side that was typed last. The other one follows it. */
+  let side = "width";
 
   const sizeText = kb => {
     if (kb < 1000 || kb % 10) return `${kb} KB`;
@@ -68,6 +73,20 @@
     return node;
   };
 
+  /** Buttons of which one is pressed. */
+  const segments = (box, names, label, chosen, changed) => {
+    box.replaceChildren(...names.map(name => {
+      const button = element("button", { type: "button", className: "segmented-btn", value: name, textContent: text(label(name)) });
+      button.setAttribute("aria-pressed", String(name === chosen));
+      button.addEventListener("click", () => {
+        for (const other of box.children) other.setAttribute("aria-pressed", String(other === button));
+        changed();
+      });
+      return button;
+    }));
+  };
+  const pressed = box => $(box).querySelector("[aria-pressed=true]").value;
+
   /** A rectangle with the proportions of the format. */
   const icon = (w, h) => {
     const scale = 19 / Math.max(w, h);
@@ -84,7 +103,7 @@
   };
 
   const ratio = () => RATIOS.find(r => r[0] === document.querySelector("[name=ratio]:checked").value);
-  const fill = () => $("fills").querySelector("[aria-pressed=true]").value;
+  const fill = () => pressed("fills");
 
   function showFrame() {
     const [, w, h] = ratio();
@@ -116,16 +135,192 @@
         element("span", { className: "ratio-use", textContent: text(`use-${use}`), title: text(`use-${use}`) }),
         element("small", { textContent: `${w} × ${h}` })));
     }
-    const filled = recall("fill", FILLS, "crop");
-    for (const name of FILLS) {
-      const button = element("button", { type: "button", className: "segmented-btn", value: name, textContent: text(`fill-${name}`) });
-      button.setAttribute("aria-pressed", String(name === filled));
-      button.addEventListener("click", () => {
-        for (const other of $("fills").children) other.setAttribute("aria-pressed", String(other === button));
-        showFrame();
-      });
-      $("fills").append(button);
+    segments($("fills"), FILLS, name => `fill-${name}`, recall("fill", FILLS, "crop"), showFrame);
+  }
+
+  /** A whole number of pixels, or null. */
+  const pixels = id => {
+    const value = Number($(id).value.trim());
+    return Number.isInteger(value) && value >= 1 && value <= 65535 ? value : null;
+  };
+  const percent = () => {
+    const value = Number(/^%?\s*(\d{1,3})\s*%?$/.exec($("size-percent").value.trim())?.[1]);
+    return value >= 1 && value <= 400 ? value : null;
+  };
+  const byPercent = () => pressed("size-mode") === "percent";
+  const locked = () => $("lock-ratio").checked;
+
+  /** The Resize choice of src/custom.rs, or the field that needs another value. */
+  function sizing() {
+    let exact;
+    let shape = null;
+    if (byPercent()) {
+      if (!percent()) return { wrong: $("size-percent") };
+      exact = `${percent()}%`;
+    } else if (locked()) {
+      // One side alone, so that every file keeps its own proportions.
+      if (!pixels(`size-${side}`)) return { wrong: $(`size-${side}`) };
+      exact = side === "width" ? `${pixels("size-width")}x` : `x${pixels("size-height")}`;
+    } else {
+      for (const id of ["size-width", "size-height"]) if (!pixels(id)) return { wrong: $(id) };
+      exact = `${pixels("size-width")}x${pixels("size-height")}`;
+      shape = pressed("shapes") === "color" ? $("shape-color").value : pressed("shapes");
     }
+    const limit = limitOf("size-limit");
+    if (limit.wrong) return limit;
+    return { choice: { action: "resize", exact, shape, to: $("size-format").value || null, limit_kb: limit.kb } };
+  }
+
+  /** The size in pixels that the first file will have, as far as it is known. */
+  function target() {
+    if (byPercent()) {
+      const p = percent();
+      return source && p ? [source.width, source.height].map(v => Math.max(1, Math.round(v * p / 100))) : null;
+    }
+    const [w, h] = [pixels("size-width"), pixels("size-height")];
+    return w && h ? [w, h] : null;
+  }
+
+  function follow() {
+    if (!locked() || !source) return;
+    const other = side === "width" ? "height" : "width";
+    const value = pixels(`size-${side}`);
+    $(`size-${other}`).value = value ? Math.max(1, Math.round(value * source[other] / source[side])) : "";
+    $(`size-${other}`).removeAttribute("aria-invalid");
+  }
+
+  const bytesText = bytes => {
+    if (bytes < 1000) return `${bytes} B`;
+    const [value, unit] = bytes < 999_500 ? [bytes / 1000, "KB"] : [bytes / 1_000_000, "MB"];
+    return `${value.toLocaleString(first.language, { maximumFractionDigits: unit === "MB" ? 2 : 0 })} ${unit}`;
+  };
+  /** Pixels, format and file size, one below the other. */
+  const describe = (id, size, format, bytes) => {
+    const lines = [size && `${size[0]} × ${size[1]}`, [format?.toUpperCase(), bytes].filter(Boolean).join(" · ")];
+    $(id).replaceChildren(...lines.filter(Boolean).map(line => element("span", { textContent: line })));
+  };
+
+  function showSize() {
+    const sides = !byPercent();
+    const placed = sides && !locked();
+    for (const [id, visible] of Object.entries({
+      "sides-row": sides, "long-row": sides && locked(), "lock-row": sides, "percent-row": !sides,
+      "shape-row": placed, "color-row": placed && pressed("shapes") === "color",
+    })) $(id).hidden = !visible;
+    $("color-name").textContent = $("shape-color").value;
+
+    const size = target();
+    const [w, h] = size ?? [source?.width ?? 1, source?.height ?? 1];
+    const scale = Math.min(180 / w, 240 / h);
+    const frame = $("size-frame");
+    frame.style.width = `${Math.max(2, Math.round(w * scale))}px`;
+    frame.style.height = `${Math.max(2, Math.round(h * scale))}px`;
+    frame.dataset.fill = placed ? pressed("shapes") : "crop";
+    frame.style.background = placed && pressed("shapes") === "color" ? $("shape-color").value
+      : placed && pressed("shapes") === "transparent" && $("size-format").value === "jpg" ? "#fff" : "";
+    $("size-image").hidden = !picture;
+
+    describe("size-before", source && [source.width, source.height], source?.type, source && bytesText(source.bytes));
+    describe("size-after", size, $("size-format").value || source?.format, source && size ? "…" : "");
+    $("size-note").textContent = files.count > 1 && !placed ? text("others") : "";
+    scheduleTrial();
+  }
+
+  let timer = null;
+  let trying = false;
+  let again = false;
+  function scheduleTrial() {
+    clearTimeout(timer);
+    if (section === "resize" && source) timer = setTimeout(tryOut, 300);
+  }
+
+  /** Let the engine make the file in memory and show how large it gets. One at a
+      time, and only the newest values count. */
+  async function tryOut() {
+    if (trying) {
+      again = true;
+      return;
+    }
+    const { choice } = sizing();
+    if (!choice) return;
+    const key = () => JSON.stringify([files.version, sizing().choice]);
+    const asked = key();
+    trying = true;
+    let made = null;
+    let problem = "";
+    try {
+      made = await invoke("custom_trial", { choice });
+    } catch (error) {
+      problem = String(error);
+    }
+    trying = false;
+    if (again || asked !== key()) {
+      again = false;
+      return scheduleTrial();
+    }
+    if (made) {
+      describe("size-after", [made.width, made.height], made.format, bytesText(made.bytes));
+      const same = ["width", "height", "bytes", "format"].every(part => made[part] === source[part]);
+      if (same && files.count < 2) $("size-note").textContent = text("unchanged");
+    } else {
+      describe("size-after", target(), $("size-format").value || source.format, "");
+      if (problem) $("size-note").textContent = problem;
+    }
+  }
+
+  async function loadDetails() {
+    const version = files.version;
+    const next = await invoke("custom_details").catch(() => null);
+    if (version !== files.version) return;
+    source = next && { ...next, type: files.names[0].split(".").pop() };
+    if (source && !$("size-width").value && !$("size-height").value) {
+      $("size-width").value = source.width;
+      $("size-height").value = source.height;
+      if (section === "resize") $("size-width").select();
+    }
+    follow();
+    showSize();
+  }
+
+  function buildSize() {
+    segments($("size-mode"), ["size", "percent"], name => `mode-${name}`, "size", showSize);
+    segments($("shapes"), ["crop", "stretch", "color", "transparent"],
+      name => name === "crop" ? "fill-crop" : `shape-${name}`, "crop", showSize);
+    $("size-format").append(
+      element("option", { value: "", textContent: text("format-same") }),
+      ...["jpg", "png", "webp"].map(value => element("option", { value, textContent: value.toUpperCase() })));
+    $("long-presets").append(...[3840, 1920, 1280, 800].map(size => {
+      const button = element("button", { type: "button", className: "btn btn-secondary btn-sm", textContent: size });
+      button.addEventListener("click", () => {
+        side = source && source.height > source.width ? "height" : "width";
+        $(`size-${side}`).value = size;
+        $(`size-${side}`).removeAttribute("aria-invalid");
+        follow();
+        showSize();
+      });
+      return button;
+    }));
+    presets($("percent-presets"), $("size-percent"), ["25%", "50%", "75%", "200%"].map(value => [value, value]));
+    for (const name of ["width", "height"]) {
+      const input = $(`size-${name}`);
+      input.addEventListener("focus", () => input.select());
+      input.addEventListener("input", () => {
+        side = name;
+        input.removeAttribute("aria-invalid");
+        follow();
+        showSize();
+      });
+    }
+    $("lock-ratio").addEventListener("change", () => { follow(); showSize(); });
+    for (const id of ["size-percent", "shape-color", "size-limit-other"]) $(id).addEventListener("input", showSize);
+    for (const id of ["size-format", "size-limit"]) $(id).addEventListener("change", showSize);
+  }
+
+  /** The chosen file size limit in KB, null without one, or the wrong field. */
+  function limitOf(id) {
+    if ($(id).value !== "other") return { kb: Number($(id).value) || null };
+    const kb = parseSize($(`${id}-other`).value);
+    return kb ? { kb } : { wrong: $(`${id}-other`) };
   }
 
   function presets(box, input, list) {
@@ -138,9 +333,7 @@
       if (label !== value) button.append(element("small", { textContent: value }));
       button.addEventListener("click", () => {
         input.value = value;
-        input.removeAttribute("aria-invalid");
-        edited = true;
-        mark();
+        input.dispatchEvent(new Event("input"));
       });
       return button;
     }));
@@ -170,6 +363,7 @@
     $("again-row").hidden = name !== "lock";
     if (name === "lock" || name === "unlock") $("password-hint").textContent = text(`${name}-hint`);
     status(text("copy-hint"), false);
+    if (name === "resize") showSize();
   }
 
   function show(next) {
@@ -193,17 +387,32 @@
     $("video-hint").hidden = !files.videos;
 
     const limits = LIMITS[files.videos ? "videos" : "pictures"];
-    const kept = $("limit").value;
-    $("limit").replaceChildren(
-      element("option", { value: "", textContent: text("limit-none") }),
-      ...limits.map(([key, kb]) => element("option", { value: String(kb), textContent: `${text(key)} · ${sizeText(kb)}` })),
-      element("option", { value: "other", textContent: text("other") }));
-    if ([...$("limit").options].some(option => option.value === kept)) $("limit").value = kept;
+    for (const id of ["limit", "size-limit"]) {
+      const kept = $(id).value;
+      $(id).replaceChildren(
+        element("option", { value: "", textContent: text("limit-none") }),
+        ...limits.map(([key, kb]) => element("option", { value: String(kb), textContent: `${text(key)} · ${sizeText(kb)}` })),
+        element("option", { value: "other", textContent: text("other") }));
+      if ([...$(id).options].some(option => option.value === kept)) $(id).value = kept;
+      $(`${id}-other`).hidden = $(id).value !== "other";
+    }
     if (!edited) $("fit").value = sizeText(files.videos ? first.video_target_kb : first.target_kb);
     presets($("fit-presets"), $("fit"), limits.map(([key, kb]) => [text(key), sizeText(kb)]));
 
+    // A new click in the menu asks for a section and brings another picture.
+    source = null;
+    if (files.clicks !== clicks) {
+      clicks = files.clicks;
+      section = files.section ?? section;
+      side = "width";
+      for (const id of ["size-width", "size-height"]) {
+        $(id).value = "";
+        $(id).removeAttribute("aria-invalid");
+      }
+    }
     open(files.sections.includes(section) ? section : files.sections[0]);
     showFrame();
+    if (files.sections.includes("resize")) loadDetails();
     loadPreview();
   }
 
@@ -220,10 +429,11 @@
     }
     if (picture) URL.revokeObjectURL(picture);
     picture = url;
-    for (const id of ["frame-front", "frame-back"]) {
+    for (const id of ["frame-front", "frame-back", "size-image"]) {
       if (url) $(id).src = url;
       else $(id).removeAttribute("src");
     }
+    $("size-image").hidden = !url;
     showFrame();
   }
 
@@ -238,20 +448,15 @@
   function choice() {
     switch (section) {
       case "aspect": {
-        let limit = null;
-        if ($("limit").value === "other") {
-          limit = parseSize($("limit-other").value);
-          if (!limit) return wrong($("limit-other"));
-        } else if ($("limit").value) {
-          limit = Number($("limit").value);
-        }
+        const limit = limitOf("limit");
+        if (limit.wrong) return wrong(limit.wrong);
         remember("ratio", ratio()[0]);
         remember("fill", fill());
-        return { action: "aspect", ratio: ratio()[0], fill: fill(), full: $("full").checked && !files.videos, limit_kb: limit };
+        return { action: "aspect", ratio: ratio()[0], fill: fill(), full: $("full").checked && !files.videos, limit_kb: limit.kb };
       }
       case "resize": {
-        const size = $("resize").value.trim().replace(/\s*[x×*]\s*/i, "x").replace(/^%\s*(\d+)$/, "$1%");
-        return size ? { action: "resize", size } : wrong($("resize"));
+        const result = sizing();
+        return result.choice ?? wrong(result.wrong);
       }
       case "fit-size":
       case "fit-video": {
@@ -286,7 +491,7 @@
     } catch (error) {
       $("start").disabled = false;
       if (error !== "invalid") return status(`${text("failed")} ${error}`);
-      const input = { aspect: "limit-other", resize: "resize", pages: "pages", lock: "password", unlock: "password" }[section] ?? "fit";
+      const input = { aspect: "limit-other", resize: byPercent() ? "size-percent" : "size-width", pages: "pages", lock: "password", unlock: "password" }[section] ?? "fit";
       wrong($(input));
     }
   }
@@ -296,21 +501,22 @@
   for (const node of document.querySelectorAll("[data-text]")) node.textContent = text(node.dataset.text);
   for (const node of document.querySelectorAll("[data-label]")) node.setAttribute("aria-label", text(node.dataset.label));
   buildRatios();
-  $("resize").value = first.resize;
+  buildSize();
   $("pages").value = first.pages;
-  presets($("resize-presets"), $("resize"), ["3840x2160", "1920x1080", "1280x720", "50%", "25%"].map(size => [size, size]));
 
   $("form").addEventListener("submit", start);
   $("cancel").addEventListener("click", () => invoke("custom_close"));
   $("full").addEventListener("change", showFrame);
-  $("limit").addEventListener("change", () => {
-    $("limit-other").hidden = $("limit").value !== "other";
-    if (!$("limit-other").hidden) $("limit-other").select();
-  });
+  for (const id of ["limit", "size-limit"]) {
+    $(id).addEventListener("change", () => {
+      $(`${id}-other`).hidden = $(id).value !== "other";
+      if ($(id).value === "other") $(`${id}-other`).select();
+    });
+  }
   $("reveal").addEventListener("change", () => {
     for (const id of ["password", "again"]) $(id).type = $("reveal").checked ? "text" : "password";
   });
-  for (const id of ["password", "again", "pages", "limit-other"]) {
+  for (const id of ["password", "again", "pages", "limit-other", "size-limit-other"]) {
     $(id).addEventListener("input", () => $(id).removeAttribute("aria-invalid"));
   }
   $("fit").addEventListener("input", () => { edited = true; });

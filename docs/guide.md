@@ -41,7 +41,7 @@ The worker stores up to 20 recent batches in `%LOCALAPPDATA%\fliQ\activity\histo
 
 ### Queue behavior
 
-Explorer may start one process per selected file. One per-user worker accepts requests over a local named pipe. Single files wait up to 300 ms for others. A request that already holds several files starts at once. For **Combine into PDF** and **Merge PDF**, classic Explorer sends individual files. The worker groups them by folder and action until one second passes without a new file. Separate selections made within that second may be combined. A selection supplied in one multi-file request stays separate. The worker skips duplicate file and target pairs for ordinary conversions and processes batches on a Rayon pool limited to the available logical processors. New requests can queue during conversion. The worker exits after three idle seconds.
+Explorer may start one process per selected file. One per-user worker accepts requests over a local named pipe. Single files wait up to 300 ms for others. A request that already holds several files starts at once. For **Combine into PDF** and **Merge PDF**, classic Explorer sends individual files. The worker groups them by folder and action until one second passes without a new file. Separate selections made within that second may be combined. A selection supplied in one multi-file request stays separate. The worker skips duplicate file and target pairs for ordinary conversions and works on as many files at once as there are logical processors. New requests can queue during conversion. The worker exits after three idle seconds.
 
 Each batch has one summary notification. Batches larger than 20 also show progress.
 **Open folder** selects the first successful output in Explorer. The installer and developer installation provide the `fliQ.fliQ` Start menu shortcut for notifications. If you use an older portable registration, run `.\fliq.exe register` again to add the per-user `fliq-open:` handler. Without a registered application identity, Windows may not show notifications.
@@ -51,6 +51,21 @@ To support clicks after the worker exits, fliQ stores the first output path unde
 ## Custom window and picture formats
 
 Choose **Custom…** in the Explorer menu for JPEG, PNG, WebP, HEIC, AVIF, video and PDF files to set the options of one job. The window offers what all selected files have in common: a picture format, a size, a file size limit with ready values for WhatsApp, Discord and mail, PDF pages, PDF passwords or text extraction. Saved settings stay as they are.
+
+**Resize…** opens the same window at the size of the picture:
+
+- **Size** takes a width or a height in pixels. With **Keep proportions** the other side follows, and every selected file keeps its own proportions. Without it, both sides are free. A picture of another shape is then cropped evenly, stretched, or shown whole on a color or a transparent background.
+- **Percentage** goes from 1 to 400%. Unlike the quick **Resize** entry, this window also enlarges.
+- **Save as** converts to JPEG, PNG or WebP in the same step. HEIC and AVIF become JPEG otherwise. A transparent background turns a JPEG into a PNG.
+- **File size limit** lowers the quality until the file fits. A PNG has no quality setting. With **Original format** it becomes a JPEG if it is too big.
+- The preview shows the first file before and after. The new file size is exact because fliQ makes the picture in memory. Above 60 megapixels it shows only the new dimensions.
+
+The result is a copy with its size in the name, such as `photo-1200x800.jpg`. Largest size: 65,535 pixels per side (16,383 for WebP) and 128 megapixels.
+
+```powershell
+fliq resize --exact 1200x photo.jpg
+fliq resize --exact 1000x1000 --shape "#ffffff" --to webp --limit 500 photo.jpg
+```
 
 | Format | Published size | Typical use |
 | --- | --- | --- |

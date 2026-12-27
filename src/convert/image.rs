@@ -33,6 +33,9 @@ pub struct ImageOptions {
     pub webp_lossless: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aspect: Option<super::aspect::Aspect>,
+    /// A size for this job, instead of the one in Settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sizing: Option<super::exact::Sizing>,
     /// A size limit on top of another action.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit_kb: Option<u32>,
@@ -59,6 +62,7 @@ impl Default for ImageOptions {
             webp_quality: 85,
             webp_lossless: false,
             aspect: None,
+            sizing: None,
             limit_kb: None,
             password: None,
             custom: false,

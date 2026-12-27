@@ -57,6 +57,7 @@ fn render(readme: &str, data: &str) -> Result<String> {
                 "compress-pdf" => "Compress PDF",
                 "extract-text" => "Extract text",
                 "custom" => "Custom",
+                "resize-window" => "Resize window",
                 _ => bail!("unknown action {action}"),
             });
         }

@@ -11,7 +11,7 @@ const strings = language => Object.fromEntries(
   readFileSync(resolve(__dirname, `../assets/locales/${language}/main.ftl`), "utf8").split(/\r?\n/)
     .map(line => /^(ui-custom-[\w-]+) = (.*)$/.exec(line)).filter(Boolean).map(m => [m[1], m[2]]));
 
-const PHOTOS = { version: 1, names: ["a.jpg", "b.png"], count: 2, videos: false, sections: ["aspect", "resize", "fit-size", "text"] };
+const PHOTOS = { version: 1, names: ["a.jpg", "b.png"], count: 2, videos: false, section: null, clicks: 1, sections: ["aspect", "resize", "fit-size", "text"] };
 const VIDEO = { version: 1, names: ["a.mp4"], count: 1, videos: true, sections: ["aspect", "fit-video"] };
 const PDF = { version: 1, names: ["a.pdf"], count: 1, videos: false, sections: ["pages", "shrink", "lock", "unlock", "text"] };
 
@@ -19,13 +19,18 @@ let browser;
 test.before(async () => { browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL }); });
 test.after(() => browser.close());
 
-async function open(files, language = "en", viewport = { width: 804, height: 660 }) {
+const JPG = { width: 4000, height: 3000, bytes: 3_214_000, format: "jpg" };
+
+async function open(files, language = "en", viewport = { width: 804, height: 660 }, details = JPG) {
   const page = await browser.newPage({ viewport });
   page.setDefaultTimeout(5000);
   page.errors = [];
   page.on("pageerror", error => page.errors.push(error.message));
   await page.addInitScript(first => {
     window.started = [];
+    window.tried = [];
+    window.details = first.details;
+    window.made = { width: 1200, height: 900, bytes: 214_300, format: "jpg" };
     window.__FLIQ_CUSTOM__ = first;
     window.__TAURI__ = { core: { invoke: async (command, args) => {
       if (command === "custom_start") {
@@ -36,12 +41,20 @@ async function open(files, language = "en", viewport = { width: 804, height: 660
         window.next = null;
         return next;
       } else if (command === "custom_preview") {
-        throw new Error("no thumbnail");
+        if (!first.thumbnail) throw new Error("no thumbnail");
+        return Uint8Array.from(atob(first.thumbnail), c => c.charCodeAt(0)).buffer;
+      } else if (command === "custom_details") {
+        if (!window.details) throw "unreadable";
+        return window.details;
+      } else if (command === "custom_trial") {
+        window.tried.push(args.choice);
+        if (window.trialError) throw window.trialError;
+        return window.made;
       } else if (command === "custom_close") {
         window.left = true;
       }
     } } };
-  }, { strings: strings(language), language, files, resize: "1920x1080", target_kb: 1000, video_target_kb: 25000, pages: "1" });
+  }, { strings: strings(language), language, files, details, thumbnail: process.env.FLIQ_THUMB && readFileSync(process.env.FLIQ_THUMB).toString("base64"), target_kb: 1000, video_target_kb: 25000, pages: "1" });
   await page.goto(UI_URL);
   page.start = async () => {
     await page.locator("#start").click();
@@ -79,11 +92,8 @@ test("formats show their shape and send the chosen one", async () => {
   assert.deepEqual(page.errors, []);
 });
 
-test("sizes, presets and values that the engine refuses", async () => {
+test("presets and values that the engine refuses", async () => {
   const page = await open(PHOTOS);
-  await page.locator("#tab-resize").click();
-  await page.locator("#resize").fill("800 × 600");
-  assert.deepEqual(await page.start(), { action: "resize", size: "800x600" });
   await page.locator("#tab-fit-size").click();
   assert.equal(await page.locator("#fit").inputValue(), "1 MB");
   await page.locator("#fit-presets button", { hasText: "Discord" }).click();
@@ -96,6 +106,95 @@ test("sizes, presets and values that the engine refuses", async () => {
   assert.match(await page.locator("#status").textContent(), /Disk full/);
   await page.keyboard.press("Escape");
   assert.equal(await page.evaluate(() => window.left), true);
+});
+
+const resize = choice => ({ action: "resize", shape: null, to: null, limit_kb: null, ...choice });
+const ONE = { ...PHOTOS, names: ["a.jpg"], count: 1, section: "resize" };
+
+test("the menu entry opens the size, and one side follows the other", async () => {
+  const page = await open(ONE);
+  assert.equal(await page.locator("#tab-resize").getAttribute("aria-selected"), "true");
+  const width = page.locator("#size-width");
+  const height = page.locator("#size-height");
+  await page.waitForFunction(() => document.getElementById("size-width").value === "4000");
+  assert.equal(await height.inputValue(), "3000");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "size-width");
+  await width.fill("1200");
+  assert.equal(await height.inputValue(), "900");
+  assert.deepEqual(await page.start(), resize({ exact: "1200x" }));
+  await height.fill("600");
+  assert.equal(await width.inputValue(), "800");
+  assert.deepEqual(await page.start(), resize({ exact: "x600" }));
+  await page.locator("#long-presets button", { hasText: "1920" }).click();
+  assert.deepEqual([await width.inputValue(), await height.inputValue()], ["1920", "1440"]);
+  await width.fill("0");
+  assert.equal(await page.start(), undefined);
+  assert.equal(await width.getAttribute("aria-invalid"), "true");
+  await page.locator('#size-mode [value="percent"]').click();
+  assert.equal(await width.isVisible(), false);
+  await page.locator("#percent-presets button", { hasText: "200%" }).click();
+  assert.deepEqual(await page.start(), resize({ exact: "200%" }));
+  await page.locator("#size-percent").fill("401");
+  assert.equal(await page.start(), undefined);
+  assert.deepEqual(page.errors, []);
+});
+
+test("a free size offers a background, a format and a limit", async () => {
+  const page = await open(ONE);
+  await page.waitForFunction(() => document.getElementById("size-width").value === "4000");
+  assert.equal(await page.locator("#shape-row").isVisible(), false);
+  await page.locator(".switch:has(#lock-ratio)").click();
+  await page.locator("#size-width").fill("1000");
+  await page.locator("#size-height").fill("1000");
+  assert.deepEqual(await page.start(), resize({ exact: "1000x1000", shape: "crop" }));
+  const frame = page.locator("#size-frame");
+  const shape = await frame.evaluate(node => [node.offsetWidth, node.offsetHeight]);
+  assert.equal(shape[0], shape[1]);
+  await page.locator('#shapes [value="color"]').click();
+  await page.locator("#shape-color").fill("#ff8800");
+  await page.locator("#size-format").selectOption("webp");
+  await page.locator("#size-limit").selectOption("5000");
+  assert.equal(await page.locator("#color-name").textContent(), "#ff8800");
+  assert.equal(await frame.evaluate(node => getComputedStyle(node).backgroundColor), "rgb(255, 136, 0)");
+  assert.deepEqual(await page.start(), resize({ exact: "1000x1000", shape: "#ff8800", to: "webp", limit_kb: 5000 }));
+  await page.locator('#shapes [value="transparent"]').click();
+  await page.locator("#size-limit").selectOption("other");
+  await page.locator("#size-limit-other").fill("250 KB");
+  assert.deepEqual(await page.start(), resize({ exact: "1000x1000", shape: "transparent", to: "webp", limit_kb: 250 }));
+});
+
+test("the preview tells the size of the file before and after", async () => {
+  const page = await open(ONE);
+  const after = page.locator("#size-after");
+  await page.locator("#size-before", { hasText: "4000 × 3000JPG · 3.21 MB" }).waitFor();
+  // Several quick changes lead to one attempt with the last value.
+  await page.waitForFunction(() => window.tried.length === 1);
+  await page.locator("#size-width").pressSequentially("1200");
+  await page.waitForFunction(() => window.tried.length === 2);
+  assert.equal(await page.evaluate(() => window.tried[1].exact), "1200x");
+  await page.locator("#size-after", { hasText: "1200 × 900JPG · 214 KB" }).waitFor();
+  await page.evaluate(() => { window.trialError = "Too small a limit"; });
+  await page.locator("#size-format").selectOption("png");
+  await page.locator("#size-note", { hasText: "Too small a limit" }).waitFor();
+  assert.equal(await after.textContent(), "1200 × 900PNG");
+  // Another click brings another picture with its own size.
+  await page.evaluate(files => {
+    window.trialError = null;
+    window.details = { width: 600, height: 800, bytes: 900, format: "png" };
+    window.made = window.details;
+    window.next = { ...files, version: 2, clicks: 2, names: ["b.png"] };
+  }, ONE);
+  await page.locator("#size-before", { hasText: "600 × 800PNG · 900 B" }).waitFor();
+  assert.equal(await page.locator("#size-width").inputValue(), "600");
+  await page.locator("#size-note", { hasText: "Nothing changes" }).waitFor();
+  assert.deepEqual(page.errors, []);
+});
+
+test("a picture that cannot be measured still accepts a size", async () => {
+  const page = await open(ONE, "en", undefined, null);
+  await page.locator("#size-width").fill("640");
+  assert.equal(await page.locator("#size-height").inputValue(), "");
+  assert.deepEqual(await page.start(), resize({ exact: "640x" }));
 });
 
 test("videos have their own limits and no full resolution", async () => {
@@ -143,7 +242,7 @@ test("a new selection replaces the files, and nothing in common stops the job", 
 
 test("nothing is cut off in either language or in a small window", async () => {
   for (const language of ["en", "tr"]) {
-    for (const [files, viewport] of [[PHOTOS, undefined], [VIDEO, { width: 604, height: 380 }], [PDF, { width: 604, height: 380 }]]) {
+    for (const [files, viewport] of [[PHOTOS, undefined], [PHOTOS, { width: 604, height: 380 }], [VIDEO, { width: 604, height: 380 }], [PDF, { width: 604, height: 380 }]]) {
       const page = await open(files, language, viewport);
       for (const section of files.sections) {
         await page.locator(`#tab-${section}`).click();
@@ -151,12 +250,25 @@ test("nothing is cut off in either language or in a small window", async () => {
           .filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className));
         assert.deepEqual(wide, [], `${language} ${section}`);
       }
+      if (files.sections.includes("resize")) {
+        await page.locator("#tab-resize").click();
+        for (const step of [null, ".switch:has(#lock-ratio)", '#shapes [value="color"]', '#size-mode [value="percent"]']) {
+          if (step) await page.locator(step).click();
+          const cut = await page.evaluate(() => [...document.querySelectorAll("#panel-resize .custom-row, #panel-resize .segmented-btn, .app-main")]
+            .filter(node => node.offsetParent && node.scrollWidth > node.clientWidth + 1).map(node => node.id || node.className));
+          assert.deepEqual(cut, [], `${language} ${step}`);
+          if (process.env.FLIQ_SHOTS) {
+            await page.waitForTimeout(500);
+            await page.screenshot({ path: `${process.env.FLIQ_SHOTS}/${language}${viewport ? "-small" : ""}-resize-${(step ?? "size").replace(/\W+/g, "")}.png` });
+          }
+        }
+      }
       const missing = await page.evaluate(() => [...document.querySelectorAll("[data-text]")]
         .filter(node => !node.textContent || node.textContent === node.dataset.text).map(node => node.dataset.text));
       assert.deepEqual(missing, []);
       if (process.env.FLIQ_SHOTS) {
         await page.locator(`#tab-${files.sections[0]}`).click();
-        await page.screenshot({ path: `${process.env.FLIQ_SHOTS}/${language}-${files.names[0]}.png` });
+        await page.screenshot({ path: `${process.env.FLIQ_SHOTS}/${language}${viewport ? "-small" : ""}-${files.names[0]}.png` });
       }
       await page.close();
     }

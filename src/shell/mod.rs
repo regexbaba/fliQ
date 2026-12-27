@@ -85,7 +85,7 @@ fn parse(json: &str) -> Result<(BTreeMap<String, Menu>, Aliases)> {
             Action::Compress | Action::Strip => {
                 !matches!(source, Format::Jpeg | Format::Webp | Format::Png)
             }
-            Action::Resize | Action::FitSize => !resizable(source),
+            Action::Resize | Action::ResizeWindow | Action::FitSize => !resizable(source),
         }) || entry
             .actions
             .iter()
@@ -162,8 +162,9 @@ pub fn effective_menu(config: &Config, usage: &Usage) -> Result<BTreeMap<String,
             if full(entry) {
                 entry.targets.retain(|target| *target != Format::Pdf);
             }
-            for spare in [Action::FitSize, Action::Resize] {
-                if full(entry) && entry.actions.contains(&Action::Custom) {
+            for spare in [Action::FitSize, Action::Resize, Action::ExtractText] {
+                let window = [Action::Custom, Action::ResizeWindow];
+                if full(entry) && entry.actions.iter().any(|a| window.contains(a)) {
                     entry.actions.retain(|action| *action != spare);
                 }
             }
@@ -300,9 +301,12 @@ fn unix_source(ext: &str) -> bool {
         .is_some_and(|f| !f.is_video() && !f.is_audio() && f != Format::Heic)
 }
 
-/// Windows reads the text and shows the window of these two.
+/// Windows reads the text and shows the window of these.
 fn unix_action(action: Action) -> bool {
-    !matches!(action, Action::ExtractText | Action::Custom)
+    !matches!(
+        action,
+        Action::ExtractText | Action::Custom | Action::ResizeWindow
+    )
 }
 
 fn unix_sources(menu: &Menus) -> impl Iterator<Item = (&String, &Menu)> {
@@ -562,6 +566,7 @@ mod tests {
                     [
                         Action::Compress,
                         Action::Resize,
+                        Action::ResizeWindow,
                         Action::FitSize,
                         Action::Strip,
                         Action::Combine,
@@ -574,6 +579,7 @@ mod tests {
                     entry.actions,
                     [
                         Action::Resize,
+                        Action::ResizeWindow,
                         Action::FitSize,
                         Action::Combine,
                         Action::ExtractText,
@@ -693,11 +699,12 @@ mod tests {
             // The window has these, so they make room for the profiles.
             assert!(menu["jpg"].actions.contains(&Action::Custom));
             assert!(menu["jpg"].actions.contains(&Action::Compress));
-            assert!(menu["jpg"].actions.contains(&Action::Resize));
+            assert!(menu["jpg"].actions.contains(&Action::ResizeWindow));
             let webp = &menu["webp"];
-            assert_eq!(webp.targets.contains(&Format::Pdf), count < 2);
-            assert_eq!(webp.actions.contains(&Action::FitSize), count < 3);
-            assert_eq!(webp.actions.contains(&Action::Resize), count < 4);
+            assert_eq!(webp.targets.contains(&Format::Pdf), count < 1);
+            assert_eq!(webp.actions.contains(&Action::FitSize), count < 2);
+            assert_eq!(webp.actions.contains(&Action::Resize), count < 3);
+            assert_eq!(webp.actions.contains(&Action::ExtractText), count < 4);
         }
     }
 
@@ -712,6 +719,7 @@ mod tests {
             menu["jpeg"].actions,
             [
                 Action::Compress,
+                Action::ResizeWindow,
                 Action::FitSize,
                 Action::Strip,
                 Action::ExtractText,
@@ -720,7 +728,12 @@ mod tests {
         );
         assert_eq!(
             menu["heic"].actions,
-            [Action::FitSize, Action::ExtractText, Action::Custom]
+            [
+                Action::ResizeWindow,
+                Action::FitSize,
+                Action::ExtractText,
+                Action::Custom
+            ]
         );
         assert!(menu["gif"].actions.is_empty());
         assert_eq!(
@@ -737,7 +750,9 @@ mod tests {
         assert!(shows_profiles("jpeg", &config) && !shows_profiles("gif", &config));
         // The room left by hidden entries lets WebP keep its PDF target.
         config.profiles = vec![crate::profiles::all(&[]).next().unwrap(); 4];
-        config.hidden_actions.push(Action::ExtractText);
+        config
+            .hidden_actions
+            .extend([Action::ExtractText, Action::Strip]);
         let menu = effective_menu(&config, &Usage::default()).unwrap();
         assert!(menu["webp"].targets.contains(&Format::Pdf));
         config.hidden_actions = vec![Action::Profile];
@@ -770,6 +785,7 @@ mod tests {
             [
                 Action::Compress,
                 Action::Resize,
+                Action::ResizeWindow,
                 Action::FitSize,
                 Action::Strip,
                 Action::Combine,
@@ -784,6 +800,7 @@ mod tests {
             menu["heic"].actions,
             [
                 Action::Resize,
+                Action::ResizeWindow,
                 Action::FitSize,
                 Action::Combine,
                 Action::ExtractText,
