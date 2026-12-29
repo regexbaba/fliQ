@@ -112,16 +112,30 @@ pub(super) fn fit(
     cap: usize,
     profile: Option<&[u8]>,
 ) -> Result<Option<Vec<u8>>> {
+    fit_quality(image, format, cap, profile, HIGHEST)
+}
+
+fn fit_quality(
+    image: &DynamicImage,
+    format: Format,
+    cap: usize,
+    profile: Option<&[u8]>,
+    highest: u8,
+) -> Result<Option<Vec<u8>>> {
     if format == Format::Png {
         let bytes = encode(image, format, 100, true, profile)?;
         return Ok((bytes.len() <= cap).then_some(bytes));
     }
-    let mut best = encode(image, format, LOWEST, false, profile)?;
+    let lowest = LOWEST.min(highest);
+    if let Some(mut sample) = Sample::of(image, format, profile) {
+        return sample.search(image, cap, profile, (lowest, highest));
+    }
+    let mut best = encode(image, format, lowest, false, profile)?;
     if best.len() > cap {
         return Ok(None);
     }
     // The best quality lies from `low` up to, but not including, `high`.
-    let (mut low, mut high) = (LOWEST, HIGHEST + 1);
+    let (mut low, mut high) = (lowest, highest + 1);
     let mut above = None;
     let mut halve = false;
     while high - low > 1 {
@@ -157,6 +171,188 @@ fn guess(low: (u8, usize), high: (u8, Option<usize>), cap: usize) -> u8 {
     let part = (log(cap) - log(low.1)) / (above - log(low.1)).max(f64::EPSILON);
     let step = (f64::from(high.0 - low.0) * part.clamp(0., 1.)) as u8;
     (low.0 + step).clamp(low.0 + 1, high.0 - 1)
+}
+
+/// Small tiles from all over a large picture. They show for a fraction of the
+/// work which quality to try on the whole picture.
+struct Sample {
+    tiles: DynamicImage,
+    format: Format,
+    sizes: [Option<usize>; 101],
+    /// Bytes of the file for each byte of the sample, without the profile.
+    scale: f64,
+    fixed: usize,
+}
+
+impl Sample {
+    /// Encoders work on blocks of 8 or 16 pixels, so tiles of this size
+    /// compress like the same part of the picture.
+    const TILE: u32 = 64;
+    const STEP: u32 = 256;
+
+    fn of(image: &DynamicImage, format: Format, profile: Option<&[u8]>) -> Option<Self> {
+        let (w, h) = (image.width(), image.height());
+        if w.min(h) < 4 * Self::STEP || u64::from(w) * u64::from(h) < 2_000_000 {
+            return None;
+        }
+        let tiles = match image {
+            DynamicImage::ImageRgb8(image) => Self::tiles(image).into(),
+            DynamicImage::ImageRgba8(image) => Self::tiles(image).into(),
+            _ => return None,
+        };
+        let pixels = |image: &DynamicImage| f64::from(image.width()) * f64::from(image.height());
+        Some(Self {
+            scale: pixels(image) / pixels(&tiles),
+            tiles,
+            format,
+            sizes: [None; 101],
+            fixed: profile.map_or(0, <[u8]>::len),
+        })
+    }
+
+    fn tiles<P: image::Pixel<Subpixel = u8> + 'static>(
+        image: &image::ImageBuffer<P, Vec<u8>>,
+    ) -> image::ImageBuffer<P, Vec<u8>> {
+        let channels = usize::from(P::CHANNEL_COUNT);
+        let (tile, step) = (Self::TILE as usize, Self::STEP as usize);
+        let (columns, rows) = (
+            image.width() as usize / step,
+            image.height() as usize / step,
+        );
+        let stride = image.width() as usize * channels;
+        let raw = image.as_raw();
+        let mut out = Vec::with_capacity(columns * rows * tile * tile * channels);
+        for y in (0..rows).flat_map(|row| (0..tile).map(move |y| row * step + y)) {
+            for column in 0..columns {
+                let at = y * stride + column * step * channels;
+                out.extend_from_slice(&raw[at..at + tile * channels]);
+            }
+        }
+        let (w, h) = ((columns * tile) as u32, (rows * tile) as u32);
+        image::ImageBuffer::from_raw(w, h, out).expect("every tile lies inside")
+    }
+
+    fn size(&mut self, quality: u8) -> Result<usize> {
+        let known = &mut self.sizes[usize::from(quality)];
+        if known.is_none() {
+            *known = Some(encode(&self.tiles, self.format, quality, false, None)?.len());
+        }
+        Ok(known.unwrap_or_default().max(1))
+    }
+
+    /// The highest quality between `low` and `high`, without either, whose file
+    /// probably fits. `low + 1` if none does.
+    fn pick(&mut self, low: u8, high: u8, cap: usize) -> Result<u8> {
+        let room = cap.saturating_sub(self.fixed) as f64 / self.scale;
+        let (mut fits, mut over) = (low + 1, high);
+        while over - fits > 1 {
+            let q = fits + (over - fits) / 2;
+            if self.size(q)? as f64 <= room {
+                fits = q;
+            } else {
+                over = q;
+            }
+        }
+        Ok(fits)
+    }
+
+    /// The same result as trying the whole picture at every step: the bytes fit,
+    /// and the next higher quality does not.
+    fn search(
+        &mut self,
+        image: &DynamicImage,
+        cap: usize,
+        profile: Option<&[u8]>,
+        (lowest, highest): (u8, u8),
+    ) -> Result<Option<Vec<u8>>> {
+        let (mut low, mut high) = (lowest - 1, highest + 1);
+        let mut best = None;
+        let mut tries = 0;
+        // Most limits that are out of reach end here, without another try.
+        if self.size(lowest)? as f64 * self.scale > cap as f64 * 0.7 {
+            let bytes = encode(image, self.format, lowest, false, profile)?;
+            if bytes.len() > cap {
+                return Ok(None);
+            }
+            let size = bytes.len().saturating_sub(self.fixed);
+            self.scale = size as f64 / self.size(lowest)? as f64;
+            (best, low) = (Some(bytes), lowest);
+        }
+        // How many tries in a row missed in the same direction.
+        let (mut below, mut above) = (0, 0);
+        while high - low > 1 {
+            // The sample is close after one or two tries. If it keeps missing on
+            // one side, the steps grow, and halving ends what is left.
+            let q = match tries {
+                0..6 => {
+                    let q = self.pick(low, high, cap)?;
+                    let step = |misses: u8| (1 << misses.max(1)) / 2;
+                    if below > 1 {
+                        q.max((low + step(below)).min(high - 1))
+                    } else if above > 1 {
+                        q.min(high.saturating_sub(step(above)).max(low + 1))
+                    } else {
+                        q
+                    }
+                }
+                _ => low + (high - low) / 2,
+            };
+            tries += 1;
+            let bytes = encode(image, self.format, q, false, profile)?;
+            let size = bytes.len().saturating_sub(self.fixed);
+            self.scale = size as f64 / self.size(q)? as f64;
+            if bytes.len() <= cap {
+                best = Some(bytes);
+                low = q;
+                (below, above) = (below + 1, 0);
+            } else {
+                drop(bytes);
+                high = q;
+                (below, above) = (0, above + 1);
+                // Even the lowest quality is probably far too large.
+                if best.is_none() && self.size(lowest)? as f64 * self.scale > cap as f64 * 1.2 {
+                    let bytes = encode(image, self.format, lowest, false, profile)?;
+                    if bytes.len() > cap {
+                        return Ok(None);
+                    }
+                    (best, low) = (Some(bytes), lowest);
+                }
+            }
+        }
+        #[cfg(test)]
+        TRIES.set(tries);
+        Ok(best)
+    }
+}
+
+#[cfg(test)]
+thread_local!(static TRIES: std::cell::Cell<u8> = const { std::cell::Cell::new(0) });
+
+#[test]
+fn a_sample_finds_the_quality_of_a_large_picture_in_few_tries() {
+    // Smooth areas, an edge and fine detail in one part only.
+    let image = DynamicImage::ImageRgb8(image::RgbImage::from_fn(1800, 1200, |x, y| {
+        let noise = (x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503)) >> 7;
+        image::Rgb(match (x, y) {
+            (0..=700, _) => [(x / 4) as u8, (y / 6) as u8, 90],
+            (_, 0..=500) => [(noise % 60) as u8 + 80, (x / 9) as u8, (y / 5) as u8],
+            _ => [((x / 16 + y / 16) % 2 * 200) as u8, 40, (x / 8) as u8],
+        })
+    }));
+    let profile = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+    for format in [Format::Jpeg, Format::Webp] {
+        let size = |q, icc| encode(&image, format, q, false, icc).unwrap().len();
+        for (quality, icc) in [(45, None), (62, Some(&profile[..])), (80, None), (95, None)] {
+            let cap = size(quality, icc) + 10;
+            let found = fit(&image, format, cap, icc).unwrap().unwrap().len();
+            assert!(found <= cap);
+            assert!(TRIES.get() <= 6, "{format:?} {quality}: {}", TRIES.get());
+        }
+        assert!(fit(&image, format, size(45, None) - 1, None)
+            .unwrap()
+            .is_none());
+        assert!(fit(&image, format, 5_000, None).unwrap().is_none());
+    }
 }
 
 #[test]
@@ -269,6 +465,72 @@ fn heic_is_accepted_and_fit_skips_within_limit() {
 }
 
 #[test]
+fn profile_limits_and_original_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("noise.png");
+    let mut seed = 17u32;
+    let pixels = image::RgbImage::from_fn(512, 512, |_, _| {
+        image::Rgb(std::array::from_fn(|_| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 24) as u8
+        }))
+    });
+    pixels.save(&path).unwrap();
+    for (format, kb) in [("jpg", 85), ("webp", 90), ("png", 340)] {
+        let mut p = crate::profiles::all(&[]).next().unwrap();
+        p.id = "custom-blog".into();
+        p.format = format.into();
+        let run = |p| {
+            profile(
+                &path,
+                &ImageOptions {
+                    profile: Some(p),
+                    ..Default::default()
+                },
+            )
+        };
+        let original = fs::read(run(p.clone()).unwrap()).unwrap();
+        let mut reference = tempfile::tempfile().unwrap();
+        let opts = ImageOptions {
+            jpeg_quality: 80,
+            webp_quality: 80,
+            ..Default::default()
+        };
+        super::image::encode(
+            pixels.clone().into(),
+            None,
+            Format::from_extension_str(format).unwrap(),
+            &opts,
+            &mut reference,
+        )
+        .unwrap();
+        use std::io::{Read, Seek};
+        reference.rewind().unwrap();
+        let mut bytes = Vec::new();
+        reference.read_to_end(&mut bytes).unwrap();
+        assert_eq!(original, bytes);
+        assert!(original.len() > kb * 1000);
+        p.limit_kb = Some(1000);
+        let limited = fs::read(run(p.clone()).unwrap()).unwrap();
+        if format == "png" {
+            // Written in other pieces, with the same pixels.
+            let open = |bytes| image::load_from_memory(bytes).unwrap();
+            assert!(open(&limited) == open(&original));
+        } else {
+            assert_eq!(limited, original);
+        }
+        p.limit_kb = Some(kb as u32);
+        let fitted = run(p.clone()).unwrap();
+        assert!(fitted.metadata().unwrap().len() <= (kb * 1000) as u64);
+        assert!(image::image_dimensions(fitted).unwrap().0 >= 320);
+        let before = fs::read_dir(dir.path()).unwrap().count();
+        p.limit_kb = Some(1);
+        assert!(matches!(run(p), Err(FliqError::SizeLimit)));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), before);
+    }
+}
+
+#[test]
 fn queued_profile_must_match_the_builtin_before_opening_input() {
     let mut web = crate::profiles::all(&[]).next().unwrap();
     web.quality -= 1;
@@ -286,32 +548,54 @@ pub(super) fn profile(path: &Path, opts: &ImageOptions) -> Result<PathBuf> {
     let p = opts.profile.as_ref().ok_or(FliqError::InvalidProfile)?;
     // Revalidate queued input before using an ID in a filename.
     if !crate::profiles::valid(std::slice::from_ref(p))
-        && !crate::profiles::BUILTINS.contains(&(
-            p.id.as_str(),
-            p.name.as_str(),
-            p.format.as_str(),
-            p.width,
-            p.height,
-            p.quality,
-        ))
+        && !crate::profiles::all(&[]).any(|builtin| &builtin == p)
     {
         return Err(FliqError::InvalidProfile);
     }
     let to = Format::from_extension_str(&p.format).ok_or(FliqError::InvalidProfile)?;
     let format = static_format(path)?;
-    let (mut image, profile) = decode_input(path, format)?;
+    let (mut image, mut profile) = decode_input(path, format)?;
+    let cap = p.limit_kb.map(|kb| kb as usize * 1000);
+    if let Some(data) = profile.take_if(|data| cap.is_some_and(|cap| data.len() > cap / 4)) {
+        icc::to_srgb(&mut image, &data);
+    }
     let (w, h) = (image.width(), image.height());
     let (x, y) = Resize::Box(p.width.into(), p.height.into()).dimensions(w, h)?;
     if (x, y) != (w, h) {
         image = super::scale::exact(&image, x, y)?;
     }
+    let suffix = format!("-{}", suffix(p));
+    if let Some(cap) = cap {
+        let image = match to {
+            Format::Jpeg => DynamicImage::ImageRgb8(
+                super::aspect::opaque(image, opts.jpeg_background).into_rgb8(),
+            ),
+            Format::Webp if !matches!(image, DynamicImage::ImageRgb8(_)) => {
+                DynamicImage::ImageRgba8(image.into_rgba8())
+            }
+            _ => image,
+        };
+        let profile = profile.as_deref();
+        let bytes = if to == Format::Webp && super::image::try_lossless(&image) {
+            icc::webp(super::image::smaller_drawing(&image, p.quality)?, profile)?
+        } else {
+            encode(&image, to, p.quality, false, profile)?
+        };
+        if bytes.len() <= cap {
+            return write_variant(path, to, &suffix, &bytes);
+        }
+        drop(bytes);
+        let bytes = fit_dimensions(&image, to, cap, profile, p.quality, true)?;
+        return write_variant(path, to, &suffix, &bytes);
+    }
     let options = ImageOptions {
+        jpeg_background: opts.jpeg_background,
         jpeg_quality: p.quality,
         webp_quality: p.quality,
         webp_lossless: false,
         ..Default::default()
     };
-    crate::output::write_variant_with(path, to, &format!("-{}", suffix(p)), |file| {
+    crate::output::write_variant_with(path, to, &suffix, |file| {
         super::image::encode(image, profile.as_deref(), to, &options, file)
     })
 }
@@ -362,12 +646,10 @@ pub(super) fn transform(path: &Path, opts: &ImageOptions, limit: bool) -> Result
         return Err(FliqError::InvalidDimensions);
     }
     let image = match output {
-        Format::Webp => DynamicImage::ImageRgba8(image.into_rgba8()),
+        Format::Webp if image.color().has_alpha() => DynamicImage::ImageRgba8(image.into_rgba8()),
+        Format::Webp => DynamicImage::ImageRgb8(image.into_rgb8()),
         Format::Jpeg if image.color().has_alpha() => {
-            let rgba = image.into_rgba8();
-            DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| {
-                image::Rgb(super::image::on_white(rgba.get_pixel(x, y)))
-            }))
+            super::aspect::opaque(image, opts.jpeg_background)
         }
         Format::Jpeg => DynamicImage::ImageRgb8(image.into_rgb8()),
         _ => image,
@@ -378,6 +660,7 @@ pub(super) fn transform(path: &Path, opts: &ImageOptions, limit: bool) -> Result
             return Ok(path.to_owned());
         }
         let scaled = super::scale::exact(&image, x, y)?;
+        drop(image);
         let quality = if output == Format::Jpeg {
             opts.jpeg_quality
         } else {
@@ -392,19 +675,40 @@ pub(super) fn transform(path: &Path, opts: &ImageOptions, limit: bool) -> Result
         )?;
         return write_variant(path, output, "-resized", &bytes);
     }
+    let bytes = fit_dimensions(&image, output, cap, profile.as_deref(), HIGHEST, false)?;
+    write_variant(path, output, "-fitted", &bytes)
+}
+
+fn fit_dimensions(
+    image: &DynamicImage,
+    output: Format,
+    cap: usize,
+    profile: Option<&[u8]>,
+    quality: u8,
+    tried_first: bool,
+) -> Result<Vec<u8>> {
+    let (w, h) = (image.width(), image.height());
     // Prefer original resolution. Stop at 320px on the long edge, or the
     // original dimensions for smaller inputs. Always resample from the source.
     let mut edge = w.max(h);
     loop {
         let scaled;
-        let candidate = if edge == w.max(h) {
-            &image
+        let original = edge == w.max(h);
+        let candidate = if original {
+            image
         } else {
-            scaled = super::scale::within(&image, edge)?;
+            scaled = super::scale::within(image, edge)?;
             &scaled
         };
-        if let Some(bytes) = fit(candidate, output, cap, profile.as_deref())? {
-            return write_variant(path, output, "-fitted", &bytes);
+        if !original || !tried_first || (output != Format::Png && quality > LOWEST) {
+            let highest = if original && tried_first {
+                quality - 1
+            } else {
+                quality
+            };
+            if let Some(bytes) = fit_quality(candidate, output, cap, profile, highest)? {
+                return Ok(bytes);
+            }
         }
         if edge <= 320 {
             return Err(FliqError::SizeLimit);

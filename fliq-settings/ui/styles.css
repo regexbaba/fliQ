@@ -670,9 +670,18 @@ input[type="range"]:focus-visible {
   flex-direction: column;
 }
 
+#jpeg-background {
+  width: 46px;
+  height: 30px;
+  padding: 2px;
+  border: 1px solid var(--divider);
+  background: var(--bg);
+  cursor: pointer;
+}
+
 .profile-row {
   display: grid;
-  grid-template-columns: minmax(110px, 1.8fr) minmax(80px, 0.95fr) repeat(3, minmax(64px, 0.8fr)) auto;
+  grid-template-columns: minmax(110px, 1.8fr) minmax(80px, 0.95fr) repeat(2, minmax(64px, 0.8fr)) minmax(94px, 1fr) minmax(64px, 0.8fr) auto;
   gap: 10px;
   align-items: end;
   padding: 12px 0;
@@ -1290,6 +1299,16 @@ input[type="range"]:focus-visible {
 
   .app-footer {
     padding: 10px 16px;
+  }
+}
+
+@media (max-width: 1039px) {
+  .profile-row {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .profile-row label:first-child {
+    grid-column: span 2;
   }
 }
 

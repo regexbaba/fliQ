@@ -47,6 +47,9 @@ fn current_platform() -> &'static str {
 /// Clamp user-supplied settings to valid engine bounds and drop default-matching
 /// per-extension format overrides so config.toml stays minimal and canonical.
 fn sanitize_config(mut config: Config, defaults: &BTreeMap<String, Menu>) -> Config {
+    if fliq::convert::exact::parse_color(&config.jpeg_background).is_err() {
+        config.jpeg_background = "#ffffff".into();
+    }
     config.jpeg_quality = config.jpeg_quality.clamp(1, 100);
     config.webp_quality = config.webp_quality.min(100);
     config.compress_jpeg_quality = config.compress_jpeg_quality.clamp(1, 100);
@@ -487,6 +490,12 @@ fn main() {
             #[cfg(windows)]
             custom::custom_color,
             #[cfg(windows)]
+            custom::custom_order,
+            #[cfg(windows)]
+            custom::custom_thumb,
+            #[cfg(windows)]
+            custom::custom_pages,
+            #[cfg(windows)]
             custom::custom_start,
             #[cfg(windows)]
             custom::custom_close
@@ -536,6 +545,7 @@ mod tests {
 
         let dirty = Config {
             jpeg_quality: 0,
+            jpeg_background: "invalid".into(),
             webp_quality: 150,
             webp_lossless: true,
             resize: "0%".into(),
@@ -558,6 +568,7 @@ mod tests {
 
         let clean = sanitize_config(dirty, &defaults);
         assert_eq!(clean.jpeg_quality, 1);
+        assert_eq!(clean.jpeg_background, "#ffffff");
         assert_eq!(clean.webp_quality, 100);
         assert_eq!(clean.resize, "1920x1080");
         assert_eq!(clean.target_kb, 1);

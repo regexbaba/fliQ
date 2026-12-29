@@ -5,10 +5,11 @@ use crate::{
 };
 use calamine::{Data, ExcelDateTime, Range, Reader, Xlsx};
 use rust_xlsxwriter::{Format as XlsxFormat, Workbook, Worksheet, XlsxError};
-use serde::Serializer;
-use serde_json::{Map, Number, Value};
+use serde::{ser::SerializeMap, Serialize, Serializer};
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
+    fmt,
     fs::File,
     io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -37,7 +38,6 @@ fn csv_to_xlsx_with_code_page(input: &Path, code_page: u32) -> Result<PathBuf> {
     let (is_utf8, sample, truncated) = scan_utf8(&mut file)?;
 
     let mut workbook = Workbook::new();
-    let worksheet = workbook.add_worksheet();
     let text_format = XlsxFormat::new().set_num_format("@");
 
     if is_utf8 {
@@ -46,7 +46,11 @@ fn csv_to_xlsx_with_code_page(input: &Path, code_page: u32) -> Result<PathBuf> {
         let delimiter = sep.unwrap_or_else(|| delimiter_here(body_sample, truncated));
         let decimal_comma =
             delimiter == b';' || (delimiter == b'\t' && uses_decimal_comma(body_sample, truncated));
+        drop(sample);
         file.seek(SeekFrom::Start(offset as u64))?;
+        let worksheet = workbook
+            .add_worksheet_with_low_memory()
+            .map_err(xlsx_write_err)?;
         write_csv_records(
             BufReader::new(file),
             delimiter,
@@ -63,6 +67,7 @@ fn csv_to_xlsx_with_code_page(input: &Path, code_page: u32) -> Result<PathBuf> {
                 "failed to read CSV: unknown text encoding",
             ));
         }
+        drop(sample);
         file.seek(SeekFrom::Start(0))?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
@@ -78,11 +83,19 @@ fn csv_to_xlsx_with_code_page(input: &Path, code_page: u32) -> Result<PathBuf> {
         let delimiter = sep.unwrap_or_else(|| delimiter_here(body, body_truncated));
         let decimal_comma =
             delimiter == b';' || (delimiter == b'\t' && uses_decimal_comma(body, body_truncated));
+        let worksheet = workbook
+            .add_worksheet_with_low_memory()
+            .map_err(xlsx_write_err)?;
         write_csv_records(body, delimiter, decimal_comma, worksheet, &text_format)?;
     }
 
     write_atomic(input, Format::Xlsx, |file| {
-        workbook.save_to_writer(file).map_err(xlsx_write_err)
+        let mut writer = BufWriter::new(file);
+        workbook
+            .save_to_writer(&mut writer)
+            .map_err(xlsx_write_err)?;
+        writer.flush()?;
+        Ok(())
     })
 }
 
@@ -99,8 +112,9 @@ fn write_csv_records(
         .flexible(true)
         .from_reader(reader);
 
-    for (row_idx, record) in reader.records().enumerate() {
-        let record = record.map_err(csv_read_err)?;
+    let mut record = csv::StringRecord::new();
+    let mut row_idx = 0usize;
+    while reader.read_record(&mut record).map_err(csv_read_err)? {
         let row = u32::try_from(row_idx).map_err(|_| {
             FliqError::document(Code::SheetTooLarge, "CSV exceeds maximum XLSX row limit")
         })?;
@@ -111,6 +125,7 @@ fn write_csv_records(
             })?;
             write_csv_cell(worksheet, row, col, field, decimal_comma, text_format)?;
         }
+        row_idx += 1;
     }
     Ok(())
 }
@@ -118,42 +133,41 @@ fn write_csv_records(
 /// Checks whether the whole file is valid UTF-8 without loading all of it into
 /// memory, capturing only the first `SAMPLE_BYTES` for delimiter detection.
 fn scan_utf8(file: &mut File) -> Result<(bool, Vec<u8>, bool)> {
-    let mut buf = [0u8; 8192];
-    let mut carry = [0u8; 3];
+    const CHUNK_BYTES: usize = 8192;
+    let mut buf = [0u8; 3 + CHUNK_BYTES];
     let mut carry_len = 0usize;
     let mut sample = Vec::new();
     let mut overflow = false;
-    let mut check = Vec::with_capacity(buf.len() + carry.len());
 
     loop {
-        let read = file.read(&mut buf)?;
+        let read = file.read(&mut buf[carry_len..carry_len + CHUNK_BYTES])?;
         if read == 0 {
             return Ok((carry_len == 0, sample, overflow));
         }
+        let chunk = &buf[carry_len..carry_len + read];
         if sample.len() < SAMPLE_BYTES {
             let take = read.min(SAMPLE_BYTES - sample.len());
-            sample.extend_from_slice(&buf[..take]);
+            sample.extend_from_slice(&chunk[..take]);
             if take < read {
                 overflow = true;
             }
         } else {
             overflow = true;
         }
-        check.clear();
-        check.extend_from_slice(&carry[..carry_len]);
-        check.extend_from_slice(&buf[..read]);
-        match std::str::from_utf8(&check) {
+        let end = carry_len + read;
+        match std::str::from_utf8(&buf[..end]) {
             Ok(_) => carry_len = 0,
             Err(err) => {
                 if err.error_len().is_some() {
                     return Ok((false, sample, overflow));
                 }
-                let tail = &check[err.valid_up_to()..];
-                if tail.len() > carry.len() {
+                let start = err.valid_up_to();
+                let tail_len = end - start;
+                if tail_len > 3 {
                     return Ok((false, sample, overflow));
                 }
-                carry_len = tail.len();
-                carry[..carry_len].copy_from_slice(tail);
+                buf.copy_within(start..end, 0);
+                carry_len = tail_len;
             }
         }
     }
@@ -299,6 +313,7 @@ fn detect_delimiter(bytes: &[u8], truncated: bool) -> u8 {
         });
     let mut best = (0usize, 0usize);
     let mut winner = b',';
+    let mut record = csv::ByteRecord::new();
     for delim in *b",;\t" {
         let mut reader = csv::ReaderBuilder::new()
             .delimiter(delim)
@@ -306,11 +321,11 @@ fn detect_delimiter(bytes: &[u8], truncated: bool) -> u8 {
             .flexible(true)
             .from_reader(sample);
         let mut lens = Vec::new();
-        for record in reader.byte_records().take(SAMPLE_RECORDS) {
-            let Ok(record) = record else {
-                break;
-            };
-            lens.push(record.len());
+        while lens.len() < SAMPLE_RECORDS {
+            match reader.read_byte_record(&mut record) {
+                Ok(true) => lens.push(record.len()),
+                Ok(false) | Err(_) => break,
+            }
         }
         if truncated && lens.len() < SAMPLE_RECORDS && lens.len() > 1 {
             lens.pop();
@@ -365,28 +380,84 @@ fn uses_decimal_comma(bytes: &[u8], truncated: bool) -> bool {
         .has_headers(false)
         .flexible(true)
         .from_reader(sample);
-    let mut records: Vec<_> = reader
-        .byte_records()
-        .take(SAMPLE_RECORDS)
-        .map_while(std::result::Result::ok)
-        .collect();
-    if truncated && records.len() < SAMPLE_RECORDS && records.len() > 1 {
-        records.pop();
+    let mut record = csv::ByteRecord::new();
+    let mut count = 0usize;
+    let mut last_matched = false;
+    while count < SAMPLE_RECORDS {
+        match reader.read_byte_record(&mut record) {
+            Ok(true) => {
+                if last_matched {
+                    return true;
+                }
+                count += 1;
+                last_matched = record.iter().any(|field| {
+                    std::str::from_utf8(field).ok().is_some_and(|text| {
+                        text.contains(',') && parse_csv_number(text, true).is_some()
+                    })
+                });
+            }
+            Ok(false) | Err(_) => break,
+        }
     }
-    records.iter().flatten().any(|field| {
-        std::str::from_utf8(field)
-            .ok()
-            .is_some_and(|text| text.contains(',') && parse_csv_number(text, true).is_some())
-    })
+    last_matched && !(truncated && count < SAMPLE_RECORDS && count > 1)
 }
 
 /// Quote text with any separator that a reader may guess, not only the one in
 /// use. Otherwise a column of names such as `Smith, John` becomes two columns.
-fn csv_text(text: &str) -> std::borrow::Cow<'_, str> {
-    if text.contains([',', ';', '\t', '"', '\r', '\n']) {
-        format!("\"{}\"", text.replace('"', "\"\"")).into()
-    } else {
-        text.into()
+fn write_csv_field(writer: &mut impl Write, text: &str) -> std::io::Result<()> {
+    if !text
+        .as_bytes()
+        .iter()
+        .any(|b| matches!(b, b',' | b';' | b'\t' | b'"' | b'\r' | b'\n'))
+    {
+        return writer.write_all(text.as_bytes());
+    }
+    writer.write_all(b"\"")?;
+    let mut rest = text;
+    while let Some(pos) = rest.find('"') {
+        writer.write_all(&rest.as_bytes()[..pos])?;
+        writer.write_all(b"\"\"")?;
+        rest = &rest[pos + 1..];
+    }
+    writer.write_all(rest.as_bytes())?;
+    writer.write_all(b"\"")
+}
+
+fn write_float_csv(
+    writer: &mut impl Write,
+    value: f64,
+    decimal_comma: bool,
+) -> std::io::Result<()> {
+    if value == 0.0 {
+        return writer.write_all(b"0");
+    }
+    if let Some(int_val) = exact_f64_to_i64(value) {
+        return write!(writer, "{int_val}");
+    }
+    if decimal_comma {
+        const BUF_LEN: usize = 32;
+        let mut buf = [0u8; BUF_LEN];
+        let mut cursor: &mut [u8] = &mut buf;
+        if cursor.write_fmt(format_args!("{value}")).is_ok() {
+            let len = BUF_LEN - cursor.len();
+            for b in &mut buf[..len] {
+                if *b == b'.' {
+                    *b = b',';
+                }
+            }
+            return writer.write_all(&buf[..len]);
+        }
+        return writer.write_all(value.to_string().replace('.', ",").as_bytes());
+    }
+    write!(writer, "{value}")
+}
+
+fn is_empty_csv_cell(cell: &Data) -> bool {
+    match cell {
+        Data::Empty => true,
+        Data::String(text) | Data::DateTimeIso(text) | Data::DurationIso(text) => text.is_empty(),
+        Data::Error(err) => err.to_string().is_empty(),
+        Data::Int(_) | Data::Float(_) | Data::Bool(_) | Data::DateTime(_) => false,
     }
 }
 
@@ -426,28 +497,43 @@ fn xlsx_to_csv_with(input: &Path, semicolons: bool) -> Result<PathBuf> {
     let range = read_first_sheet(input)?;
     let needs_bom = has_non_ascii(&range);
     write_atomic(input, Format::Csv, |file| {
+        let mut writer = BufWriter::new(file);
         if needs_bom {
-            // Write before csv::Writer so the BOM precedes quotes on cell (0, 0).
-            file.write_all(b"\xef\xbb\xbf")?;
+            writer.write_all(b"\xef\xbb\xbf")?;
         }
-        let mut writer = std::io::BufWriter::new(file);
+        let delim = if semicolons { b";" } else { b"," };
         for row in range.rows() {
             for (index, cell) in row.iter().enumerate() {
                 if index > 0 {
-                    writer.write_all(if semicolons { b";" } else { b"," })?;
+                    writer.write_all(delim)?;
                 }
                 match cell {
+                    Data::Empty => {}
                     Data::String(text) => {
-                        writer.write_all(csv_text(&plain_text(text)).as_bytes())?;
+                        write_csv_field(&mut writer, &plain_text(text))?;
                     }
-                    Data::Float(value) if semicolons => {
-                        writer.write_all(format_float(*value).replace('.', ",").as_bytes())?;
+                    Data::Int(value) => write!(writer, "{value}")?,
+                    Data::Float(value) => write_float_csv(&mut writer, *value, semicolons)?,
+                    Data::Bool(value) => {
+                        writer.write_all((if *value { "true" } else { "false" }).as_bytes())?;
                     }
-                    other => writer.write_all(csv_text(&cell_to_csv_string(other)).as_bytes())?,
+                    Data::DateTime(dt) => {
+                        if dt.is_datetime() {
+                            write!(writer, "{}", ExcelDateTimeDisplay(dt))?;
+                        } else {
+                            write_float_csv(&mut writer, dt.as_f64(), false)?;
+                        }
+                    }
+                    Data::DateTimeIso(text) | Data::DurationIso(text) => {
+                        write_csv_field(&mut writer, text)?;
+                    }
+                    Data::Error(err) => {
+                        write_csv_field(&mut writer, &err.to_string())?;
+                    }
                 }
             }
             // A lone empty cell would otherwise be a blank line, which readers skip.
-            if matches!(row, [cell] if cell_to_csv_string(cell).is_empty()) {
+            if matches!(row, [cell] if is_empty_csv_cell(cell)) {
                 writer.write_all(b"\"\"")?;
             }
             writer.write_all(b"\n")?;
@@ -461,13 +547,13 @@ fn xlsx_to_json(input: &Path) -> Result<PathBuf> {
     let range = read_first_sheet(input)?;
     let mut rows = range.rows();
     let headers = build_headers(rows.next().unwrap_or_default());
-    // Keep just one JSON object in addition to calamine's sheet.
-    let objects = rows.map(|row| {
-        headers
-            .iter()
-            .zip(row)
-            .map(|(name, cell)| (name.clone(), cell_to_json_value(cell)))
-            .collect::<Map<_, _>>()
+    // Match serde_json::Map (BTreeMap) key order without building a Map per row.
+    let mut order: Vec<usize> = (0..headers.len()).collect();
+    order.sort_by(|&a, &b| headers[a].cmp(&headers[b]));
+    let objects = rows.map(|row| JsonRow {
+        headers: &headers,
+        order: &order,
+        row,
     });
     write_atomic(input, Format::Json, |file| {
         let mut writer = BufWriter::new(file);
@@ -575,10 +661,20 @@ fn is_ambiguous_grouped(unsigned: &str) -> bool {
     count > 0
 }
 
+fn format_stack<'a, const N: usize>(
+    buf: &'a mut [u8; N],
+    args: fmt::Arguments<'_>,
+) -> Option<&'a str> {
+    let mut cursor: &mut [u8] = buf;
+    cursor.write_fmt(args).ok()?;
+    let len = N - cursor.len();
+    std::str::from_utf8(&buf[..len]).ok()
+}
+
 #[derive(PartialEq, Eq)]
 enum Decimal {
     Zero,
-    NonZero { digits: String, exp: i64 },
+    NonZero { digits: [u8; 24], len: u8, exp: i64 },
 }
 
 fn canonical_decimal(s: &str) -> Option<Decimal> {
@@ -603,16 +699,42 @@ fn canonical_decimal(s: &str) -> Option<Decimal> {
         Some(e) => e.parse::<i64>().ok()?,
         None => 0,
     };
-    let mut digits = String::with_capacity(int_part.len() + frac_part.len());
-    digits.push_str(int_part);
-    digits.push_str(frac_part);
-    let Some(first_nz) = digits.bytes().position(|b| b != b'0') else {
+    let first_nz = int_part.bytes().position(|b| b != b'0').or_else(|| {
+        frac_part
+            .bytes()
+            .position(|b| b != b'0')
+            .map(|i| int_part.len() + i)
+    });
+    let Some(first_nz) = first_nz else {
         return Some(Decimal::Zero);
     };
-    let last_nz = digits.bytes().rposition(|b| b != b'0').unwrap();
+    let last_nz = frac_part
+        .bytes()
+        .rposition(|b| b != b'0')
+        .map(|i| int_part.len() + i)
+        .unwrap_or_else(|| int_part.bytes().rposition(|b| b != b'0').unwrap());
+    let sig_len = last_nz - first_nz + 1;
+    let mut digits = [0u8; 24];
+    if sig_len > digits.len() {
+        return None;
+    }
+    let mut out = 0usize;
+    if first_nz < int_part.len() {
+        let int_end = (last_nz + 1).min(int_part.len());
+        let slice = &int_part.as_bytes()[first_nz..int_end];
+        digits[..slice.len()].copy_from_slice(slice);
+        out = slice.len();
+    }
+    if last_nz >= int_part.len() {
+        let frac_start = first_nz.saturating_sub(int_part.len());
+        let frac_end = last_nz + 1 - int_part.len();
+        let slice = &frac_part.as_bytes()[frac_start..frac_end];
+        digits[out..out + slice.len()].copy_from_slice(slice);
+    }
     let exp = explicit_exp.checked_add(int_part.len() as i64 - 1 - first_nz as i64)?;
     Some(Decimal::NonZero {
-        digits: digits[first_nz..=last_nz].to_owned(),
+        digits,
+        len: sig_len as u8,
         exp,
     })
 }
@@ -625,8 +747,9 @@ fn parse_dot_number(raw: &str) -> Option<f64> {
         return None;
     }
     let input = canonical_decimal(raw)?;
-    let formatted = format!("{value:e}");
-    (canonical_decimal(&formatted)? == input).then_some(value)
+    let mut buf = [0u8; 32];
+    let formatted = format_stack(&mut buf, format_args!("{value:e}"))?;
+    (canonical_decimal(formatted)? == input).then_some(value)
 }
 
 fn parse_csv_number(raw: &str, decimal_comma: bool) -> Option<f64> {
@@ -655,18 +778,39 @@ fn parse_csv_number(raw: &str, decimal_comma: bool) -> Option<f64> {
             {
                 return None;
             }
-            let normalized_int = if int_part.contains('.') {
+            if int_part.contains('.') {
                 if !is_ambiguous_grouped(int_part) {
                     return None;
                 }
-                int_part.replace('.', "")
-            } else {
-                if !int_part.bytes().all(|b| b.is_ascii_digit()) {
-                    return None;
+            } else if !int_part.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let mut stack = [0u8; 64];
+            if raw.len() <= stack.len() {
+                let mut len = 0;
+                if !sign.is_empty() {
+                    stack[0] = b'-';
+                    len = 1;
                 }
-                int_part.to_owned()
-            };
-            let normalized = format!("{sign}{normalized_int}.{frac_part}");
+                for &b in int_part.as_bytes() {
+                    if b != b'.' {
+                        stack[len] = b;
+                        len += 1;
+                    }
+                }
+                stack[len] = b'.';
+                len += 1;
+                stack[len..len + frac_part.len()].copy_from_slice(frac_part.as_bytes());
+                len += frac_part.len();
+                return parse_dot_number(std::str::from_utf8(&stack[..len]).ok()?);
+            }
+            let mut normalized = String::with_capacity(raw.len());
+            normalized.push_str(sign);
+            for b in int_part.bytes().filter(|&b| b != b'.') {
+                normalized.push(b as char);
+            }
+            normalized.push('.');
+            normalized.push_str(frac_part);
             return parse_dot_number(&normalized);
         }
         // Without a decimal comma, "1.250" could be 1250 or 1.25.
@@ -697,7 +841,7 @@ fn is_formula_like(raw: &str) -> bool {
 /// that looks like a formula. An apostrophe prevents that. After + - and @ only
 /// a function call or an external command (`+cmd|'/c calc'!A1`) counts, so that
 /// phone numbers, lists and user names stay as they are.
-fn plain_text(text: &str) -> String {
+fn plain_text(text: &str) -> Cow<'_, str> {
     let start = text.trim_start();
     let runs = match start.as_bytes().first() {
         Some(b'=') => true,
@@ -714,9 +858,9 @@ fn plain_text(text: &str) -> String {
         _ => false,
     };
     if runs {
-        format!("'{text}")
+        Cow::Owned(format!("'{text}"))
     } else {
-        text.to_owned()
+        Cow::Borrowed(text)
     }
 }
 
@@ -775,7 +919,7 @@ fn cell_to_csv_string(cell: &Data) -> String {
         Data::Bool(value) => value.to_string(),
         Data::DateTime(dt) => {
             if dt.is_datetime() {
-                format_excel_datetime(dt)
+                ExcelDateTimeDisplay(dt).to_string()
             } else {
                 format_float(dt.as_f64())
             }
@@ -785,22 +929,50 @@ fn cell_to_csv_string(cell: &Data) -> String {
     }
 }
 
-fn cell_to_json_value(cell: &Data) -> Value {
-    match cell {
-        Data::Empty => Value::Null,
-        Data::String(text) => Value::String(text.clone()),
-        Data::Int(value) => Value::Number((*value).into()),
-        Data::Float(value) => float_to_json_value(*value),
-        Data::Bool(value) => Value::Bool(*value),
-        Data::DateTime(dt) => {
-            if dt.is_datetime() {
-                Value::String(format_excel_datetime(dt))
-            } else {
-                float_to_json_value(dt.as_f64())
+struct JsonRow<'a> {
+    headers: &'a [String],
+    order: &'a [usize],
+    row: &'a [Data],
+}
+
+impl Serialize for JsonRow<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let len = self.headers.len().min(self.row.len());
+        let mut map = serializer.serialize_map(Some(len))?;
+        for &col in self.order {
+            if let Some(cell) = self.row.get(col) {
+                map.serialize_entry(&self.headers[col], &JsonCell(cell))?;
             }
         }
-        Data::DateTimeIso(text) | Data::DurationIso(text) => Value::String(text.clone()),
-        Data::Error(err) => Value::String(err.to_string()),
+        map.end()
+    }
+}
+
+struct JsonCell<'a>(&'a Data);
+
+impl Serialize for JsonCell<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        match self.0 {
+            Data::Empty => serializer.serialize_unit(),
+            Data::String(text) | Data::DateTimeIso(text) | Data::DurationIso(text) => {
+                serializer.serialize_str(text)
+            }
+            Data::Int(value) => serializer.serialize_i64(*value),
+            Data::Float(value) => serialize_json_float(*value, serializer),
+            Data::Bool(value) => serializer.serialize_bool(*value),
+            Data::DateTime(dt) => {
+                if dt.is_datetime() {
+                    let mut buf = [0u8; 32];
+                    match format_stack(&mut buf, format_args!("{}", ExcelDateTimeDisplay(dt))) {
+                        Some(text) => serializer.serialize_str(text),
+                        None => serializer.collect_str(&ExcelDateTimeDisplay(dt)),
+                    }
+                } else {
+                    serialize_json_float(dt.as_f64(), serializer)
+                }
+            }
+            Data::Error(err) => serializer.collect_str(err),
+        }
     }
 }
 
@@ -822,24 +994,37 @@ fn format_float(value: f64) -> String {
     value.to_string()
 }
 
-fn float_to_json_value(value: f64) -> Value {
+fn serialize_json_float<S: Serializer>(
+    value: f64,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
     if !value.is_finite() {
-        return Value::Null;
+        return serializer.serialize_unit();
     }
     if let Some(int_val) = exact_f64_to_i64(value) {
-        return Value::Number(int_val.into());
+        return serializer.serialize_i64(int_val);
     }
-    Number::from_f64(value).map_or(Value::Null, Value::Number)
+    serializer.serialize_f64(value)
 }
 
-fn format_excel_datetime(dt: &ExcelDateTime) -> String {
-    let (year, month, day, hour, minute, second, milli) = dt.to_ymd_hms_milli();
-    if hour == 0 && minute == 0 && second == 0 && milli == 0 {
-        format!("{year:04}-{month:02}-{day:02}")
-    } else if milli == 0 {
-        format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}")
-    } else {
-        format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{milli:03}")
+struct ExcelDateTimeDisplay<'a>(&'a ExcelDateTime);
+
+impl fmt::Display for ExcelDateTimeDisplay<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (year, month, day, hour, minute, second, milli) = self.0.to_ymd_hms_milli();
+        if hour == 0 && minute == 0 && second == 0 && milli == 0 {
+            write!(f, "{year:04}-{month:02}-{day:02}")
+        } else if milli == 0 {
+            write!(
+                f,
+                "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}"
+            )
+        } else {
+            write!(
+                f,
+                "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{milli:03}"
+            )
+        }
     }
 }
 
@@ -867,6 +1052,7 @@ fn xlsx_write_err(err: XlsxError) -> FliqError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
     use std::fs;
 
     fn write_sample_workbook(path: &Path) {

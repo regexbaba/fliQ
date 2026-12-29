@@ -21,7 +21,7 @@ test.after(() => browser.close());
 
 const JPG = { width: 4000, height: 3000, bytes: 3_214_000, format: "jpg" };
 
-async function open(files, language = "en", viewport = { width: 804, height: 660 }, details = JPG) {
+async function open(files, language = "en", viewport = { width: 804, height: 660 }, details = JPG, listed = []) {
   const page = await browser.newPage({ viewport });
   page.setDefaultTimeout(5000);
   page.errors = [];
@@ -38,6 +38,7 @@ async function open(files, language = "en", viewport = { width: 804, height: 660
       if (command === "custom_start") {
         if (window.refuse) throw window.refuse;
         window.started.push(args.choice);
+        window.placed = args.order;
       } else if (command === "custom_files") {
         const next = window.next;
         window.next = null;
@@ -56,11 +57,19 @@ async function open(files, language = "en", viewport = { width: 804, height: 660
         window.tried.push(args.choice);
         if (window.trialError) throw window.trialError;
         return window.made;
+      } else if (command === "custom_order") {
+        return first.listed;
+      } else if (command === "custom_pages") {
+        if (args.index === 9) throw "locked";
+        return args.index + 2;
+      } else if (command === "custom_thumb") {
+        window.thumbs = [...window.thumbs ?? [], args.index];
+        throw "none";
       } else if (command === "custom_close") {
         window.left = true;
       }
     } } };
-  }, { strings: strings(language), language, files, details, thumbnail: process.env.FLIQ_THUMB && readFileSync(process.env.FLIQ_THUMB).toString("base64"), target_kb: 1000, video_target_kb: 25000, pages: "1" });
+  }, { strings: strings(language), language, files, details, listed, thumbnail: process.env.FLIQ_THUMB && readFileSync(process.env.FLIQ_THUMB).toString("base64"), target_kb: 1000, video_target_kb: 25000, pages: "1" });
   await page.goto(UI_URL);
   page.start = async () => {
     await page.locator("#start").click();
@@ -307,6 +316,88 @@ test("PDF options check the password and follow the keyboard", async () => {
   assert.deepEqual(await page.start(), { action: "extract-text" });
 });
 
+const list = (...names) => names.map((name, i) => ({ index: names.length - 1 - i, name, path: `C:\\Scans\\${name}`, folder: null, pages: null }));
+const PDFS = { ...PDF, names: ["c.pdf", "b.pdf", "a.pdf"], count: 3, section: "merge", clicks: 1, sections: [...PDF.sections, "merge"] };
+
+test("files of one PDF can be put in another order", async () => {
+  const page = await open(PDFS, "en", undefined, JPG, list("a.pdf", "b.pdf", "c.pdf"));
+  const names = () => page.locator(".order-title").allTextContents();
+  const row = name => page.locator(".order-row", { hasText: name });
+  await page.locator("#order-total", { hasText: "3 files · 9 pages" }).waitFor();
+  assert.deepEqual(await names(), ["a.pdf", "b.pdf", "c.pdf"]);
+  assert.equal(await row("a.pdf").locator(".order-count").textContent(), "4 pages");
+  assert.deepEqual(await page.start(), { action: "merge-pdf" });
+  assert.deepEqual(await page.evaluate(() => window.placed), { version: 1, files: [2, 1, 0] });
+
+  // The focus stays on the arrow, also at the end of the list.
+  const down = page.getByRole("button", { name: "Move down: a.pdf" });
+  await down.click();
+  await down.press("Enter");
+  assert.deepEqual(await names(), ["b.pdf", "c.pdf", "a.pdf"]);
+  assert.equal(await down.getAttribute("aria-disabled"), "true");
+  assert.equal(await page.evaluate(() => document.activeElement.ariaLabel), "Move down: a.pdf");
+  assert.equal(await page.locator("#order-said").textContent(), "a.pdf: 3 / 3");
+  await down.press("Home");
+  assert.deepEqual(await names(), ["a.pdf", "b.pdf", "c.pdf"]);
+  await page.locator("#order-reverse").click();
+  assert.equal(await page.locator(".order-move[aria-disabled]").count(), 2);
+  assert.deepEqual(await names(), ["c.pdf", "b.pdf", "a.pdf"]);
+  await row("a.pdf").dragTo(row("c.pdf"), { targetPosition: { x: 200, y: 6 } });
+  assert.deepEqual(await names(), ["a.pdf", "c.pdf", "b.pdf"]);
+  await page.start();
+  assert.deepEqual((await page.evaluate(() => window.placed)).files, [2, 0, 1]);
+
+  // A file that Explorer hands over later joins at the end of a changed order,
+  // and the row in use keeps the focus.
+  await page.getByRole("button", { name: "Move up: c.pdf" }).focus();
+  await page.evaluate(files => {
+    window.__FLIQ_CUSTOM__.listed = [{ index: 3, name: "0.pdf", path: "", folder: "Old", pages: 1 }, ...window.__FLIQ_CUSTOM__.listed];
+    window.next = { ...files, version: 2, count: 4 };
+  }, PDFS);
+  await row("0.pdf").waitFor();
+  assert.deepEqual(await names(), ["a.pdf", "c.pdf", "b.pdf", "0.pdf"]);
+  assert.equal(await page.evaluate(() => document.activeElement.ariaLabel), "Move up: c.pdf");
+  assert.equal(await row("0.pdf").locator(".order-count").textContent(), "1 page");
+  await page.evaluate(() => { window.refuse = "changed"; });
+  await page.start();
+  assert.match(await page.locator("#status").textContent(), /Check the order/);
+  await page.locator("#order-name").click();
+  await page.waitForFunction(() => document.querySelector(".order-title").textContent === "0.pdf");
+  assert.deepEqual(page.errors, []);
+});
+
+test("the files are read only for their own section", async () => {
+  const page = await open({ ...PDFS, section: "pages" }, "en", undefined, JPG, list("a.pdf", "b.pdf", "c.pdf"));
+  await page.locator("#panel-pages").waitFor();
+  assert.equal(await page.locator(".order-row").count(), 0);
+  // Without the list there is no order to start with.
+  await page.evaluate(() => { window.__FLIQ_CUSTOM__.listed = null; });
+  await page.locator("#tab-merge").click();
+  assert.equal(await page.start(), undefined);
+  assert.match(await page.locator("#status").textContent(), /Check the order/);
+  assert.deepEqual(page.errors, []);
+});
+
+test("a long list reads what is on screen, and other jobs send no order", async () => {
+  const many = Array.from({ length: 300 }, (_, i) => `${i}.png`);
+  const files = { ...PHOTOS, count: 300, section: "combine", sections: [...PHOTOS.sections, "combine"] };
+  const page = await open(files, "tr", undefined, JPG, list(...many).map(file => ({ ...file, pages: 1 })));
+  await page.locator("#order-total", { hasText: "300 dosya · 300 sayfa" }).waitFor();
+  await page.waitForFunction(() => window.thumbs?.length > 5);
+  assert.ok(await page.evaluate(() => window.thumbs.length) < 40);
+  assert.deepEqual(await page.start(), { action: "combine-pdf" });
+  await page.locator("#tab-text").click();
+  await page.start();
+  assert.equal(await page.evaluate(() => window.placed), null);
+  // Another click brings other files.
+  await page.evaluate(files => {
+    window.__FLIQ_CUSTOM__.listed = window.__FLIQ_CUSTOM__.listed.slice(0, 2);
+    window.next = { ...files, version: 2, clicks: 2, count: 2 };
+  }, files);
+  await page.locator("#order-total", { hasText: "2 dosya · 2 sayfa" }).waitFor();
+  assert.deepEqual(page.errors, []);
+});
+
 test("a new selection replaces the files, and nothing in common stops the job", async () => {
   const page = await open(PHOTOS);
   await page.locator("#tab-text").click();
@@ -320,13 +411,14 @@ test("a new selection replaces the files, and nothing in common stops the job", 
 
 test("nothing is cut off in either language or in a small window", async () => {
   for (const language of ["en", "tr"]) {
-    for (const [files, viewport] of [[PHOTOS, undefined], [PHOTOS, { width: 604, height: 380 }], [VIDEO, { width: 604, height: 380 }], [PDF, { width: 604, height: 380 }]]) {
-      const page = await open(files, language, viewport);
+    for (const [files, viewport] of [[PHOTOS, undefined], [PHOTOS, { width: 604, height: 380 }], [VIDEO, { width: 604, height: 380 }], [PDF, { width: 604, height: 380 }], [PDFS, undefined], [PDFS, { width: 604, height: 380 }]]) {
+      const page = await open(files, language, viewport, JPG, list("A scan with a rather long name that needs more than one line 1.pdf", "b.pdf", "c.pdf"));
       for (const section of files.sections) {
         await page.locator(`#tab-${section}`).click();
         const wide = await page.evaluate(() => [...document.querySelectorAll(".app-main, .custom-footer, .app-nav")]
           .filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className));
         assert.deepEqual(wide, [], `${language} ${section}`);
+        if (section === "merge" && process.env.FLIQ_SHOTS) await page.screenshot({ path: `${process.env.FLIQ_SHOTS}/${language}${viewport ? "-small" : ""}-merge.png` });
       }
       if (files.sections.includes("resize")) {
         await page.locator("#tab-resize").click();

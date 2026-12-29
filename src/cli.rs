@@ -72,6 +72,10 @@ pub enum Command {
     },
     /// Merge PDFs.
     MergePdf {
+        /// Explorer hands the files over in any order, so its worker sorts them
+        /// by name without this. A console command always keeps the order.
+        #[arg(long, hide = true)]
+        keep_order: bool,
         #[arg(required=true,num_args=1..)]
         files: Vec<PathBuf>,
     },
@@ -157,6 +161,9 @@ pub enum Command {
     ShellBatch,
     /// Combine images into one PDF, sorted by file name with numbers in order.
     CombinePdf {
+        /// Use the files in the order they are given instead.
+        #[arg(long)]
+        keep_order: bool,
         #[arg(required=true,num_args=1..)]
         files: Vec<PathBuf>,
     },
@@ -172,6 +179,9 @@ pub enum Command {
         /// Target format, for example png, mp4, webm or mp3.
         #[arg(long, value_name = "FORMAT")]
         to: String,
+        /// Fill transparent areas in JPEG pictures (ignored for other targets and PDF pages).
+        #[arg(long, value_name = "#rrggbb", value_parser = background_color)]
+        background: Option<[u8; 3]>,
     },
     /// Add fliQ to the Explorer context menu.
     Register,
@@ -179,9 +189,35 @@ pub enum Command {
     Unregister,
 }
 
+fn background_color(text: &str) -> Result<[u8; 3], &'static str> {
+    crate::convert::exact::parse_color(text).map_err(|_| "use #rrggbb, for example #ffffff")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn convert_background_requires_a_hex_color() {
+        let parse = |value| {
+            Cli::try_parse_from([
+                "fliq",
+                "convert",
+                "a.png",
+                "--to",
+                "jpg",
+                "--background",
+                value,
+            ])
+        };
+        let Command::Convert { background, .. } = parse("#1234Ab").unwrap().command else {
+            panic!("expected convert")
+        };
+        assert_eq!(background, Some([18, 52, 171]));
+        for bad in ["123456", "#fff", "#gggggg", "crop"] {
+            assert!(parse(bad).err().unwrap().to_string().contains("#rrggbb"));
+        }
+    }
 
     #[test]
     fn convert_requires_files_and_target() {
@@ -189,7 +225,7 @@ mod tests {
         assert!(Cli::try_parse_from(["fliq", "convert", "a.jpg"]).is_err());
         let cli =
             Cli::try_parse_from(["fliq", "convert", "a.jpg", "b c.jpg", "--to", "png"]).unwrap();
-        let Command::Convert { files, to } = cli.command else {
+        let Command::Convert { files, to, .. } = cli.command else {
             panic!("expected convert")
         };
         assert_eq!(files, [PathBuf::from("a.jpg"), PathBuf::from("b c.jpg")]);

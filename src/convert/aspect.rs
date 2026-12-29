@@ -173,11 +173,10 @@ pub(super) fn filled(image: &DynamicImage, to: (u32, u32)) -> Result<DynamicImag
     if (w, h) == size {
         return scale::exact(image, to.0, to.1);
     }
-    let part = image.crop_imm(x, y, w, h);
     if (w, h) == to {
-        return Ok(part);
+        return Ok(image.crop_imm(x, y, w, h));
     }
-    scale::exact(&part, to.0, to.1)
+    scale::part(image, (x, y, w, h), to.0, to.1)
 }
 
 /// The whole picture in the middle of the canvas.
@@ -196,8 +195,14 @@ pub(super) fn place(image: DynamicImage, mut canvas: RgbaImage) -> Result<Dynami
     Ok(DynamicImage::ImageRgba8(canvas))
 }
 
-/// Lay the picture out in the frame. Transparent areas stay with `Crop`.
-fn compose(image: DynamicImage, frame: (u32, u32), fill: Fill) -> Result<DynamicImage> {
+/// Lay the picture out in the frame. Transparent areas stay when nothing is
+/// behind them, and the blurred copy shows `background` there.
+fn compose(
+    image: DynamicImage,
+    frame: (u32, u32),
+    fill: Fill,
+    background: [u8; 3],
+) -> Result<DynamicImage> {
     let size = (image.width(), image.height());
     if fill == Fill::Crop || cover(size, frame) == (0, 0, size.0, size.1) {
         return filled(&image, frame);
@@ -208,7 +213,7 @@ fn compose(image: DynamicImage, frame: (u32, u32), fill: Fill) -> Result<Dynamic
             // Blurring a small copy looks the same and takes a fraction of the time.
             let shrink = (frame.0.max(frame.1) / 160).max(1);
             let small = ((frame.0 / shrink).max(1), (frame.1 / shrink).max(1));
-            let small = opaque(filled(&image, small)?).fast_blur(6.0);
+            let small = opaque(filled(&image, small)?, background).fast_blur(6.0);
             scale::exact(&small, frame.0, frame.1)?.into_rgba8()
         }
         Fill::White | Fill::Crop => {
@@ -218,16 +223,11 @@ fn compose(image: DynamicImage, frame: (u32, u32), fill: Fill) -> Result<Dynamic
     place(image, canvas)
 }
 
-pub(super) fn opaque(image: DynamicImage) -> DynamicImage {
+pub(super) fn opaque(image: DynamicImage, background: [u8; 3]) -> DynamicImage {
     if !image.color().has_alpha() {
         return image;
     }
-    let rgba = image.into_rgba8();
-    DynamicImage::ImageRgb8(image::RgbImage::from_fn(
-        rgba.width(),
-        rgba.height(),
-        |x, y| image::Rgb(super::image::on_white(rgba.get_pixel(x, y))),
-    ))
+    DynamicImage::ImageRgb8(super::image::flatten(image.into_rgba8(), background))
 }
 
 /// The best quality within `cap` bytes. The size in pixels is part of the
@@ -239,12 +239,13 @@ pub(super) fn fitted(
     cap: usize,
     profile: Option<&[u8]>,
     strict: bool,
+    background: [u8; 3],
 ) -> Result<(Format, Vec<u8>)> {
     if let Some(bytes) = fit(&picture, output, cap, profile)? {
         return Ok((output, bytes));
     }
     if output == Format::Png && !strict {
-        let picture = DynamicImage::ImageRgb8(opaque(picture).into_rgb8());
+        let picture = DynamicImage::ImageRgb8(opaque(picture, background).into_rgb8());
         if let Some(bytes) = fit(&picture, Format::Jpeg, cap, profile)? {
             return Ok((Format::Jpeg, bytes));
         }
@@ -279,14 +280,21 @@ pub(super) fn transform(path: &Path, aspect: Aspect, opts: &ImageOptions) -> Res
     if let Some(profile) = profile {
         icc::to_srgb(&mut image, &profile);
     }
-    let image = compose(image, frame, aspect.fill)?;
+    let background = match aspect.fill {
+        Fill::Black => [0; 3],
+        Fill::White => [255; 3],
+        Fill::Blur | Fill::Crop => opts.jpeg_background,
+    };
+    let image = compose(image, frame, aspect.fill, background)?;
     crate::resources::check_cancelled()?;
     let output = written_as(format);
     let ready = |image: DynamicImage, to: Format| match to {
-        Format::Jpeg => DynamicImage::ImageRgb8(opaque(image).into_rgb8()),
+        Format::Jpeg => DynamicImage::ImageRgb8(opaque(image, background).into_rgb8()),
         Format::Webp => DynamicImage::ImageRgba8(image.into_rgba8()),
         // Nothing shows through a filled frame, so PNG needs no alpha channel.
-        _ if aspect.fill != Fill::Crop => DynamicImage::ImageRgb8(image.into_rgb8()),
+        _ if aspect.fill != Fill::Crop => {
+            DynamicImage::ImageRgb8(opaque(image, background).into_rgb8())
+        }
         _ => image,
     };
     let suffix = aspect.ratio.suffix();
@@ -300,7 +308,7 @@ pub(super) fn transform(path: &Path, aspect: Aspect, opts: &ImageOptions) -> Res
         let bytes = encode(&image, output, quality, opts.webp_lossless, None)?;
         return write_variant(path, output, &suffix, &bytes);
     };
-    let (output, bytes) = fitted(ready(image, output), output, cap, None, false)?;
+    let (output, bytes) = fitted(ready(image, output), output, cap, None, false, background)?;
     write_variant(path, output, &suffix, &bytes)
 }
 
@@ -340,6 +348,53 @@ mod tests {
         assert!(full_frame((40000, 100), Ratio::Story, Fill::Black).is_err());
     }
 
+    #[test]
+    fn transparent_areas_take_the_color_of_the_fill() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("logo.png");
+        // The hidden color of the transparent half must never come out.
+        image::RgbaImage::from_fn(200, 200, |x, _| {
+            Rgba(if x < 100 {
+                [255, 0, 0, 0]
+            } else {
+                [10, 20, 200, 255]
+            })
+        })
+        .save(&input)
+        .unwrap();
+        let color = [16, 32, 48];
+        let opts = ImageOptions {
+            jpeg_background: color,
+            ..Default::default()
+        };
+        for (fill, expected) in [
+            (Fill::White, [255; 3]),
+            (Fill::Black, [0; 3]),
+            (Fill::Blur, color),
+        ] {
+            let aspect = Aspect {
+                ratio: Ratio::Square,
+                fill,
+                full: false,
+            };
+            let made = transform(&input, aspect, &opts).unwrap();
+            let image = image::open(&made).unwrap();
+            assert!(!image.color().has_alpha(), "{fill:?}");
+            let pixel = image.into_rgb8().get_pixel(100, 500).0;
+            assert!(
+                pixel.iter().zip(expected).all(|(a, b)| a.abs_diff(b) < 4),
+                "{fill:?} {pixel:?}"
+            );
+        }
+        // The blurred bars show the same color as the picture between them.
+        let bars = compose(image::open(&input).unwrap(), (200, 400), Fill::Blur, color).unwrap();
+        let pixel = bars.into_rgb8().get_pixel(4, 4).0;
+        assert!(
+            pixel.iter().zip(color).all(|(a, b)| a.abs_diff(b) < 8),
+            "{pixel:?}"
+        );
+    }
+
     /// A wide picture with a red left, green middle and blue right third.
     fn stripes() -> DynamicImage {
         DynamicImage::ImageRgb8(image::RgbImage::from_fn(300, 100, |x, _| {
@@ -354,18 +409,18 @@ mod tests {
     #[test]
     fn crop_keeps_the_middle_and_the_others_keep_everything() {
         let near = |a: Rgba<u8>, b: [u8; 3]| a.0.iter().zip(b).all(|(a, b)| a.abs_diff(b) < 12);
-        let crop = compose(stripes(), (100, 200), Fill::Crop).unwrap();
+        let crop = compose(stripes(), (100, 200), Fill::Crop, [255; 3]).unwrap();
         assert_eq!(crop.dimensions(), (100, 200));
         for (x, y) in [(2, 2), (50, 100), (97, 197)] {
             assert!(near(crop.get_pixel(x, y), [0, 255, 0]));
         }
         for (fill, edge) in [(Fill::White, [255; 3]), (Fill::Black, [0; 3])] {
-            let image = compose(stripes(), (300, 600), fill).unwrap();
+            let image = compose(stripes(), (300, 600), fill, [255; 3]).unwrap();
             assert!(near(image.get_pixel(150, 5), edge));
             assert!(near(image.get_pixel(20, 300), [255, 0, 0]));
             assert!(near(image.get_pixel(280, 300), [0, 0, 255]));
         }
-        let blur = compose(stripes(), (300, 600), Fill::Blur).unwrap();
+        let blur = compose(stripes(), (300, 600), Fill::Blur, [255; 3]).unwrap();
         assert!(near(blur.get_pixel(20, 300), [255, 0, 0]));
         // The background is the enlarged middle, not a plain color.
         assert!(near(blur.get_pixel(150, 5), [0, 255, 0]));

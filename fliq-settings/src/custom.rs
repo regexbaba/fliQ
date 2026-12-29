@@ -4,7 +4,7 @@ use fliq::{
     custom::{self, Choice},
     i18n::Translator,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     path::PathBuf,
@@ -101,8 +101,14 @@ impl Selection {
 
     /// The formats need more room than the single fields of a PDF.
     pub fn window_size(&self) -> (f64, f64) {
-        if self.shown().sections.contains(&"aspect") {
+        let sections = self.shown().sections;
+        if sections.contains(&"aspect") {
             (820.0, 700.0)
+        } else if sections
+            .iter()
+            .any(|name| matches!(*name, "combine" | "merge"))
+        {
+            (680.0, 600.0)
         } else {
             (680.0, 440.0)
         }
@@ -177,17 +183,72 @@ pub async fn custom_trial(
     .await
 }
 
-/// `invalid` asks the user to correct a value. Other errors are shown as text.
+/// The files as they would be joined without any change.
+#[tauri::command]
+pub fn custom_order(selection: tauri::State<'_, Selection>) -> Vec<custom::Listed> {
+    custom::listed(&selection.files().paths)
+}
+
+/// A small picture of the file with this number.
+#[tauri::command]
+pub async fn custom_thumb(
+    selection: tauri::State<'_, Selection>,
+    index: usize,
+) -> Result<tauri::ipc::Response, String> {
+    let path = selection.files().paths.get(index).cloned();
+    let path = path.ok_or_else(String::new)?;
+    crate::settings_work(move || custom::thumb(&path))
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+/// How many pages the file with this number adds.
+#[tauri::command]
+pub async fn custom_pages(
+    selection: tauri::State<'_, Selection>,
+    index: usize,
+) -> Result<usize, String> {
+    let path = selection.files().paths.get(index).cloned();
+    let path = path.ok_or_else(String::new)?;
+    crate::settings_work(move || custom::pages(&path)).await
+}
+
+/// The order that the page shows, and the selection that it belongs to.
+#[derive(Deserialize)]
+pub struct Order {
+    version: u32,
+    files: Vec<usize>,
+}
+
+impl Files {
+    /// The files for the job, or `None` when the order is out of date.
+    fn chosen(&self, choice: &Choice, order: Option<&Order>) -> Option<Vec<PathBuf>> {
+        if !choice.joins() {
+            return Some(self.paths.clone());
+        }
+        let order = order.filter(|order| order.version == self.version)?;
+        custom::arranged(&self.paths, &order.files)
+    }
+}
+
+/// `invalid` asks the user to correct a value, `changed` to look at the order
+/// again. Other errors are shown as text.
 #[tauri::command]
 pub async fn custom_start(
     window: tauri::WebviewWindow,
     selection: tauri::State<'_, Selection>,
     choice: Choice,
+    order: Option<Order>,
 ) -> Result<(), String> {
     if !choice.valid() {
         return Err("invalid".into());
     }
-    let paths = selection.files().paths.clone();
+    if choice.joins() {
+        // A file that arrived since the page last asked changes the order.
+        selection.refresh();
+    }
+    let paths = selection.files().chosen(&choice, order.as_ref());
+    let paths = paths.ok_or("changed")?;
     let done = tauri::async_runtime::spawn_blocking(move || custom::run(&paths, &choice));
     done.await
         .map_err(|e| e.to_string())?
@@ -204,6 +265,24 @@ pub fn custom_close(window: tauri::WebviewWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_job_that_joins_files_needs_the_order_of_this_selection() {
+        let files = Files {
+            paths: ["a.pdf", "b.pdf"].map(PathBuf::from).to_vec(),
+            version: 3,
+            ..Default::default()
+        };
+        let order = |version| Order {
+            version,
+            files: vec![1, 0],
+        };
+        let chosen = files.chosen(&Choice::MergePdf, Some(&order(3)));
+        assert_eq!(chosen.unwrap(), ["b.pdf", "a.pdf"].map(PathBuf::from));
+        assert!(files.chosen(&Choice::MergePdf, Some(&order(2))).is_none());
+        assert!(files.chosen(&Choice::MergePdf, None).is_none());
+        assert!(files.chosen(&Choice::CompressPdf, None).is_some());
+    }
 
     #[test]
     fn files_of_one_click_join_and_a_later_click_replaces_them() {

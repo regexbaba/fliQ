@@ -50,6 +50,56 @@ fn help_and_version_succeed() {
     );
 }
 
+/// WinGet starts every installed program without arguments and takes any other
+/// exit code for a broken installation.
+#[test]
+fn a_bare_start_shows_the_help_and_succeeds() {
+    for exe in [env!("CARGO_BIN_EXE_fliq"), env!("CARGO_BIN_EXE_fliqw")] {
+        let bare = Command::new(exe).output().unwrap();
+        assert!(bare.status.success(), "{exe}: {bare:?}");
+    }
+    let bare = Command::new(env!("CARGO_BIN_EXE_fliq")).output().unwrap();
+    assert!(String::from_utf8(bare.stdout).unwrap().contains("convert"));
+    // A wrong command still fails.
+    let wrong = Command::new(env!("CARGO_BIN_EXE_fliq"))
+        .arg("no-such-command")
+        .output()
+        .unwrap();
+    assert_eq!(wrong.status.code(), Some(2));
+}
+
+#[test]
+fn combined_pictures_follow_their_names_or_the_given_order() {
+    let dir = tempfile::tempdir().unwrap();
+    // The width tells the pages apart.
+    let files = [("page 10.png", 30), ("page 2.png", 20), ("page 1.png", 10)].map(|(name, w)| {
+        let path = dir.path().join(name);
+        image::RgbImage::new(w, 8).save(&path).unwrap();
+        path
+    });
+    for (flags, output, expected) in [
+        (&[][..], "page 1-combined.pdf", [10, 20, 30]),
+        (&["--keep-order"], "page 10-combined.pdf", [30, 20, 10]),
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_fliq"))
+            .env("APPDATA", dir.path())
+            .env("FLIQ_TEST_SESSION", "cli-combine")
+            .arg("combine-pdf")
+            .args(flags)
+            .args(&files)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let pdf = lopdf::Document::load(dir.path().join(output)).unwrap();
+        let widths: Vec<_> = pdf
+            .get_pages()
+            .values()
+            .map(|page| pdf.get_page_images(*page).unwrap()[0].width)
+            .collect();
+        assert_eq!(widths, expected);
+    }
+}
+
 #[test]
 fn both_front_ends_skip_without_writing() {
     let dir = tempfile::tempdir().unwrap();

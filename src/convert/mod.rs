@@ -10,6 +10,7 @@ pub(crate) mod jpeg_end;
 pub(crate) mod scale;
 pub mod size;
 mod strip;
+pub(crate) mod strips;
 pub(crate) mod tiff;
 mod webp;
 
@@ -176,6 +177,7 @@ impl Operation {
     pub(crate) fn options(self, config: &Config) -> ImageOptions {
         ImageOptions {
             profile: config.active_profile.clone(),
+            jpeg_background: exact::parse_color(&config.jpeg_background).unwrap_or([255; 3]),
             jpeg_quality: if self == Self::Action(Action::Compress) {
                 config.compress_jpeg_quality
             } else {

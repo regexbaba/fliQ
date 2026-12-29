@@ -29,6 +29,8 @@ pub struct ImageOptions {
     pub pdf_pages: String,
     pub target_kb: u32,
     pub jpeg_quality: u8,
+    #[serde(skip_serializing_if = "is_white")]
+    pub jpeg_background: [u8; 3],
     pub webp_quality: u8,
     pub webp_lossless: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -41,6 +43,9 @@ pub struct ImageOptions {
     pub limit_kb: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub password: Option<crate::secret::Secret>,
+    /// Join the files as they were arranged instead of sorting them by name.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keep_order: bool,
     /// Chosen for this job alone, so running it again keeps these options
     /// instead of the ones in Settings.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -59,12 +64,14 @@ impl Default for ImageOptions {
             pdf_pages: "1".into(),
             target_kb: 1000,
             jpeg_quality: 90,
+            jpeg_background: [255; 3],
             webp_quality: 85,
             webp_lossless: false,
             aspect: None,
             sizing: None,
             limit_kb: None,
             password: None,
+            keep_order: false,
             custom: false,
         }
     }
@@ -301,10 +308,22 @@ fn turn_in_place<P: image::Pixel + 'static>(
     result
 }
 
+fn is_white(color: &[u8; 3]) -> bool {
+    *color == [255; 3]
+}
+
 pub(crate) fn on_white(pixel: &Rgba<u8>) -> [u8; 3] {
     let [r, g, b, a] = pixel.0;
     let a = u16::from(a);
     [r, g, b].map(|c| ((u16::from(c) * a + 255 * (255 - a) + 127) / 255) as u8)
+}
+
+fn blend(pixel: &Rgba<u8>, background: [u8; 3]) -> [u8; 3] {
+    let a = u16::from(pixel[3]);
+    std::array::from_fn(|i| {
+        let c = u16::from(pixel[i]);
+        ((c * a + u16::from(background[i]) * (255 - a) + 127) / 255) as u8
+    })
 }
 
 pub(super) fn encode_webp(image: DynamicImage, lossless: bool, quality: u8) -> Result<Vec<u8>> {
@@ -315,10 +334,7 @@ pub(super) fn encode_webp(image: DynamicImage, lossless: bool, quality: u8) -> R
     if lossless {
         return super::webp::encode_lossless(&image, quality);
     }
-    let picture = super::webp::Picture::import(&image)?;
-    // libwebp has its own copy now. Free ours before it allocates more.
-    drop(image);
-    picture.encode(quality)
+    super::webp::Picture::consume(image)?.encode(quality)
 }
 
 /// Screenshots, logos and charts repeat the pixel to the left most of the time.
@@ -354,11 +370,19 @@ fn encode_smaller_webp(image: DynamicImage, quality: u8) -> Result<Vec<u8>> {
         rgb @ DynamicImage::ImageRgb8(_) => rgb,
         other => DynamicImage::ImageRgba8(other.into_rgba8()),
     };
-    if u64::from(image.width()) * u64::from(image.height()) > 9_000_000 || !is_drawing(&image) {
+    if !try_lossless(&image) {
         return encode_webp(image, false, quality);
     }
-    let lossy = super::webp::Picture::import(&image)?.encode(quality)?;
-    let exact = super::webp::encode_lossless(&image, 75)?;
+    smaller_drawing(&image, quality)
+}
+
+pub(super) fn try_lossless(image: &DynamicImage) -> bool {
+    u64::from(image.width()) * u64::from(image.height()) <= 9_000_000 && is_drawing(image)
+}
+
+pub(super) fn smaller_drawing(image: &DynamicImage, quality: u8) -> Result<Vec<u8>> {
+    let lossy = super::webp::Picture::import(image)?.encode(quality)?;
+    let exact = super::webp::encode_lossless(image, 75)?;
     Ok(if exact.len() <= lossy.len() {
         exact
     } else {
@@ -366,15 +390,27 @@ fn encode_smaller_webp(image: DynamicImage, quality: u8) -> Result<Vec<u8>> {
     })
 }
 
+pub(super) fn flatten(pixels: RgbaImage, background: [u8; 3]) -> RgbImage {
+    if is_white(&background) {
+        flatten_on_white(pixels)
+    } else {
+        flatten_with(pixels, |pixel| blend(pixel, background))
+    }
+}
+
+fn flatten_on_white(pixels: RgbaImage) -> RgbImage {
+    flatten_with(pixels, on_white)
+}
+
 // Each output pixel ends before the next unread RGBA pixel. Retain the
 // allocation so a large render does not need a second full RGB buffer.
-fn flatten_on_white(pixels: RgbaImage) -> RgbImage {
+fn flatten_with(pixels: RgbaImage, blend: impl Fn(&Rgba<u8>) -> [u8; 3]) -> RgbImage {
     let (w, h) = pixels.dimensions();
     let mut bytes = pixels.into_raw();
     let count = w as usize * h as usize;
     for i in 0..count {
         let offset = i * 4;
-        let rgb = on_white(&Rgba([
+        let rgb = blend(&Rgba([
             bytes[offset],
             bytes[offset + 1],
             bytes[offset + 2],
@@ -426,6 +462,56 @@ fn write_bmp24(rgb: RgbImage, writer: &mut impl Write) -> Result<()> {
     Ok(())
 }
 
+/// Whether the pixels are stored as they are in a PNG file.
+fn is_plain(image: &DynamicImage) -> bool {
+    use DynamicImage::*;
+    image.width() > 0
+        && image.height() > 0
+        && matches!(
+            image,
+            ImageLuma8(_) | ImageLumaA8(_) | ImageRgb8(_) | ImageRgba8(_)
+        )
+}
+
+/// The same picture as from `PngEncoder`, which would keep the whole compressed
+/// file in memory. This one goes to the disk as it grows.
+fn write_png(image: &DynamicImage, profile: Option<&[u8]>, file: &mut File) -> Result<()> {
+    const CHUNK: usize = 1024 * 1024;
+    let color = match image.color() {
+        image::ColorType::L8 => png::ColorType::Grayscale,
+        image::ColorType::La8 => png::ColorType::GrayscaleAlpha,
+        image::ColorType::Rgb8 => png::ColorType::Rgb,
+        _ => png::ColorType::Rgba,
+    };
+    let start = file.stream_position()?;
+    let write = |file: &mut File, compression, filter| -> Result<u64> {
+        let mut info = png::Info::with_size(image.width(), image.height());
+        info.icc_profile = profile.map(Into::into);
+        let mut encoder = png::Encoder::with_info(&mut *file, info).map_err(animated::png_error)?;
+        encoder.set_color(color);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(compression);
+        encoder.set_filter(filter);
+        let mut writer = encoder.write_header().map_err(animated::png_error)?;
+        let mut rows = writer
+            .stream_writer_with_size(CHUNK)
+            .map_err(animated::png_error)?;
+        rows.write_all(image.as_bytes())?;
+        rows.finish().map_err(animated::png_error)?;
+        writer.finish().map_err(animated::png_error)?;
+        Ok(file.stream_position()? - start)
+    };
+    let size = write(file, png::Compression::Fast, png::Filter::Adaptive)?;
+    let plain = image.as_bytes().len() as u64 + u64::from(image.height());
+    // Noise does not get smaller, and is quicker to open uncompressed.
+    if size > plain + plain / 1000 + 4096 + profile.map_or(0, <[u8]>::len) as u64 {
+        file.seek(std::io::SeekFrom::Start(start))?;
+        file.set_len(start)?;
+        write(file, png::Compression::NoCompression, png::Filter::NoFilter)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn encode(
     mut image: DynamicImage,
     profile: Option<&[u8]>,
@@ -442,7 +528,7 @@ pub(crate) fn encode(
     match to {
         Format::Jpeg => {
             let rgb = if image.color().has_alpha() {
-                flatten_on_white(image.into_rgba8())
+                flatten(image.into_rgba8(), opts.jpeg_background)
             } else {
                 image.into_rgb8()
             };
@@ -461,6 +547,7 @@ pub(crate) fn encode(
             writer.write_all(&icc::webp(bytes, profile)?)?;
         }
         Format::Ico => write_icon(image, &mut writer)?,
+        Format::Png if is_plain(&image) => write_png(&image, profile, writer.get_mut())?,
         Format::Png => {
             image.write_with_encoder(icc::tagged(PngEncoder::new(&mut writer), profile)?)?
         }
@@ -564,6 +651,53 @@ mod tests {
     }
 
     #[test]
+    fn png_keeps_pixels_and_profile_and_does_not_grow_noise() {
+        let profile = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+        let mut seed = 1_u32;
+        let noise = RgbImage::from_fn(900, 500, |_, _| {
+            image::Rgb([0; 3].map(|_: u8| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                (seed >> 8) as u8
+            }))
+        });
+        let flat = RgbaImage::from_fn(1200, 900, |x, y| Rgba([x as u8, 7, 90, (y / 9) as u8]));
+        let flat = DynamicImage::ImageRgba8(flat);
+        for image in [
+            DynamicImage::ImageLuma8(flat.to_luma8()),
+            DynamicImage::ImageLumaA8(flat.to_luma_alpha8()),
+            DynamicImage::ImageRgb8(noise.clone()),
+            DynamicImage::ImageRgb8(flat.to_rgb8()),
+            DynamicImage::ImageRgb16(flat.to_rgb16()),
+            flat,
+        ] {
+            for profile in [None, Some(profile.as_slice())] {
+                let mut reference = Vec::new();
+                let encoder = icc::tagged(PngEncoder::new(&mut reference), profile).unwrap();
+                image.write_with_encoder(encoder).unwrap();
+                let mut file = tempfile::NamedTempFile::new().unwrap();
+                let options = ImageOptions::default();
+                encode(
+                    image.clone(),
+                    profile,
+                    Format::Png,
+                    &options,
+                    file.as_file_mut(),
+                )
+                .unwrap();
+                let size = file.as_file().metadata().unwrap().len();
+                assert!(size <= reference.len() as u64 + 4096, "{:?}", image.color());
+                let read = ImageReader::open(file.path()).unwrap();
+                let ((pixels, kept), _) =
+                    decode_oriented(read.with_guessed_format().unwrap()).unwrap();
+                assert!(pixels == image);
+                assert_eq!(kept.as_deref(), profile);
+            }
+        }
+    }
+
+    #[test]
     fn quarter_turn_reuses_pixels_and_matches_exif() {
         use Orientation::*;
         for o in [Rotate90, Rotate270, Rotate90FlipH, Rotate270FlipH] {
@@ -636,6 +770,35 @@ mod tests {
         let actual = flatten_on_white(rgba);
         assert_eq!(actual.as_ptr(), ptr);
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn journal_options_and_jpeg_background() {
+        let opts: ImageOptions = serde_json::from_str(r#"{"jpeg_quality":81}"#).unwrap();
+        assert_eq!(opts.jpeg_background, [255; 3]);
+        assert!(serde_json::to_value(&opts)
+            .unwrap()
+            .get("jpeg_background")
+            .is_none());
+        let rgba = RgbaImage::from_fn(256, 1, |x, _| Rgba([0, 127, 255, x as u8]));
+        let rgb = flatten(rgba.clone(), [200, 127, 55]);
+        assert_eq!(rgb.get_pixel(0, 0).0, [200, 127, 55]);
+        assert_eq!(rgb.get_pixel(128, 0).0, [100, 127, 155]);
+        let mut expected = Vec::new();
+        JpegEncoder::new_with_quality(&mut expected, 81)
+            .encode_image(&flatten_on_white(rgba.clone()))
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("white.jpg");
+        encode(
+            rgba.into(),
+            None,
+            Format::Jpeg,
+            &opts,
+            &mut File::create(&path).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), expected);
     }
 
     #[test]

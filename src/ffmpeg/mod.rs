@@ -300,6 +300,14 @@ const CUDA_DECODE: [&str; 7] = [
     "4",
 ];
 
+// Frames that NVDEC would hand to NVENC exactly as the software decoder does.
+fn decodes_on_gpu(pack: &manager::Pack, input: &Path, info: &plan::Probe) -> bool {
+    info.gpu_decodable
+        && info.pixels >= plan::MIN_GPU_DECODE_PIXELS
+        && has_nvidia_decoder()
+        && starts_at_first_pixel(pack, input, info.video_codec.as_deref())
+}
+
 // Installed with the NVIDIA driver. Skip an attempt that cannot succeed.
 fn has_nvidia_decoder() -> bool {
     std::env::var_os("SystemRoot")
@@ -375,10 +383,7 @@ pub(crate) fn convert(
     let absolute = std::path::absolute(input)?;
     let info = probe_input(pack, &absolute)?;
     let mut plans = plan::plans(&info, to, encoders(pack)?)?;
-    if plans.iter().any(|p| p.decode == Decode::Cuda)
-        && !(has_nvidia_decoder()
-            && starts_at_first_pixel(pack, &absolute, info.video_codec.as_deref()))
-    {
+    if plans.iter().any(|p| p.decode == Decode::Cuda) && !decodes_on_gpu(pack, &absolute, &info) {
         plans.retain(|p| p.decode != Decode::Cuda);
     }
     let mut progress = MediaProgress::new(

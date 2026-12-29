@@ -20,7 +20,7 @@ How every feature works in detail, and what each setting does. For an overview a
 
 ## Explorer menu
 
-**Windows 11 development builds** can show fliQ directly in the modern context menu with a signed identity package. See [Windows 11 shell setup and signing](windows-11-shell.md). The beta installer and the portable registration command use the classic menu.
+**Windows 11 development builds** can show fliQ directly in the modern context menu with a signed identity package. See [Windows 11 shell setup and signing](windows-11-shell.md). The installer and the portable registration command use the classic menu.
 
 Keep the converter and worker together. Run `fliq register` to enable the menu for the current user.
 Right-click a supported file and choose **fliQ**. For the classic fallback on Windows 11, first choose **Show more options**.
@@ -41,7 +41,7 @@ The worker stores up to 20 recent batches in `%LOCALAPPDATA%\fliQ\activity\histo
 
 ### Queue behavior
 
-Explorer may start one process per selected file. One per-user worker accepts requests over a local named pipe. Single files wait up to 300 ms for others. A request that already holds several files starts at once. For **Combine into PDF** and **Merge PDF**, classic Explorer sends individual files. The worker groups them by folder and action until one second passes without a new file. Separate selections made within that second may be combined. A selection supplied in one multi-file request stays separate. The worker skips duplicate file and target pairs for ordinary conversions and works on as many files at once as there are logical processors. New requests can queue during conversion. The worker exits after three idle seconds.
+Explorer may start one process per selected file. One per-user worker accepts requests over a local named pipe. Single files wait up to 300 ms for others. A request that already holds several files starts at once. For **Combine into PDF** and **Merge PDFs**, classic Explorer sends individual files. The worker groups them by folder and action until one second passes without a new file. Separate selections made within that second may be combined. A selection supplied in one multi-file request stays separate. The worker skips duplicate file and target pairs for ordinary conversions and works on as many files at once as there are logical processors. New requests can queue during conversion. The worker exits after three idle seconds.
 
 Each batch has one summary notification. Batches larger than 20 also show progress.
 **Open folder** selects the first successful output in Explorer. The installer and developer installation provide the `fliQ.fliQ` Start menu shortcut for notifications. If you use an older portable registration, run `.\fliq.exe register` again to add the per-user `fliq-open:` handler. Without a registered application identity, Windows may not show notifications.
@@ -50,7 +50,14 @@ To support clicks after the worker exits, fliQ stores the first output path unde
 
 ## Custom window and picture formats
 
-Choose **Custom…** in the Explorer menu for JPEG, PNG, WebP, HEIC, AVIF, video and PDF files to set the options of one job. The window offers what all selected files have in common: a picture format, a size, a file size limit with ready values for WhatsApp, Discord and mail, PDF pages, PDF passwords or text extraction. Saved settings stay as they are.
+Choose **Custom…** in the Explorer menu for JPEG, PNG, WebP, HEIC, AVIF, BMP, TIFF, video and PDF files to set the options of one job. The window offers what all selected files have in common: a picture format, a size, a file size limit with ready values for WhatsApp, Discord and mail, PDF pages, PDF passwords, text extraction or the order of the files in one PDF. Saved settings stay as they are.
+
+**Combine** appears when you select at least two pictures or two PDFs. It lists the files in the order of the finished PDF, with a small picture and the number of pages of each:
+
+- The list starts sorted by name, with numbers in order, just like **Combine into PDF** and **Merge PDFs** in the menu. Those two still start at once.
+- Drag a row, or use its arrows. With the keyboard, the arrow keys, Home and End move the row whose button has the focus.
+- **Reverse** turns the order around, and **Sort by name** brings back the first order.
+- The PDF takes its name from the first file in the list. A PDF shows its first page if PDFium is installed. Opening the window never downloads it.
 
 **Resize…** opens the same window at the size of the picture:
 
@@ -98,7 +105,7 @@ Built-in raster image formats are PNG, JPEG (jpg or jpeg), WebP, GIF, BMP, TIFF 
 The CLI checks file signatures first and warns when it falls back to the extension.
 It skips matching formats and keeps originals. Outputs go beside each input, with suffixes from (1) through (999) when needed.
 
-JPEG uses quality 90 and a white background. WebP uses lossy quality 85 by default.
+JPEG uses quality 90 and a white background by default. Choose **Settings → Conversion → JPEG background** for transparent areas, or run `fliq convert logo.png --to jpg --background "#203040"` once. Other targets ignore this option. PDF pages stay white. WebP uses lossy quality 85 by default.
 ICO files include 16, 32, 48 and 256 pixel frames with transparent padding. The largest frame uses PNG compression.
 
 Converting between GIF, WebP and PNG keeps an animation with its timing, repeat count and transparency. GIF allows 256 colours per frame, so detailed frames lose some colour.
@@ -116,7 +123,7 @@ Messages follow the language setting. The log and `--help` stay in English. Text
 
 ## Image profiles
 
-Select one or more JPEG, HEIC or static PNG or WebP files in Windows Explorer and choose a profile under fliQ. Each profile applies orientation, fits the image without cropping or enlarging, and writes a new copy without the original metadata. Only the colour profile stays, so that colours look the same. JPEG uses a white background for transparency. Existing files are preserved.
+Select one or more JPEG, HEIC or static PNG or WebP files in Windows Explorer and choose a profile under fliQ. Each profile applies orientation, fits the image without cropping or enlarging, and writes a new copy without the original metadata. Only the colour profile stays, so that colours look the same. JPEG uses the background colour from Settings. Existing files are preserved.
 
 | Profile | Output | Maximum dimensions | Quality |
 | --- | --- | --- | --- |
@@ -124,7 +131,7 @@ Select one or more JPEG, HEIC or static PNG or WebP files in Windows Explorer an
 | Email | JPEG | 1280 × 1280 px | 75 |
 | Social media | JPEG | 1080 × 1350 px | 85 |
 
-In **Settings → Conversion → Image profiles**, add up to four custom profiles. Choose a name, output format, maximum width and height, and quality. PNG is lossless. **Save** also refreshes the classic Explorer menu if this copy registered it. The modern Explorer menu reads saved profiles when opened.
+In **Settings → Conversion → Image profiles**, add up to four custom profiles. Choose a name, output format, maximum width and height, and quality. Leave **Limit (KB)** blank for no limit. For example, enter `500` for at most 500,000 bytes. fliQ tries the chosen quality first, then lowers quality and finally reduces dimensions. PNG only changes dimensions. If the picture still cannot fit, raise the limit. **Save** also refreshes the classic Explorer menu if this copy registered it. The modern Explorer menu reads saved profiles when opened.
 
 The CLI also supports profiles. Use the saved ID from the corresponding `[[profiles]]` entry in `config.toml` for a custom profile. Each output name includes the profile, for example `photo-web.webp`. A custom profile adds its name, so **Blog cover** creates `photo-Blog-cover.webp`. Spaces and most punctuation become hyphens.
 
@@ -188,7 +195,7 @@ For Explorer jobs with notifications enabled, choose **Cancel** on the progress 
 - **Markdown** uses [Pandoc](https://pandoc.org/installing.html) with Lua support for HTML, DOCX and PDF. PDF export also needs a PDF engine such as Typst. fliQ uses Pandoc's sandbox and replaces image references with their descriptions before export. Raw markup and YAML metadata are disabled to prevent documents from supplying renderer instructions.
 - **Office documents** use [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/) in headless mode for DOCX, ODT, PPTX and XLSX to PDF. Each conversion uses a separate profile.
 - Install external tools separately. If a tool is missing, fliQ provides its download link. External conversions run in a private temporary directory with a 120-second timeout. fliQ publishes the completed file beside the original. To exercise both tools with long paths and real files, put Pandoc on PATH, install a PDF engine and LibreOffice, then run `cargo test -p fliq --test external_documents -- --ignored`.
-- **PDF tools** use the same PDFium runtime as rendering. Merge at least two PDFs in CLI argument order or by file name from Explorer. Split writes one file per page under `<stem>-split`. Extract copies pages in the requested order, including repeats. Enter a comma-separated selection such as `3,1-2` in Settings or pass `--pages`. Page numbering starts at 1. The default selection is the first page. The output limit is 65,535 pages. These tools copy PDF pages without rasterizing them. Document-level bookmarks, signatures and interactive forms may not carry over. Check the output before sharing.
+- **PDF tools** use the same PDFium runtime as rendering. Merge at least two PDFs in CLI argument order, by file name from Explorer, or in your own order with **Custom… → Combine**. Split writes one file per page under `<stem>-split`. Extract copies pages in the requested order, including repeats. Enter a comma-separated selection such as `3,1-2` in Settings or pass `--pages`. Page numbering starts at 1. The default selection is the first page. The output limit is 65,535 pages. These tools copy PDF pages without rasterizing them. Document-level bookmarks, signatures and interactive forms may not carry over. Check the output before sharing.
 - **PDF to images**: Converting `pdf` to PNG or JPEG renders pages into a `<stem>-pages\` folder beside the source using an on-demand ~4 MB hash-verified [PDFium](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8206) build cached in `%LOCALAPPDATA%\fliQ\pdfium`. For a local end-to-end test after installing the pack, run `cargo test --test documents -- --include-ignored`.
 - **Spreadsheets**: `csv` ↔ `xlsx` and `xlsx` → `json` conversions are built in. They operate on the first worksheet, preserve leading zeros in text values and avoid formula injection in both directions. Text that a spreadsheet program would run as a formula gets a leading apostrophe in the CSV. CSV files may use commas, semicolons or tabs. In files with semicolons, `12,50` is a number and `1.250` stays text because it is ambiguous. UTF-8, UTF-16 and, on Windows, the regional encoding are read. CSV output follows the decimal symbol of Windows: `;` and `12,5` where it is a comma, otherwise `,` and `12.5`.
 - **Multipage TIFF**: Conversion to PDF keeps every page. Other image formats write one picture per page into a `<stem>-pages\` folder. Previews and masks stored in the file are left out.
@@ -198,7 +205,7 @@ For Explorer jobs with notifications enabled, choose **Cancel** on the progress 
 - **Compress PDF** repacks the contents, stores photos as JPEG and lowers those finer than 180 DPI to that resolution. Text and drawings stay sharp. A copy is kept only if it saves space. Signed and password protected PDFs are left alone.
 - **PDF passwords**: `lock-pdf` protects a copy with AES-256. `unlock-pdf` saves a copy without a password that you know; it cannot find a forgotten one. Without `--password`, the command asks for it, which keeps the password out of the command history.
 - **Extract text** saves the text of a PDF or a picture as a `.txt` file. Scanned pages and pictures are read by the text recogniser of Windows, on this computer, in the languages installed there. This action needs Windows.
-- **Combine into PDF**: Multi-select images in Explorer and choose **Combine into PDF** (or run `fliq combine-pdf ...`) to write one PDF with one page per image, sorted by filename. For a single image, choose **Convert to PDF**. The result of combining is named after the first image, such as `page1-combined.pdf`. JPEG photos keep their original data and quality. Location and other metadata are left out. Pages fit A4 unless an image states a print resolution. Numbers in names count by value, so `page 2` comes before `page 10`. Pages are written incrementally to a temporary file. The finished PDF appears only after every image succeeds.
+- **Combine into PDF**: Multi-select images in Explorer and choose **Combine into PDF** (or run `fliq combine-pdf ...`) to write one PDF with one page per image, sorted by filename. `--keep-order` uses the files as you list them, and **Custom… → Combine** lets you arrange them. For a single image, choose **Convert to PDF**. The result of combining is named after the first image, such as `page1-combined.pdf`. JPEG photos keep their original data and quality. Location and other metadata are left out. Pages fit A4 unless an image states a print resolution. Numbers in names count by value, so `page 2` comes before `page 10`. Pages are written incrementally to a temporary file. The finished PDF appears only after every image succeeds.
 
 ```powershell
 .\fliq.exe convert notes.md --to html
@@ -208,6 +215,7 @@ For Explorer jobs with notifications enabled, choose **Cancel** on the progress 
 .\fliq.exe convert logo.svg --to png
 .\fliq.exe convert photo.heic --to jpg
 .\fliq.exe combine-pdf page1.jpg page2.png diagram.svg
+.\fliq.exe combine-pdf --keep-order cover.png page2.jpg page1.jpg
 .\fliq.exe merge-pdf cover.pdf report.pdf
 .\fliq.exe split-pdf manual.pdf
 .\fliq.exe extract-pages --pages "1,3-5" manual.pdf
@@ -219,7 +227,7 @@ For Explorer jobs with notifications enabled, choose **Cancel** on the progress 
 
 ## Settings app, adaptive ordering and languages
 
-- **Windows beta**. After setup, open **fliQ** from Start. The developer shortcut is **fliQ (dev)**. In the portable ZIP, keep all three executables together and open `fliq-settings.exe`. The settings window needs the Microsoft Edge WebView2 Runtime. Close it before upgrading.
+- **Windows**. After setup, open **fliQ** from Start. The developer shortcut is **fliQ (dev)**. In the portable ZIP, keep all three executables together and open `fliq-settings.exe`. The settings window needs the Microsoft Edge WebView2 Runtime. Close it before upgrading.
 - **Settings desktop UI (`fliq-settings`)**. Drag a target by its grip, use the arrow buttons or press Alt+Up/Down on a focused row. Switching between English and Turkish previews the language. New installations use the dark theme and start in Turkish when Windows is in Turkish, otherwise in English. **Theme** also offers light and the Windows setting. **Reset usage history** clears counts immediately and keeps pending edits. **Save** writes the draft to `config.toml` and refreshes the file manager menus when a change affects them. **Install or repair the menu** registers this copy again.
 - **Optional tools (Windows)**. Open **Tools and updates** to check FFmpeg and PDFium or see their installation folders. **Already on this computer** means that no download is needed. PDFium counts only when it is the same file that fliQ would download. **Install** downloads a missing tool from the pinned source and shows the progress. Use **Check again** to verify the local files against the built-in SHA-256 hashes. If verification fails, check folder permissions and move the affected folder aside while conversions are idle, then check again. These actions leave unsaved settings intact.
 - Keep the settings executable next to `fliqw.exe` on Windows or `fliq` on Linux and macOS. For AppImage installations, keep the original image at the registered path. Re-register after moving it.
@@ -235,6 +243,7 @@ The first operation creates `%APPDATA%\fliQ\config.toml` (or the platform config
 
 ```toml
 jpeg_quality = 90
+jpeg_background = "#ffffff"
 webp_quality = 85
 webp_lossless = false
 compress_jpeg_quality = 82
@@ -264,7 +273,7 @@ The conversion worker targets 600 MB (600,000,000 bytes) per process tree. Still
 
 On Windows, fliQ normally requests one decoder thread. NVIDIA H.264 conversions above 2.1 and up to 8.4 megapixels use the P2 preset with no B-frames and up to two decoder threads for most sources. MPEG-4 Part 2 inputs on this path can use up to five decoder threads, subject to available CPU, RAM and the configured thread limit. Eco mode requests one. This does not change filter or encoder thread limits. This overlaps decoding and encoding without increasing the four-surface queue. To offset the size increase from disabling B-frames, these conversions use a constant quality target of 24 instead of 23. This is a small lossy quality tradeoff. File size depends on the footage. Stream copy and video compression retain their own settings.
 
-When converting H.264, HEVC, VP9 or AV1 video to H.264, fliQ first tries to decode and encode on the NVIDIA GPU without copying frames through system memory. This applies to progressive 8-bit 4:2:0 video with at least as many pixels as 1280×720, at most 4096 pixels per side, even dimensions and no rotation or cropping metadata. Encoder settings and file contents stay the same as with software decoding. Damaged video can look different where frames are repaired. If the GPU cannot decode the input, fliQ tries the software decoder and the other encoders as before.
+When converting H.264, HEVC, VP9 or AV1 video to H.264, or compressing it in Performance mode, fliQ first tries to decode and encode on the NVIDIA GPU without copying frames through system memory. This applies to progressive 8-bit 4:2:0 video with at least as many pixels as 1280×720, at most 4096 pixels per side, even dimensions and no rotation or cropping metadata. Encoder settings and file contents stay the same as with software decoding. Compressing five test videos from 720p to 4K this way on an RTX 4060 took 23 to 38% of the time with software decoding, and the files had the same size and quality. Changing the picture format of a video still decodes in software. Damaged video can look different where frames are repaired. If the GPU cannot decode the input, fliQ tries the software decoder and the other encoders as before.
 
 fliQ checks its own working set plus the active FFmpeg encoder approximately every 10 ms. At 520 MB it stops that attempt and tries the next compatible encoder when available. If all compatible encoders fail, fliQ reports any memory stop even when a later encoder is unavailable. Failed attempts leave no partial output. For large frames, NVIDIA encoding uploads YUV frames to CUDA and reduces queued frames. This can increase file size and use GPU memory. Reduced buffering and serial execution can slow batches. The target is not an OS-enforced ceiling. Native allocations, brief spikes between samples, other helpers and in-process image or PDF processing can exceed it.
 
@@ -327,4 +336,4 @@ The Flatpak contains only the CLI. Install Flatpak, flatpak-builder, the Freedes
 
 For a local signed build, supply `-SigningThumbprint` and `-TimestampUrl` to `scripts/package.ps1`. Use the 40-character thumbprint of a production code-signing certificate with a private key in `Cert:\CurrentUser\My` and an HTTPS RFC 3161 timestamp service. The Windows SDK supplies SignTool. Pass `-SdkBin` to override its directory. Packaging signs and verifies the three executables and shell DLL before creating the ZIP. Inno Setup signs setup and the uninstaller. The final hashes cover the finished artifacts. The development MSIX certificate is ineligible.
 
-The GitHub release job requires signing for stable tags. For an exportable production certificate, configure repository secrets `FLIQ_SIGN_PFX_BASE64` and `FLIQ_SIGN_PFX_PASSWORD` and variables `FLIQ_SIGN_THUMBPRINT` and `FLIQ_TIMESTAMP_URL`. Keep private keys out of the repository and protect release tags. The hosted runner imports the certificate for the signing step. Partial configuration fails the job. A beta or preview with all four values absent can still be built unsigned. Hardware-backed keys can be used locally through the Windows certificate store.
+The GitHub release job signs when a certificate is configured and otherwise publishes unsigned files with a warning. For an exportable production certificate, configure repository secrets `FLIQ_SIGN_PFX_BASE64` and `FLIQ_SIGN_PFX_PASSWORD` and variables `FLIQ_SIGN_THUMBPRINT` and `FLIQ_TIMESTAMP_URL`. Keep private keys out of the repository and protect release tags. The hosted runner imports the certificate for the signing step. Partial configuration fails the job. With all four values absent, the files stay unsigned. Hardware-backed keys can be used locally through the Windows certificate store.

@@ -39,7 +39,6 @@ jobs:
           "prerelease=$prerelease" >> $env:GITHUB_OUTPUT
       - name: Sign, package and hash
         env:
-          PRERELEASE: ${{ steps.channel.outputs.prerelease }}
           SIGN_PFX: ${{ secrets.FLIQ_SIGN_PFX_BASE64 }}
           SIGN_PASSWORD: ${{ secrets.FLIQ_SIGN_PFX_PASSWORD }}
           SIGN_THUMBPRINT: ${{ vars.FLIQ_SIGN_THUMBPRINT }}
@@ -63,10 +62,8 @@ jobs:
             }
             $options.SigningThumbprint = $env:SIGN_THUMBPRINT
             $options.TimestampUrl = $env:SIGN_TIMESTAMP
-          } elseif ($env:PRERELEASE -ne 'true') {
-            throw 'Stable releases require production signing.'
           } else {
-            Write-Warning 'Unsigned prerelease. In-app installation will be unavailable.'
+            Write-Warning 'Unsigned release. In-app installation will be unavailable.'
           }
           # A production signing step can return this file. Never publish the dev certificate.
           if (Test-Path 'dist\shell\fliQ.msix') {

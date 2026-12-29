@@ -472,8 +472,25 @@ pub(super) fn get(windowed: bool) -> Result<&'static Pack> {
 
 // Keep the verified DLL open without write or delete sharing for the lifetime
 // of pdfium-render's process-wide dynamic bindings.
+static PDF: Mutex<Option<Pack>> = Mutex::new(None);
+
+/// PDFium if it is there already. Never asks for a download.
+pub(crate) fn pdfium_present() -> Result<PathBuf> {
+    let mut cached = PDF.lock().unwrap_or_else(PoisonError::into_inner);
+    if cached.is_none() {
+        let [_, component] = components()?;
+        let root = local_root()?.join(component.id);
+        *cached = verify(&root.join(&component.spec.sha256), &component.spec)
+            .ok()
+            .or_else(|| component.on_computer());
+    }
+    cached
+        .as_ref()
+        .map(|pack| pack.bin.join("pdfium.dll"))
+        .ok_or_else(|| FliqError::document(Code::PdfEngineLoad, "PDFium: not installed"))
+}
+
 pub(crate) fn pdfium_path(windowed: bool) -> Result<PathBuf> {
-    static PDF: Mutex<Option<Pack>> = Mutex::new(None);
     static REFUSAL: Mutex<Refusal> = Mutex::new(Refusal(None));
     let mut cached = PDF.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(pack) = cached.as_ref() {

@@ -22,10 +22,11 @@ fn main() -> io::Result<()> {
         resource
             .set_icon("assets/fliq.ico")
             .set("ProductName", "fliQ")
-            .set("FileDescription", "fliQ image converter")
+            .set("FileDescription", "fliQ file converter")
             .set("OriginalFilename", &format!("{binary}.exe"))
             .set("InternalName", binary)
             .set("CompanyName", "fliQ contributors")
+            .set("LegalCopyright", "Copyright (c) 2026 fliQ contributors")
             .set("FileVersion", env!("CARGO_PKG_VERSION"))
             .set("ProductVersion", env!("CARGO_PKG_VERSION"))
             .compile_for(binary)?;

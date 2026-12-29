@@ -174,6 +174,17 @@
         <section id="panel-text" class="custom-panel" role="tabpanel" aria-labelledby="tab-text" hidden>
           <p class="custom-note" data-text="text-hint"></p>
         </section>
+
+        <section id="panel-order" class="custom-panel" role="tabpanel" hidden>
+          <p id="order-hint" class="custom-note" data-text="order-hint"></p>
+          <div class="order-tools">
+            <p id="order-total" class="value-readout"></p>
+            <button type="button" class="btn btn-secondary btn-sm" id="order-name" data-text="order-name"></button>
+            <button type="button" class="btn btn-secondary btn-sm" id="order-reverse" data-text="order-reverse"></button>
+          </div>
+          <ol id="order" aria-describedby="order-hint"></ol>
+          <p id="order-said" class="sr-only" aria-live="polite"></p>
+        </section>
       </main>
     </div>
 

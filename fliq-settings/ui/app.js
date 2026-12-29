@@ -22,6 +22,10 @@
     "ui-title": "fliQ Settings",
     "ui-subtitle": "Your files stay on this computer.",
     "ui-section-quality": "Quality & size",
+    "ui-jpeg-background": "JPEG background",
+    "ui-jpeg-background-hint": "Fills transparent areas when saving as JPEG.",
+    "ui-profile-limit": "Limit (KB)",
+    "ui-profile-limit-error": "Enter a file size limit from 1 to 1000000 KB or leave it blank.",
     "ui-jpeg-quality": "JPEG quality",
     "ui-jpeg-quality-hint": "Used when converting other formats to JPEG.",
     "ui-webp-quality": "WebP quality",
@@ -217,6 +221,7 @@
   const state = {
     config: {
       jpeg_quality: 90,
+      jpeg_background: "#ffffff",
       webp_quality: 85,
       webp_lossless: false,
       resize: "1920x1080",
@@ -260,6 +265,9 @@
   const el = {
     navLinks: [...document.querySelectorAll(".app-nav .nav-link")],
     views: [...document.querySelectorAll(".view")],
+    jpegBackground: document.getElementById("jpeg-background"),
+    jpegBackgroundReset: document.getElementById("jpeg-background-reset"),
+    jpegBackgroundValue: document.getElementById("jpeg-background-value"),
     jpegQuality: document.getElementById("jpeg-quality"),
     jpegQualityValue: document.getElementById("jpeg-quality-value"),
     webpQuality: document.getElementById("webp-quality"),
@@ -478,6 +486,7 @@
     const targetKb = parseSizeKb(state.draftTargetKb);
     const videoKb = parseSizeKb(state.draftVideoKb);
     return JSON.stringify({
+      jpeg_background: state.config.jpeg_background,
       jpeg_quality: Number(state.config.jpeg_quality),
       webp_quality: Number(state.config.webp_quality),
       webp_lossless: Boolean(state.config.webp_lossless),
@@ -489,6 +498,7 @@
         format: String(p.format ?? "webp"),
         width: String(p.width ?? ""),
         height: String(p.height ?? ""),
+        limit_kb: String(p.limit_kb ?? ""),
         quality: p.format === "png" ? "100" : String(p.quality ?? "")
       })),
       video_target_kb: videoKb === null ? String(state.draftVideoKb ?? "").trim() : videoKb,
@@ -685,8 +695,13 @@
       if (!inRange(quality, 100)) {
         throw validationError(t("ui-profile-error"), "conversion", row?.querySelector('[name="quality"]'));
       }
+      const limit = p.limit_kb === "" || p.limit_kb == null ? undefined : Number(p.limit_kb);
+      const field = row?.querySelector('[name="limit_kb"]');
+      if (field?.validity.badInput || (limit !== undefined && !inRange(limit, 1000000))) {
+        throw validationError(t("ui-profile-limit-error"), "conversion", field);
+      }
       names.add(key);
-      return { ...p, name, width: Number(p.width), height: Number(p.height), quality };
+      return { ...p, name, width: Number(p.width), height: Number(p.height), quality, limit_kb: limit };
     });
     const videoKb = parseSizeKb(state.draftVideoKb);
     if (videoKb === null || videoKb < 1 || videoKb > 10000000) {
@@ -701,6 +716,7 @@
       throw validationError(t("ui-invalid-pages"), "conversion", el.pdfPages);
     }
     return {
+      jpeg_background: state.config.jpeg_background,
       jpeg_quality: clampInt(state.config.jpeg_quality, 1, 100, 90),
       webp_quality: clampInt(state.config.webp_quality, 0, 100, 85),
       webp_lossless: Boolean(state.config.webp_lossless),
@@ -737,6 +753,12 @@
     });
   }
 
+  function renderBackground() {
+    el.jpegBackground.value = state.config.jpeg_background;
+    el.jpegBackgroundValue.textContent = state.config.jpeg_background;
+    el.jpegBackgroundReset.disabled = state.config.jpeg_background === "#ffffff";
+  }
+
   function applyBackendState(payload, resetRowOrders = false) {
     if (!payload || typeof payload !== "object") return;
 
@@ -748,6 +770,7 @@
       state.config = {
         ...state.config,
         ...payload.config,
+        jpeg_background: payload.config.jpeg_background?.toLowerCase() ?? "#ffffff",
         performance_mode: normalizePerformanceMode(payload.config.performance_mode ?? state.config.performance_mode),
         theme: THEMES.has(payload.config.theme) ? payload.config.theme : "dark",
         profiles: payload.config.profiles || [],
@@ -789,6 +812,7 @@
   }
 
   function renderControls() {
+    renderBackground();
     el.jpegQuality.value = String(state.config.jpeg_quality);
     el.jpegQualityValue.textContent = String(state.config.jpeg_quality);
 
@@ -1193,7 +1217,7 @@
       quality.disabled = profile.format === "png";
       row.querySelectorAll("[data-i18n]").forEach((node) => { node.textContent = t(node.dataset.i18n); });
       row.querySelectorAll("input, select").forEach((field) => {
-        field.value = profile[field.name];
+        field.value = profile[field.name] ?? "";
         field.addEventListener("input", () => {
           profile[field.name] = field.value;
           quality.disabled = profile.format === "png";
@@ -1347,6 +1371,18 @@
     document.addEventListener("drop", (event) => {
       event.preventDefault();
       endDrag();
+    });
+
+    el.jpegBackgroundReset.addEventListener("click", () => {
+      state.config.jpeg_background = "#ffffff";
+      renderBackground();
+      updateDirtyUI();
+    });
+
+    el.jpegBackground.addEventListener("input", () => {
+      state.config.jpeg_background = el.jpegBackground.value;
+      renderBackground();
+      updateDirtyUI();
     });
 
     el.jpegQuality.addEventListener("input", () => {

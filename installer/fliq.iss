@@ -2,12 +2,19 @@
   #error AppVersion must be supplied by scripts/package.ps1
 #endif
 
+; The numeric version fields take no "-beta.9" suffix.
+#define Suffix Pos("-", AppVersion)
+#define NumericVersion Suffix ? Copy(AppVersion, 1, Suffix - 1) : AppVersion
+
 [Setup]
 AppId={{A079C09B-91A4-4792-A0D8-2923870D7490}
 AppName=fliQ
 AppVersion={#AppVersion}
 VersionInfoProductName=fliQ
 VersionInfoDescription=fliQ Setup
+VersionInfoCompany=fliQ contributors
+VersionInfoCopyright=Copyright (c) 2026 fliQ contributors
+VersionInfoVersion={#NumericVersion}
 VersionInfoProductTextVersion={#AppVersion}
 VersionInfoTextVersion={#AppVersion}
 #ifdef ProductionSigning

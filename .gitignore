@@ -7,3 +7,4 @@ Thumbs.db
 Desktop.ini
 .env
 /website/
+__pycache__/

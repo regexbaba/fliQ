@@ -16,7 +16,15 @@ pub(crate) struct Job {
     pub files: Vec<PathBuf>,
     pub to: Operation,
     pub opts: ImageOptions,
+    /// These are all the files, so nothing has to wait for more of them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub complete: bool,
 }
+
+/// Set for the worker by callers that send the whole selection in one request.
+/// An environment variable, because older workers would refuse an argument.
+#[cfg(windows)]
+pub(crate) const COMPLETE: &str = "FLIQ_SELECTION_COMPLETE";
 
 pub(crate) struct Task {
     pub group: Vec<PathBuf>,
@@ -27,19 +35,20 @@ pub(crate) struct Task {
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 enum Request {
-    Jpeg(u8),
+    Jpeg(u8, [u8; 3]),
     Webp(bool, u8),
     Compress(u8),
-    Profile(Option<crate::profiles::Profile>),
+    Profile(Option<crate::profiles::Profile>, [u8; 3]),
     Resize {
         size: crate::convert::size::Resize,
         sizing: Option<crate::convert::exact::Sizing>,
         limit_kb: Option<u32>,
+        jpeg_background: [u8; 3],
         jpeg_quality: u8,
         webp_quality: u8,
         webp_lossless: bool,
     },
-    FitSize(u32),
+    FitSize(u32, [u8; 3]),
     Pages(String),
     Video {
         quality: crate::config::VideoQuality,
@@ -49,6 +58,7 @@ enum Request {
     Aspect {
         aspect: Option<crate::convert::aspect::Aspect>,
         limit_kb: Option<u32>,
+        jpeg_background: [u8; 3],
     },
     Password(Operation, Option<crate::secret::Secret>),
     Other(Operation),
@@ -56,19 +66,29 @@ enum Request {
 
 fn request(to: Operation, opts: &ImageOptions) -> Request {
     match to {
-        Operation::Convert(Format::Jpeg) => Request::Jpeg(opts.jpeg_quality),
+        Operation::Convert(Format::Jpeg) => Request::Jpeg(opts.jpeg_quality, opts.jpeg_background),
         Operation::Convert(Format::Webp) => Request::Webp(opts.webp_lossless, opts.webp_quality),
         Operation::Action(Action::Compress) => Request::Compress(opts.jpeg_quality),
-        Operation::Action(Action::Profile) => Request::Profile(opts.profile.clone()),
+        Operation::Action(Action::Profile) => Request::Profile(
+            opts.profile.clone(),
+            if opts.profile.as_ref().is_some_and(|p| p.format == "jpg") {
+                opts.jpeg_background
+            } else {
+                [255; 3]
+            },
+        ),
         Operation::Action(Action::Resize) => Request::Resize {
             size: opts.resize,
             sizing: opts.sizing,
             limit_kb: opts.limit_kb,
+            jpeg_background: opts.jpeg_background,
             jpeg_quality: opts.jpeg_quality,
             webp_quality: opts.webp_quality,
             webp_lossless: opts.webp_lossless,
         },
-        Operation::Action(Action::FitSize) => Request::FitSize(opts.target_kb),
+        Operation::Action(Action::FitSize) => {
+            Request::FitSize(opts.target_kb, opts.jpeg_background)
+        }
         Operation::Action(Action::ExtractPages) => Request::Pages(opts.pdf_pages.clone()),
         Operation::Action(Action::CompressVideo) => Request::Video {
             quality: opts.video_quality,
@@ -83,6 +103,7 @@ fn request(to: Operation, opts: &ImageOptions) -> Request {
         Operation::Action(Action::Aspect) => Request::Aspect {
             aspect: opts.aspect,
             limit_kb: opts.limit_kb,
+            jpeg_background: opts.jpeg_background,
         },
         Operation::Action(Action::LockPdf | Action::UnlockPdf) => {
             Request::Password(to, opts.password.clone())
@@ -113,7 +134,7 @@ impl Queue {
             };
             // Classic Explorer launches one process per file. A multi-file
             // selection is complete and must never absorb later requests.
-            let single = job.files.len() == 1;
+            let single = job.files.len() == 1 && !job.opts.keep_order && !job.complete;
             if single {
                 if let Some((task, until)) = self.classic_pdf.iter_mut().find(|(task, until)| {
                     now < *until && task.to == job.to && task.file.parent() == first.parent()
@@ -139,7 +160,7 @@ impl Queue {
             }
             return;
         }
-        self.settle(job.files.len() == 1, now);
+        self.settle(job.files.len() == 1 && !job.complete, now);
         for file in job.files {
             if self
                 .known
@@ -238,6 +259,7 @@ mod tests {
             files: vec!["one.png".into()],
             to: Operation::Convert(to),
             opts: ImageOptions::default(),
+            complete: false,
         }
     }
 
@@ -279,6 +301,16 @@ mod tests {
             j.opts.target_kb = kb;
             q.push(j, D::ZERO);
         }
+        assert_eq!(q.start(D::from_secs(1)).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn jpeg_background_splits_jobs() {
+        let mut q = Queue::default();
+        q.push(job(Format::Jpeg), D::ZERO);
+        let mut dark = job(Format::Jpeg);
+        dark.opts.jpeg_background = [0; 3];
+        q.push(dark, D::ZERO);
         assert_eq!(q.start(D::from_secs(1)).unwrap().len(), 2);
     }
 
@@ -470,6 +502,7 @@ mod tests {
             files: files.iter().map(PathBuf::from).collect(),
             to: Operation::Action(Action::Combine),
             opts: ImageOptions::default(),
+            complete: false,
         };
         let mut q = Queue::default();
         q.push(combine(&["a/one.png"]), D::ZERO);
@@ -504,6 +537,33 @@ mod tests {
     }
 
     #[test]
+    fn a_complete_selection_of_one_file_starts_at_once() {
+        for to in [
+            Operation::Convert(Format::Png),
+            Operation::Action(Action::Combine),
+        ] {
+            let job = |complete| Job {
+                files: vec!["one.jpg".into()],
+                to,
+                opts: ImageOptions::default(),
+                complete,
+            };
+            let mut q = Queue::default();
+            q.push(job(true), D::from_millis(5));
+            assert_eq!(q.start(D::from_millis(5)).unwrap().len(), 1);
+            let mut q = Queue::default();
+            q.push(job(false), D::from_millis(5));
+            assert!(q.start(D::from_millis(5)).is_none());
+        }
+        // Workers of older versions refuse fields that they do not know.
+        let mut plain = job(Format::Png);
+        assert!(!serde_json::to_string(&plain).unwrap().contains("complete"));
+        plain.complete = true;
+        let sent = serde_json::to_string(&plain).unwrap();
+        assert!(serde_json::from_str::<Job>(&sent).unwrap().complete);
+    }
+
+    #[test]
     fn explicit_pdf_selections_and_different_actions_never_absorb_single_files() {
         let mut q = Queue::default();
         for (action, names) in [
@@ -516,6 +576,7 @@ mod tests {
                     files: names.into_iter().map(PathBuf::from).collect(),
                     to: Operation::Action(action),
                     opts: ImageOptions::default(),
+                    complete: false,
                 },
                 D::ZERO,
             );
@@ -534,6 +595,7 @@ mod tests {
                 files: vec![name.into()],
                 to: Operation::Action(action),
                 opts: ImageOptions::default(),
+                complete: false,
             };
             let mut q = Queue::default();
             q.push(pdf("a"), D::ZERO);

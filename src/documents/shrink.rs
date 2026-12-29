@@ -1,10 +1,12 @@
 //! Makes a PDF smaller without changing what its pages show.
 use super::password::{failed, plain, verify};
 use crate::{
-    error::Result, formats::Format, output::write_variant_with, resources::check_cancelled,
+    convert::strips, error::Result, formats::Format, output::write_variant_with,
+    resources::check_cancelled,
 };
 use image::{codecs::jpeg::JpegDecoder, DynamicImage, ImageDecoder};
 use lopdf::{content::Content, Dictionary, Document, Object, ObjectId, Stream};
+use rayon::prelude::*;
 use std::{
     collections::{HashMap, HashSet},
     io::Cursor,
@@ -226,7 +228,9 @@ fn replacement(
     enc.set_size(width as usize, height as usize);
     enc.set_quality(80.);
     let mut writer = enc.start_compress(Vec::new()).ok()?;
-    writer.write_scanlines(img.as_bytes()).ok()?;
+    for piece in strips::split(img.into_bytes(), width as usize * n) {
+        writer.write_scanlines(&piece).ok()?;
+    }
     let bytes = writer.finish().ok()?;
     (bytes.len() as u64 * 10 <= s.content.len() as u64 * 9).then_some((width, height, bytes))
 }
@@ -246,35 +250,65 @@ fn optimize(doc: &mut Document) -> Result<()> {
             }
         }
     }
-    for id in streams {
+    streams.retain(|id| !masks.contains(id));
+    let mut rest = streams.as_slice();
+    while !rest.is_empty() {
         check_cancelled()?;
-        if masks.contains(&id) {
-            continue;
-        }
-        let s = doc
-            .get_object(id)
-            .and_then(Object::as_stream)
-            .map_err(|_| failed())?;
-        let image = s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image");
-        let update = if image {
-            replacement(doc, s, sizes.get(&id))
-        } else {
-            None
-        };
-        let s = doc
-            .get_object_mut(id)
-            .and_then(Object::as_stream_mut)
-            .map_err(|_| failed())?;
-        if let Some((w, h, bytes)) = update {
-            s.dict.set("Width", w);
-            s.dict.set("Height", h);
-            s.dict.set("Filter", "DCTDecode");
-            s.set_content(bytes);
-        } else if !image && s.allows_compression && !s.dict.has(b"DecodeParms") {
-            s.compress().map_err(|_| failed())?;
+        let (now, later) = rest.split_at(together(doc, rest));
+        rest = later;
+        let read: &Document = doc;
+        let updates: Vec<_> = now
+            .par_iter()
+            .map(|id| {
+                let s = read.get_object(*id).and_then(Object::as_stream).ok()?;
+                is_image(s).then(|| replacement(doc, s, sizes.get(id)))?
+            })
+            .collect();
+        for (&id, update) in now.iter().zip(updates) {
+            check_cancelled()?;
+            let s = doc
+                .get_object_mut(id)
+                .and_then(Object::as_stream_mut)
+                .map_err(|_| failed())?;
+            let image = is_image(s);
+            if let Some((w, h, bytes)) = update {
+                s.dict.set("Width", w);
+                s.dict.set("Height", h);
+                s.dict.set("Filter", "DCTDecode");
+                s.set_content(bytes);
+            } else if !image && s.allows_compression && !s.dict.has(b"DecodeParms") {
+                s.compress().map_err(|_| failed())?;
+            }
         }
     }
     Ok(())
+}
+
+fn is_image(s: &Stream) -> bool {
+    s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image")
+}
+
+/// How many of the streams to work on at a time. Decoded pictures take the
+/// memory, so large ones are not held together.
+fn together(doc: &Document, streams: &[ObjectId]) -> usize {
+    const PIXELS: i64 = 16_000_000;
+    let pixels = |id: &ObjectId| {
+        let Ok(s) = doc.get_object(*id).and_then(Object::as_stream) else {
+            return 0;
+        };
+        let side = |key| s.dict.get(key).and_then(Object::as_i64).unwrap_or(0).max(0);
+        if is_image(s) {
+            side(b"Width").saturating_mul(side(b"Height"))
+        } else {
+            0
+        }
+    };
+    let mut total = 0i64;
+    let fitting = streams.iter().take_while(|id| {
+        total = total.saturating_add(pixels(id));
+        total <= PIXELS
+    });
+    fitting.count().max(1)
 }
 
 pub(crate) fn shrink(input: &Path, windowed: bool) -> Result<PathBuf> {
@@ -285,13 +319,13 @@ pub(crate) fn shrink(input: &Path, windowed: bool) -> Result<PathBuf> {
     let result = write_variant_with(input, Format::Pdf, "-compressed", |file| {
         doc.save_modern(file).map_err(|_| failed())?;
         drop(doc);
-        verify(input, file, None, None, windowed, true)?;
+        check_cancelled()?;
         if file.metadata()?.len() as u128 * 100 > original as u128 * 97 {
             // Returning an error here discards the unpublished temporary file.
             skipped = true;
             return Err(failed());
         }
-        Ok(())
+        verify(input, file, None, None, windowed, true)
     });
     if skipped {
         Ok(input.to_owned())

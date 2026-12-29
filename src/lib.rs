@@ -41,7 +41,7 @@ pub mod usage;
 #[cfg(windows)]
 pub mod waiting;
 
-use clap::Parser;
+use clap::{error::ErrorKind, Parser};
 use cli::{Cli, Command};
 use config::Config;
 use convert::{Action, Operation};
@@ -79,6 +79,14 @@ fn dispatch(
 ) -> Result<ExitCode> {
     let cli = match Cli::try_parse_from(args) {
         Ok(cli) => cli,
+        // Started without arguments, as WinGet does to check an installation.
+        // Nothing went wrong, so show the help and succeed.
+        Err(error) if error.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+            if !windowed {
+                write!(std::io::stdout(), "{}", error.render())?;
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
         Err(error) => {
             if windowed && error.use_stderr() {
                 log::report(&error.to_string());
@@ -97,11 +105,25 @@ fn dispatch(
     match cli.command {
         #[cfg(windows)]
         Command::ShellBatch => Err(FliqError::InvalidAction),
-        Command::Convert { files, to } => process(
+        Command::Convert {
             files,
-            Format::from_extension_str(&to).map(Operation::Convert),
-            windowed,
-        ),
+            to,
+            background,
+        } => {
+            let target = Format::from_extension_str(&to);
+            process_with(
+                files,
+                target.map(Operation::Convert),
+                windowed,
+                Config::load(),
+                |opts| {
+                    if let (Some(Format::Jpeg), Some(color)) = (target, background) {
+                        opts.jpeg_background = color;
+                        opts.custom = true;
+                    }
+                },
+            )
+        }
         Command::CompressVideo { files, quality } => {
             let mut config = Config::load();
             let custom = quality.is_some();
@@ -158,14 +180,14 @@ fn dispatch(
                 |opts| opts.custom = custom,
             )
         }
-        Command::MergePdf { files } => {
-            process(files, Some(Operation::Action(Action::MergePdf)), windowed)
+        Command::MergePdf { files, keep_order } => {
+            join(files, Action::MergePdf, keep_order, windowed)
         }
         Command::SplitPdf { files } => {
             process(files, Some(Operation::Action(Action::SplitPdf)), windowed)
         }
-        Command::CombinePdf { files } => {
-            process(files, Some(Operation::Action(Action::Combine)), windowed)
+        Command::CombinePdf { files, keep_order } => {
+            join(files, Action::Combine, keep_order, windowed)
         }
         Command::ExtractAudio { files } => {
             process(files, Some(Operation::Action(Action::Extract)), windowed)
@@ -313,7 +335,7 @@ fn read_shell_batch(input: impl std::io::Read) -> Result<Cli> {
         | Command::MergePdf { files, .. }
         | Command::SplitPdf { files, .. }
         | Command::ExtractPages { files, .. }
-        | Command::CombinePdf { files }
+        | Command::CombinePdf { files, .. }
         | Command::ExtractAudio { files }
         | Command::Resize { files, .. }
         | Command::FitSize { files, .. }
@@ -345,6 +367,20 @@ fn process_config(
     config: Config,
 ) -> Result<ExitCode> {
     process_with(files, target, windowed, config, |_| {})
+}
+
+/// Make one PDF from several files, sorted by name unless the order was chosen.
+fn join(files: Vec<PathBuf>, action: Action, keep_order: bool, windowed: bool) -> Result<ExitCode> {
+    process_with(
+        files,
+        Some(Operation::Action(action)),
+        windowed,
+        Config::load(),
+        |opts| {
+            opts.keep_order = keep_order;
+            opts.custom = keep_order;
+        },
+    )
 }
 
 /// Lock or unlock PDFs. The menu always sends the password along.
@@ -397,6 +433,7 @@ fn process_with(
                     .collect::<std::io::Result<_>>()?,
                 to,
                 opts,
+                complete: std::env::var_os(queue::COMPLETE).is_some(),
             }],
             config,
         );
@@ -409,7 +446,13 @@ fn process_with(
         let result = if action == Action::MergePdf {
             documents::edit::merge(&files, false)
         } else {
-            documents::combine(files.clone()).inspect(|_| {
+            let keep_order = request.as_ref().is_some_and(|(_, opts)| opts.keep_order);
+            let combine = if keep_order {
+                documents::combine_in_order
+            } else {
+                documents::combine
+            };
+            combine(files.clone()).inspect(|_| {
                 stills = convert::animation::count(&files);
                 partial = convert::jpeg_end::count(&files);
             })
@@ -538,6 +581,9 @@ fn console(
                     input.display(),
                     error.explain(text.locale())
                 )?;
+                if error.code() == error::Code::SizeLimit {
+                    writeln!(std::io::stderr(), "{}", text.text("cli-raise-limit"))?;
+                }
             }
         }
     }

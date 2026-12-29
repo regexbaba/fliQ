@@ -51,6 +51,7 @@ pub struct Config {
     #[serde(skip)]
     pub active_profile: Option<crate::profiles::Profile>,
     pub jpeg_quality: u8,
+    pub jpeg_background: String,
     pub webp_quality: u8,
     pub webp_lossless: bool,
     pub resize: String,
@@ -81,6 +82,7 @@ impl Default for Config {
             profiles: vec![],
             active_profile: None,
             jpeg_quality: image.jpeg_quality,
+            jpeg_background: "#ffffff".into(),
             webp_quality: image.webp_quality,
             webp_lossless: image.webp_lossless,
             resize: image.resize.to_string(),
@@ -195,6 +197,9 @@ impl Config {
             crate::profiles::valid
         );
         read!(jpeg_quality, u8, quality);
+        read!(jpeg_background, String, |s: &String| {
+            crate::convert::exact::parse_color(s).is_ok()
+        });
         read!(webp_quality, u8, |q: &u8| *q <= 100);
         read!(compress_jpeg_quality, u8, quality);
         read!(resize, String, |s: &String| s
@@ -408,7 +413,8 @@ mod tests {
         assert!(data.contains("target_kb = 1000"));
         assert!(data.contains("resize = \"1920x1080\""));
         assert!(data.contains("performance_mode = \"balanced\""));
-        assert_eq!(data.lines().count(), 15);
+        assert!(data.contains("jpeg_background = \"#ffffff\""));
+        assert_eq!(data.lines().count(), 16);
         assert_eq!(Config::default().threads(4), 4);
     }
     #[test]
@@ -437,9 +443,26 @@ mod tests {
         assert_eq!(cfg.threads(8), 3);
         assert!(!cfg.notifications);
         assert_eq!(cfg.jpeg_quality, 90);
+        assert_eq!(cfg.jpeg_background, "#ffffff");
         assert_eq!(cfg.language, "en");
         assert!(cfg.adaptive_ordering);
     }
+    #[test]
+    fn jpeg_background_accepts_only_hex_colors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        for (value, expected) in [
+            ("#aBc123", "#aBc123"),
+            ("#fff", "#ffffff"),
+            ("crop", "#ffffff"),
+        ] {
+            fs::write(&path, format!("jpeg_quality=60\njpeg_background='{value}'")).unwrap();
+            let cfg = Config::load_from(&path, |_| {});
+            assert_eq!(cfg.jpeg_quality, 60);
+            assert_eq!(cfg.jpeg_background, expected);
+        }
+    }
+
     #[test]
     fn bad_values_preserve_valid_keys_and_original_file() {
         let dir = tempfile::tempdir().unwrap();

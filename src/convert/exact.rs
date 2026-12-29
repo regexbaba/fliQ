@@ -73,12 +73,22 @@ pub enum Shape {
     Crop,
     Stretch,
     /// Show it whole on nothing. A JPEG becomes a PNG for this, unless JPEG was
-    /// asked for, which gets white.
+    /// asked for, which uses the JPEG background.
     Transparent,
     /// Show it whole on a color.
     Color([u8; 3]),
     /// Show it whole on its dominant color.
     OwnColor,
+}
+
+pub fn parse_color(text: &str) -> Result<[u8; 3]> {
+    let hex = text
+        .strip_prefix('#')
+        .filter(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+        .ok_or(FliqError::InvalidAction)?;
+    let [_, r, g, b] = hex.to_be_bytes();
+    Ok([r, g, b])
 }
 
 impl FromStr for Shape {
@@ -89,15 +99,7 @@ impl FromStr for Shape {
             "stretch" => Self::Stretch,
             "transparent" => Self::Transparent,
             "own-color" => Self::OwnColor,
-            _ => {
-                let hex = text
-                    .strip_prefix('#')
-                    .filter(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-                    .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-                    .ok_or(FliqError::InvalidAction)?;
-                let [_, r, g, b] = hex.to_be_bytes();
-                Self::Color([r, g, b])
-            }
+            _ => Self::Color(parse_color(text)?),
         })
     }
 }
@@ -295,8 +297,15 @@ pub(crate) fn render(
         icc::to_srgb(&mut image, &data);
     }
     let shape = match sizing.shape {
-        Shape::OwnColor if placed => Shape::Color(own_color(&image)),
+        // A PNG over the limit can still become a JPEG.
+        Shape::OwnColor if placed || output == Format::Jpeg || cap.is_some() => {
+            Shape::Color(own_color(&image))
+        }
         shape => shape,
+    };
+    let background = match shape {
+        Shape::Color(color) => color,
+        _ => opts.jpeg_background,
     };
     let image = match shape {
         _ if frame == size => image,
@@ -306,11 +315,15 @@ pub(crate) fn render(
             DynamicImage::ImageRgb8(place(image, canvas)?.into_rgb8())
         }
         Shape::Transparent if placed => place(image, RgbaImage::new(frame.0, frame.1))?,
-        _ => scale::exact(&image, frame.0, frame.1)?,
+        _ => {
+            let scaled = scale::exact(&image, frame.0, frame.1)?;
+            drop(image);
+            scaled
+        }
     };
     crate::resources::check_cancelled()?;
     let image = match output {
-        Format::Jpeg => DynamicImage::ImageRgb8(opaque(image).into_rgb8()),
+        Format::Jpeg => DynamicImage::ImageRgb8(opaque(image, background).into_rgb8()),
         Format::Webp if image.color().has_alpha() => DynamicImage::ImageRgba8(image.into_rgba8()),
         Format::Webp => DynamicImage::ImageRgb8(image.into_rgb8()),
         _ => image,
@@ -319,7 +332,7 @@ pub(crate) fn render(
         Some(cap) => {
             // A format that was asked for, or transparency, is not given up.
             let strict = sizing.to.is_some() || (placed && sizing.shape == Shape::Transparent);
-            fitted(image, output, cap, profile.as_deref(), strict)?
+            fitted(image, output, cap, profile.as_deref(), strict, background)?
         }
         None => {
             let quality = if output == Format::Jpeg {
@@ -502,6 +515,41 @@ mod tests {
         assert_eq!(corner, [12, 80, 200]);
         #[cfg(windows)]
         assert_eq!(corner, picture_color(&input).unwrap());
+    }
+
+    #[test]
+    fn own_color_also_fills_a_png_that_becomes_a_jpeg_to_fit() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("noise.png");
+        // Noise that PNG cannot shrink, around a large plain blue area.
+        let mut seed = 1u32;
+        RgbaImage::from_fn(400, 400, |x, y| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            Rgba(match (x, y) {
+                (0..=99, _) => [255, 0, 0, 0],
+                (100..=299, _) => [12, 80, 200, 255],
+                _ => [
+                    (seed >> 24) as u8,
+                    (seed >> 16) as u8,
+                    (seed >> 8) as u8,
+                    255,
+                ],
+            })
+        })
+        .save(&input)
+        .unwrap();
+        let sizing = Sizing {
+            shape: Shape::OwnColor,
+            ..sizing("400x400")
+        };
+        let opts = ImageOptions {
+            limit_kb: Some(90),
+            ..Default::default()
+        };
+        let made = render(&input, &sizing, &opts).unwrap().unwrap();
+        assert_eq!(made.format, Format::Jpeg);
+        let image = image::load_from_memory(&made.bytes).unwrap().into_rgba8();
+        assert!(near(*image.get_pixel(40, 200), [12, 80, 200, 255]));
     }
 
     fn near(a: Rgba<u8>, b: [u8; 4]) -> bool {

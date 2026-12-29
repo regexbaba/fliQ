@@ -263,6 +263,7 @@ pub(crate) fn lock(input: &Path, password: Option<&Secret>) -> Result<PathBuf> {
     encrypt(&mut doc, &user)?;
     write_variant_with(input, Format::Pdf, "-locked", |file| {
         doc.save_to(file).map_err(|_| failed())?;
+        drop(doc);
         verify(input, file, None, Some(&user), false, false)
     })
 }
@@ -283,6 +284,7 @@ pub(crate) fn unlock(input: &Path, password: Option<&Secret>) -> Result<PathBuf>
     };
     write_variant_with(input, Format::Pdf, "-unlocked", |file| {
         doc.save_to(file).map_err(|_| failed())?;
+        drop(doc);
         verify(input, file, Some(user), None, false, false)
     })
 }

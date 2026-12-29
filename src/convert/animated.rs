@@ -202,7 +202,7 @@ fn changes(before: &RgbaImage, after: &RgbaImage) -> Option<(u32, u32, u32, u32)
     ))
 }
 
-fn png_error(error: png::EncodingError) -> FliqError {
+pub(super) fn png_error(error: png::EncodingError) -> FliqError {
     match error {
         png::EncodingError::IoError(error) => error.into(),
         other => encoding(image::ImageFormat::Png, other),

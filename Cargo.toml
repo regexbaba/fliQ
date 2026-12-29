@@ -5,7 +5,7 @@ resolver = "2"
 
 [package]
 name = "fliq"
-version = "0.3.0-beta.9"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 default-run = "fliq"
@@ -35,7 +35,7 @@ webp = { version = "0.3", default-features = false }
 sha2 = "0.10"
 calamine = "0.40"
 csv = "1.4"
-rust_xlsxwriter = "0.106"
+rust_xlsxwriter = { version = "0.106", features = ["constant_memory"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 resvg = { version = "0.45.1", default-features = false, features = ["text","system-fonts","raster-images"] }
 pdf-writer = "0.16"

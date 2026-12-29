@@ -230,7 +230,24 @@ pub(crate) fn media_threads(opts: &crate::convert::image::ImageOptions) -> Strin
     limit.min(ceiling).to_string()
 }
 
-#[cfg(any(windows, test))]
+/// Threads that save PDF pages while the next page is drawn. With none, both
+/// happen in turn, as in Eco mode.
+pub(crate) fn page_encoders(opts: &crate::convert::image::ImageOptions) -> usize {
+    let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+    let limit = media_limit(
+        opts.performance_mode,
+        opts.max_threads,
+        cpus,
+        available_mib(),
+    );
+    let ceiling = match opts.performance_mode {
+        PerformanceMode::Eco => 0,
+        PerformanceMode::Balanced => 2,
+        PerformanceMode::Performance => 4,
+    };
+    limit.saturating_sub(1).min(ceiling)
+}
+
 fn media_limit(
     mode: PerformanceMode,
     max_threads: usize,

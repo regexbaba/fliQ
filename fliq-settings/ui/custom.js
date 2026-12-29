@@ -26,9 +26,9 @@
   };
   const TITLES = {
     aspect: "aspect", resize: "resize", "fit-size": "fit", "fit-video": "fit", pages: "pages",
-    shrink: "shrink", lock: "lock", unlock: "unlock", text: "text",
+    shrink: "shrink", lock: "lock", unlock: "unlock", text: "text", combine: "combine", merge: "combine",
   };
-  const PANELS = { "fit-size": "fit", "fit-video": "fit", lock: "password", unlock: "password" };
+  const PANELS = { "fit-size": "fit", "fit-video": "fit", lock: "password", unlock: "password", combine: "order", merge: "order" };
 
   let files = first.files;
   let section = null;
@@ -368,6 +368,200 @@
     mark();
   }
 
+  /** Combining and merging: the files in the order of the PDF, their rows by
+      number, whether the user has changed the order, and the version of the
+      selection that it belongs to. */
+  let order = [];
+  let rows = new Map();
+  let arranged = false;
+  let dragged = null;
+  let loaded = null;
+  let asked = 0;
+  const counted = (key, count) => text(key).replace(/\{\s*\$?count\s*\}/, count.toLocaleString(first.language));
+
+  function showOrder() {
+    const list = $("order");
+    const focused = document.activeElement;
+    // Rows that are in place stay untouched, or a drag would end.
+    order.forEach((file, place) => {
+      const row = rows.get(file.index);
+      if (list.children[place] !== row) list.insertBefore(row, list.children[place] ?? null);
+    });
+    if (list.contains(focused)) focused.focus();
+    showEnds();
+    showTotal();
+  }
+
+  function showEnds() {
+    const list = $("order");
+    for (const button of list.querySelectorAll("[aria-disabled]")) button.removeAttribute("aria-disabled");
+    // Not `disabled`, which would drop the focus of a button that was just used.
+    list.firstElementChild?.querySelector(".order-move").setAttribute("aria-disabled", "true");
+    list.lastElementChild?.querySelector(".order-move:last-child").setAttribute("aria-disabled", "true");
+  }
+
+  function showTotal() {
+    const pages = order.reduce((sum, file) => sum + (file.pages ?? NaN), 0);
+    $("order-total").textContent = [counted("order-files", order.length),
+      pages && (pages === 1 ? text("order-page") : counted("order-pages", pages))].filter(Boolean).join(" · ");
+  }
+
+  /** Put a file at another place and keep the focus on the button that did it. */
+  function place(file, to) {
+    const from = order.indexOf(file);
+    const target = Math.min(Math.max(to, 0), order.length - 1);
+    if (from < 0 || target === from) return;
+    const focused = document.activeElement;
+    const row = rows.get(file.index);
+    // Moving only this row keeps a drag alive.
+    $("order").insertBefore(row, $("order").children[target > from ? target + 1 : target] ?? null);
+    order.splice(from, 1);
+    order.splice(target, 0, file);
+    arranged = true;
+    showEnds();
+    if (row.contains(focused)) focused.focus();
+    row.scrollIntoView({ block: "nearest" });
+    $("order-said").textContent = `${file.name}: ${target + 1} / ${order.length}`;
+  }
+
+  function orderRow(file) {
+    const move = (key, path, step) => {
+      const button = element("button", { type: "button", className: "btn btn-ghost btn-sm order-move", title: text(key) });
+      button.setAttribute("aria-label", `${text(key)}: ${file.name}`);
+      button.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${path}"/></svg>`;
+      button.addEventListener("click", () => place(file, order.indexOf(file) + step));
+      return button;
+    };
+    const image = element("img", { alt: "", draggable: false, hidden: true });
+    const row = element("li", { className: "order-row", draggable: true },
+      element("span", { className: "order-thumb" }, image),
+      element("span", { className: "order-file", title: file.path },
+        element("span", { className: "order-title", textContent: file.name }),
+        element("small", { textContent: file.folder ?? "" })),
+      element("small", { className: "order-count" }),
+      move("order-up", "M8 13V3M4 7l4-4 4 4", -1),
+      move("order-down", "M8 3v10M4 9l4 4 4-4", 1));
+    row.addEventListener("keydown", event => {
+      const to = { ArrowUp: order.indexOf(file) - 1, ArrowDown: order.indexOf(file) + 1, Home: 0, End: order.length }[event.key];
+      if (to === undefined) return;
+      event.preventDefault();
+      place(file, to);
+    });
+    row.addEventListener("dragstart", event => {
+      dragged = file;
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", file.name);
+      row.classList.add("dragged");
+    });
+    row.addEventListener("dragend", () => {
+      dragged = null;
+      row.classList.remove("dragged");
+    });
+    row.file = file;
+    tell(file, row);
+    seen.observe(row);
+    return row;
+  }
+
+  const tell = (file, row) => {
+    row.querySelector(".order-count").textContent = !file.pages ? ""
+      : file.pages === 1 ? text("order-page") : counted("order-pages", file.pages);
+  };
+
+  // Reading many files at once would slow the others down, so they take turns,
+  // and the rows on screen come first.
+  const wanted = [];
+  let reading = 0;
+  function read() {
+    while (reading < 2 && wanted.length) {
+      const { row, job } = wanted.shift();
+      if (rows.get(row.file.index) !== row) continue;
+      reading += 1;
+      job(row).catch(() => {}).finally(() => { reading -= 1; read(); });
+    }
+  }
+  async function readThumb(row) {
+    const bytes = await invoke("custom_thumb", { index: row.file.index });
+    if (rows.get(row.file.index) !== row) return;
+    const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "image/png" }));
+    const image = row.querySelector("img");
+    image.onload = () => URL.revokeObjectURL(url);
+    image.src = url;
+    image.hidden = false;
+  }
+  async function readPages(row) {
+    const pages = await invoke("custom_pages", { index: row.file.index });
+    if (rows.get(row.file.index) !== row) return;
+    row.file.pages = pages;
+    tell(row.file, row);
+    showTotal();
+  }
+  const seen = new IntersectionObserver(entries => {
+    for (const { isIntersecting, target } of entries) {
+      if (!isIntersecting) continue;
+      seen.unobserve(target);
+      wanted.unshift({ row: target, job: readThumb });
+    }
+    read();
+  }, { rootMargin: "200px" });
+
+  /** A new click in the menu brings other files. */
+  function forgetOrder() {
+    order = [];
+    rows = new Map();
+    wanted.length = 0;
+    arranged = false;
+    dragged = null;
+    loaded = null;
+    asked += 1;
+    seen.disconnect();
+    $("order").replaceChildren();
+  }
+
+  /** Files keep their number while the selection grows. */
+  async function loadOrder() {
+    const version = files.version;
+    const turn = ++asked;
+    loaded = null;
+    const list = await invoke("custom_order").catch(() => null);
+    if (!list || turn !== asked || version !== files.version) return;
+    const known = new Map(order.map(file => [file.index, file]));
+    const next = list.map(file => known.get(file.index) ?? file);
+    for (const file of next) {
+      if (rows.has(file.index)) continue;
+      const row = orderRow(file);
+      rows.set(file.index, row);
+      if (file.pages === null) wanted.push({ row, job: readPages });
+    }
+    order = arranged ? [...order, ...next.filter(file => !known.has(file.index))] : next;
+    loaded = version;
+    showOrder();
+    read();
+  }
+
+  $("order").addEventListener("dragover", event => {
+    if (!dragged) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    const row = event.target.closest(".order-row");
+    if (!row || row.file === dragged) return;
+    // Change places once the pointer is past the middle, so rows do not flicker.
+    const box = row.getBoundingClientRect();
+    const [from, to] = [order.indexOf(dragged), order.indexOf(row.file)];
+    const past = event.clientY > box.top + box.height / 2;
+    if (from < to ? past : !past) place(dragged, to);
+  });
+  $("order").addEventListener("drop", event => { if (dragged) event.preventDefault(); });
+  $("order-reverse").addEventListener("click", () => {
+    order.reverse();
+    arranged = true;
+    showOrder();
+  });
+  $("order-name").addEventListener("click", () => {
+    arranged = false;
+    loadOrder();
+  });
+
   function status(message, error = true) {
     $("status").textContent = message;
     $("status").classList.toggle("error", error);
@@ -388,6 +582,7 @@
     if (name === "lock" || name === "unlock") $("password-hint").textContent = text(`${name}-hint`);
     status(text("copy-hint"), false);
     if (name === "resize") showSize();
+    if (PANELS[name] === "order" && loaded !== files.version) loadOrder();
   }
 
   function show(next) {
@@ -426,6 +621,7 @@
     // A new click in the menu asks for a section and brings another picture.
     source = null;
     if (files.clicks !== clicks) {
+      forgetOrder();
       clicks = files.clicks;
       section = files.section ?? section;
       side = "width";
@@ -499,6 +695,12 @@
         return { action: "compress-pdf" };
       case "text":
         return { action: "extract-text" };
+      case "combine":
+      case "merge":
+        if (loaded === files.version) return { action: `${section}-pdf` };
+        // The list is still on its way.
+        status(text("order-changed"));
+        return null;
       default:
         return null;
     }
@@ -511,9 +713,11 @@
     if (!chosen) return;
     $("start").disabled = true;
     try {
-      await invoke("custom_start", { choice: chosen });
+      const placed = PANELS[section] === "order" ? { version: files.version, files: order.map(file => file.index) } : null;
+      await invoke("custom_start", { choice: chosen, order: placed });
     } catch (error) {
       $("start").disabled = false;
+      if (error === "changed") return status(text("order-changed"));
       if (error !== "invalid") return status(`${text("failed")} ${error}`);
       const input = { aspect: "limit-other", resize: byPercent() ? "size-percent" : "size-width", pages: "pages", lock: "password", unlock: "password" }[section] ?? "fit";
       wrong($(input));

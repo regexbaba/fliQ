@@ -8,6 +8,8 @@ pub struct Profile {
     pub width: u16,
     pub height: u16,
     pub quality: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_kb: Option<u32>,
 }
 
 pub fn valid(list: &[Profile]) -> bool {
@@ -25,6 +27,7 @@ pub fn valid(list: &[Profile]) -> bool {
                 && p.width > 0
                 && p.height > 0
                 && (1..=100).contains(&p.quality)
+                && p.limit_kb.is_none_or(|kb| (1..=1_000_000).contains(&kb))
                 && !list[..i].iter().any(|q| {
                     q.id == p.id || q.name.trim().to_lowercase() == p.name.trim().to_lowercase()
                 })
@@ -49,6 +52,7 @@ pub fn all(custom: &[Profile]) -> impl Iterator<Item = Profile> + '_ {
             width,
             height,
             quality,
+            limit_kb: None,
         })
         .chain(custom.iter().cloned())
 }

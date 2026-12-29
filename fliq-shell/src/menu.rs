@@ -661,6 +661,7 @@ format="png"
                 Verb::Convert("webp".into()),
                 Verb::Convert("pdf".into()),
                 Verb::ExtractText,
+                Verb::Custom,
             ]
         );
         assert_eq!(

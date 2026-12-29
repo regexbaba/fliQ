@@ -253,6 +253,7 @@ impl Retry {
             files: self.files,
             to: self.to,
             opts: self.opts.unwrap_or_else(|| self.to.options(&config)),
+            complete: true,
         })
     }
 }
@@ -642,6 +643,7 @@ fn take_failed_in(dir: &Path, batch_id: &str, config: &Config) -> io::Result<(Ve
             files: files.to_vec(),
             to: job.to,
             opts: job.opts.clone(),
+            complete: true,
         };
         job.files.chunks(CHUNK).map(part).collect()
     };

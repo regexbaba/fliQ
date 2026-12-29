@@ -609,7 +609,10 @@ mod tests {
                     ]
                 );
             } else if matches!(ext.as_str(), "bmp" | "tif" | "tiff") {
-                assert_eq!(entry.actions, [Action::Combine, Action::ExtractText]);
+                assert_eq!(
+                    entry.actions,
+                    [Action::Combine, Action::ExtractText, Action::Custom]
+                );
             } else if Format::from_extension_str(ext).unwrap().is_picture() {
                 assert_eq!(entry.actions, [Action::Combine]);
             } else {

@@ -68,13 +68,13 @@ fn listener(name: &str, first: bool) -> io::Result<NamedPipeServer> {
 }
 
 async fn elect(name: String, mut jobs: Vec<Job>, config: Config) -> Result<ExitCode> {
-    while let Some(job) = jobs.last() {
-        let mut bytes = serde_json::to_vec(job)?;
-        bytes.push(b'\n');
-        if bytes.len() > MAX_MESSAGE {
-            return Err(FliqError::Ipc("request exceeds 1 MiB".into()));
-        }
-        if let Some(pipe) = deliver(&name, &bytes).await? {
+    while let Some(job) = jobs.last_mut() {
+        let bytes = message(job)?;
+        // Workers before 0.3.0 turn down a request that says it is complete.
+        let complete = std::mem::take(&mut job.complete);
+        let older = complete.then(|| message(job)).transpose()?;
+        job.complete = complete;
+        if let Some(pipe) = deliver(&name, &bytes, older.as_deref()).await? {
             return serve(&name, pipe, jobs, config).await;
         }
         jobs.pop();
@@ -82,8 +82,22 @@ async fn elect(name: String, mut jobs: Vec<Job>, config: Config) -> Result<ExitC
     Ok(ExitCode::SUCCESS)
 }
 
+fn message(job: &Job) -> Result<Vec<u8>> {
+    let mut bytes = serde_json::to_vec(job)?;
+    bytes.push(b'\n');
+    if bytes.len() > MAX_MESSAGE {
+        return Err(FliqError::Ipc("request exceeds 1 MiB".into()));
+    }
+    Ok(bytes)
+}
+
 /// Hand a request to the running worker, or return the pipe if there is none.
-async fn deliver(name: &str, bytes: &[u8]) -> Result<Option<NamedPipeServer>> {
+/// A worker that hangs up without an answer gets `older` next.
+async fn deliver(
+    name: &str,
+    mut bytes: &[u8],
+    older: Option<&[u8]>,
+) -> Result<Option<NamedPipeServer>> {
     let deadline = Instant::now() + TIMEOUT;
     loop {
         match listener(name, true) {
@@ -109,7 +123,15 @@ async fn deliver(name: &str, bytes: &[u8]) -> Result<Option<NamedPipeServer>> {
                         | ErrorKind::BrokenPipe
                         | ErrorKind::UnexpectedEof
                         | ErrorKind::ConnectionReset
-                ) || matches!(e.raw_os_error(), Some(231..=233)) => {}
+                ) || matches!(e.raw_os_error(), Some(231..=233)) =>
+            {
+                if matches!(
+                    e.kind(),
+                    ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset
+                ) {
+                    bytes = older.unwrap_or(bytes);
+                }
+            }
             Ok(Err(e)) => return Err(e.into()),
             Err(_) => break,
         }
@@ -153,10 +175,16 @@ fn execute(task: &Task, notifications: bool) -> Result<RunOutput> {
     let mut files = task.group.clone();
     let (mut stills, mut partial) = (0, 0);
     let output = if task.to == crate::convert::Operation::Action(crate::convert::Action::MergePdf) {
-        crate::documents::sort_by_name(&mut files);
+        if !task.opts.keep_order {
+            crate::documents::sort_by_name(&mut files);
+        }
         crate::documents::edit::merge(&files, true)?
     } else {
-        let output = crate::documents::combine(files)?;
+        let output = if task.opts.keep_order {
+            crate::documents::combine_in_order(files)?
+        } else {
+            crate::documents::combine(files)?
+        };
         stills = crate::convert::animation::count(&task.group);
         partial = crate::convert::jpeg_end::count(&task.group);
         output
@@ -328,5 +356,47 @@ mod tests {
         let job: Job = serde_json::from_str(r#"{"files":["a.jpg"],"to":"png","opts":{}}"#).unwrap();
         assert_eq!(job.opts.jpeg_quality, 90);
         assert_eq!(serde_json::to_value(job).unwrap()["to"], "png");
+    }
+
+    #[test]
+    fn an_older_worker_still_gets_a_complete_selection() {
+        let name = format!(r"\\.\pipe\fliq-test-older-{}", std::process::id());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut job: Job =
+            serde_json::from_str(r#"{"files":["a.jpg"],"to":"png","opts":{}}"#).unwrap();
+        job.complete = true;
+        let received = runtime.block_on(async {
+            let mut pipe = listener(&name, true).unwrap();
+            let server = tokio::spawn({
+                let name = name.clone();
+                async move {
+                    let mut requests = Vec::new();
+                    loop {
+                        pipe.connect().await.unwrap();
+                        let next = listener(&name, false).unwrap();
+                        let mut line = Vec::new();
+                        let _ = BufReader::new(&mut pipe).read_until(b'\n', &mut line).await;
+                        let line = String::from_utf8(line).unwrap();
+                        let refused = line.contains("complete");
+                        requests.push(line);
+                        if !refused {
+                            pipe.write_all(b"ok").await.unwrap();
+                            pipe.flush().await.unwrap();
+                            return requests;
+                        }
+                        pipe = next;
+                    }
+                }
+            });
+            let _ = elect(name.clone(), vec![job], Config::default())
+                .await
+                .unwrap();
+            server.await.unwrap()
+        });
+        assert_eq!(received.len(), 2);
+        assert!(received[1].contains("a.jpg"));
     }
 }

@@ -12,7 +12,7 @@ const H264_ENCODERS: [&str; 5] = [
     "libopenh264",
 ];
 // Below this size starting the GPU decoder costs more than it saves.
-const MIN_GPU_DECODE_PIXELS: u64 = 1280 * 720;
+pub(super) const MIN_GPU_DECODE_PIXELS: u64 = 1280 * 720;
 // NVENC accepts no larger H.264 frames, so decoding them first is wasted work.
 const MAX_NVENC_H264_SIDE: u32 = 4096;
 pub(super) const GIF_FILTER: &str = "fps=15,scale='min(720,iw)':-1:flags=lanczos";
@@ -344,7 +344,7 @@ fn plan_h264_container(
 // rejects system frames, so an input NVDEC cannot handle fails at once and the
 // next plan runs, instead of FFmpeg silently decoding on one CPU thread.
 // Unlike scale_cuda it needs no GPU program, which takes seconds to compile.
-fn keep_frames_on_gpu(args: &[String]) -> Vec<String> {
+pub(super) fn keep_frames_on_gpu(args: &[String]) -> Vec<String> {
     let mut out = args.to_vec();
     for flag in ["-pix_fmt", "-vf"] {
         if let Some(pos) = out.iter().position(|arg| arg == flag) {

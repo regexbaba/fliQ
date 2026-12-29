@@ -123,6 +123,8 @@ pub fn open(files: &[PathBuf], section: Option<&str>) -> Result<()> {
         let program = std::env::current_exe()?.with_file_name("fliq-settings.exe");
         Command::new(program)
             .arg("--custom")
+            // The mark belongs to this request, not to what the window starts.
+            .env_remove(crate::queue::COMPLETE)
             .spawn()
             .map_err(|e| FliqError::Start("fliQ Settings", e))?;
     }
@@ -175,9 +177,17 @@ pub enum Choice {
         password: crate::secret::Secret,
     },
     ExtractText,
+    /// These two make one PDF from the files in the order of the window.
+    CombinePdf,
+    MergePdf,
 }
 
 impl Choice {
+    /// Whether the order of the files matters.
+    pub fn joins(&self) -> bool {
+        matches!(self, Self::CombinePdf | Self::MergePdf)
+    }
+
     /// Whether the command line accepts the values.
     pub fn valid(&self) -> bool {
         if let Self::ExtractPages { pages } = self {
@@ -242,6 +252,8 @@ impl Choice {
                 format!("--password={}", password.reveal()),
             ],
             Self::ExtractText => vec!["extract-text".into()],
+            Self::CombinePdf => vec!["combine-pdf".into(), "--keep-order".into()],
+            Self::MergePdf => vec!["merge-pdf".into(), "--keep-order".into()],
         }
     }
 }
@@ -255,20 +267,101 @@ pub fn sections(files: &[PathBuf]) -> Vec<&'static str> {
             .and_then(|ext| ext.to_str())
             .and_then(Format::from_extension_str);
         match format {
-            Some(f) if crate::shell::resizable(f) => &["aspect", "resize", "fit-size", "text"],
+            Some(f) if crate::shell::resizable(f) => {
+                &["aspect", "resize", "fit-size", "text", "combine"]
+            }
             Some(f) if f.is_video() => &["aspect", "fit-video"],
-            Some(Format::Pdf) => &["pages", "shrink", "lock", "unlock", "text"],
-            Some(Format::Bmp | Format::Tiff) => &["text"],
+            Some(Format::Pdf) => &["pages", "shrink", "lock", "unlock", "text", "merge"],
+            Some(Format::Bmp | Format::Tiff) => &["text", "combine"],
+            Some(f) if f.is_picture() => &["combine"],
             _ => &[],
         }
     };
-    let mut files = files.iter();
-    let mut common = files.next().map(|f| one(f).to_vec()).unwrap_or_default();
-    for file in files {
+    let mut others = files.iter();
+    let mut common = others.next().map(|f| one(f).to_vec()).unwrap_or_default();
+    if files.len() < 2 {
+        common.retain(|name| !matches!(*name, "combine" | "merge"));
+    }
+    for file in others {
         let other = one(file);
         common.retain(|name| other.contains(name));
     }
     common
+}
+
+/// A file in the list that shows the order of a PDF.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Listed {
+    /// The place in the selection, which stays the same while it grows.
+    pub index: usize,
+    pub name: String,
+    pub path: PathBuf,
+    /// Only when the files come from several folders.
+    pub folder: Option<String>,
+    /// `None` when the file has to be read for it.
+    pub pages: Option<usize>,
+}
+
+/// The files sorted by name, the order that the menu uses.
+pub fn listed(files: &[PathBuf]) -> Vec<Listed> {
+    use crate::formats::Format;
+    let text = |name: Option<&std::ffi::OsStr>| name.unwrap_or_default().to_string_lossy().into();
+    let folders = files.iter().any(|f| f.parent() != files[0].parent());
+    let mut list: Vec<_> = files.iter().enumerate().collect();
+    list.sort_by_cached_key(|(_, path)| crate::documents::name_key(path));
+    list.into_iter()
+        .map(|(index, path)| Listed {
+            index,
+            name: text(path.file_name()),
+            path: path.clone(),
+            folder: folders
+                .then(|| path.parent().and_then(Path::file_name))
+                .flatten()
+                .map(|name| text(Some(name))),
+            pages: path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .and_then(Format::from_extension_str)
+                .filter(|f| f.is_picture() && *f != Format::Tiff)
+                .map(|_| 1),
+        })
+        .collect()
+}
+
+/// How many pages the file adds to the PDF.
+pub fn pages(path: &Path) -> Result<usize> {
+    crate::documents::page_count(path)
+}
+
+/// A small picture of the file as PNG. Without a program that gives Explorer
+/// one, a PDF shows its first page if the PDF engine is installed.
+pub fn thumb(path: &Path) -> Result<Vec<u8>> {
+    const SIDE: u16 = 96;
+    preview_at(path, SIDE).or_else(|error| {
+        if crate::formats::detect(path)? != crate::formats::Format::Pdf {
+            return Err(error);
+        }
+        png(&crate::documents::first_page(path, SIDE)?)
+    })
+}
+
+fn png(image: &image::RgbaImage) -> Result<Vec<u8>> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut bytes, image::ImageFormat::Png)?;
+    Ok(bytes.into_inner())
+}
+
+/// The files in the chosen order, or `None` unless it names each file once.
+pub fn arranged(files: &[PathBuf], order: &[usize]) -> Option<Vec<PathBuf>> {
+    let mut seen = vec![false; files.len()];
+    let result: Option<Vec<_>> = order
+        .iter()
+        .map(|&index| {
+            let first = !std::mem::replace(seen.get_mut(index)?, true);
+            first.then(|| files[index].clone())
+        })
+        .collect();
+    result.filter(|list| list.len() == files.len())
 }
 
 /// What the window tells about a picture.
@@ -343,6 +436,10 @@ pub fn trial(path: &Path, choice: &Choice) -> Result<Option<Details>> {
 
 /// The picture that Explorer shows for a file, as PNG.
 pub fn preview(path: &Path) -> Result<Vec<u8>> {
+    preview_at(path, 480)
+}
+
+fn preview_at(path: &Path, side: u16) -> Result<Vec<u8>> {
     use windows::{
         core::HSTRING,
         Win32::{
@@ -358,13 +455,17 @@ pub fn preview(path: &Path) -> Result<Vec<u8>> {
         },
     };
     let failure = |e: windows::core::Error| FliqError::document(Code::Internal, e.to_string());
+    let size = SIZE {
+        cx: side.into(),
+        cy: side.into(),
+    };
     // SAFETY: every handle is released on this thread before it returns, and
     // the buffer has the size that the header describes.
     unsafe {
         let started = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let bitmap =
             SHCreateItemFromParsingName::<_, _, IShellItemImageFactory>(&HSTRING::from(path), None)
-                .and_then(|item| item.GetImage(SIZE { cx: 480, cy: 480 }, SIIGBF_THUMBNAILONLY));
+                .and_then(|item| item.GetImage(size, SIIGBF_THUMBNAILONLY));
         if started {
             CoUninitialize();
         }
@@ -424,9 +525,7 @@ pub fn preview(path: &Path) -> Result<Vec<u8>> {
         }
         let image = image::RgbaImage::from_raw(width, height, pixels)
             .ok_or(FliqError::InvalidDimensions)?;
-        let mut png = std::io::Cursor::new(Vec::new());
-        image.write_to(&mut png, image::ImageFormat::Png)?;
-        Ok(png.into_inner())
+        png(&image)
     }
 }
 
@@ -447,6 +546,7 @@ pub fn run(files: &[PathBuf], choice: &Choice) -> Result<()> {
     let program = std::env::current_exe()?.with_file_name("fliqw.exe");
     let mut worker = Command::new(program)
         .arg("shell-batch")
+        .env(crate::queue::COMPLETE, "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -513,13 +613,58 @@ mod tests {
         let of = |names: &[&str]| {
             sections(&names.iter().map(PathBuf::from).collect::<Vec<_>>()).join(" ")
         };
-        assert_eq!(of(&["a.JPG", "b.avif"]), "aspect resize fit-size text");
+        assert_eq!(
+            of(&["a.JPG", "b.avif"]),
+            "aspect resize fit-size text combine"
+        );
+        assert_eq!(of(&["a.jpg"]), "aspect resize fit-size text");
+        assert_eq!(of(&["a.tif", "b.png"]), "text combine");
+        assert_eq!(of(&["a.gif", "b.svg"]), "combine");
+        assert_eq!(
+            of(&["a.pdf", "b.PDF"]),
+            "pages shrink lock unlock text merge"
+        );
         assert_eq!(of(&["a.jpg", "b.mp4"]), "aspect");
         assert_eq!(of(&["a.mov"]), "aspect fit-video");
         assert_eq!(of(&["a.pdf"]), "pages shrink lock unlock text");
         assert_eq!(of(&["a.pdf", "b.png"]), "text");
         assert_eq!(of(&["a.pdf", "b.mp4"]), "");
         assert_eq!(of(&[]), "");
+    }
+
+    #[test]
+    fn the_order_starts_by_name_and_has_to_name_every_file_once() {
+        let files = ["x/10.tif", "x/2.pdf", "y/1.png"].map(PathBuf::from);
+        let list = listed(&files);
+        let found = |f: &dyn Fn(&Listed) -> String| list.iter().map(f).collect::<Vec<_>>();
+        assert_eq!(found(&|f| f.index.to_string()), ["2", "1", "0"]);
+        assert_eq!(found(&|f| f.name.clone()), ["1.png", "2.pdf", "10.tif"]);
+        assert_eq!(found(&|f| f.folder.clone().unwrap()), ["y", "x", "x"]);
+        assert_eq!(
+            list.iter().map(|f| f.pages).collect::<Vec<_>>(),
+            [Some(1), None, None]
+        );
+        assert_eq!(listed(&files[..2])[0].folder, None);
+        assert!(listed(&[]).is_empty());
+
+        let names = ["x/2.pdf", "y/1.png", "x/10.tif"].map(PathBuf::from);
+        assert_eq!(arranged(&files, &[1, 2, 0]).unwrap(), names);
+        for bad in [&[0, 1][..], &[0, 1, 1], &[0, 1, 3], &[0, 1, 2, 2], &[]] {
+            assert_eq!(arranged(&files, bad), None);
+        }
+    }
+
+    #[test]
+    fn pages_are_counted_without_the_pdf_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let picture = dir.path().join("a.png");
+        image::RgbImage::new(4, 4).save(&picture).unwrap();
+        let second = dir.path().join("b.png");
+        fs::copy(&picture, &second).unwrap();
+        assert_eq!(pages(&picture).unwrap(), 1);
+        let pdf = crate::documents::combine(vec![picture, second]).unwrap();
+        assert_eq!(pages(&pdf).unwrap(), 2);
+        assert!(pages(&dir.path().join("missing.pdf")).is_err());
     }
 
     #[test]
@@ -601,6 +746,8 @@ mod tests {
             r#"{"action":"lock-pdf","password":"--files -x \" ğüş"}"#,
             r#"{"action":"unlock-pdf","password":""}"#,
             r#"{"action":"extract-text"}"#,
+            r#"{"action":"combine-pdf"}"#,
+            r#"{"action":"merge-pdf"}"#,
         ] {
             let choice: Choice = serde_json::from_str(json).unwrap();
             let mut args = choice.args();

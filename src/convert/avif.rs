@@ -1359,14 +1359,19 @@ impl Rav1dDecoder {
         }
         Err(damaged("AV1 bitstream exceeded decode iteration limit"))
     }
-}
 
-impl Drop for Rav1dDecoder {
-    fn drop(&mut self) {
+    /// Frees the decoder. Pictures that it returned keep their own memory.
+    fn close(&mut self) {
         if self.ctx.is_some() {
             // SAFETY: `self.ctx` was created by `dav1d_open` and is closed once here.
             unsafe { dav1d_close(NonNull::new(&mut self.ctx)) };
         }
+    }
+}
+
+impl Drop for Rav1dDecoder {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
@@ -1600,6 +1605,11 @@ fn decode_color_item(
         b"av01" => {
             let obu = meta.read_item_bytes(meta_bytes, src, item_id)?;
             let pic = decoder.decode_frame(&obu)?;
+            drop(obu);
+            if channels == 3 {
+                // Nothing else to decode. Its buffers are larger than the picture.
+                decoder.close();
+            }
             let view = pic.view()?;
             let (w, h) = (view.width, view.height);
             let total_bytes = (w as usize)

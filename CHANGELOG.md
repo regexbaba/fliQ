@@ -4,6 +4,40 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-29
+
+This Windows x64 release brings everything from the 0.3.0 betas to the stable version: pictures, video, audio, PDFs, tables and documents, the Resize window and profiles. Upgrading from an earlier version keeps your settings, profiles and operation history.
+
+Run the installer or extract the portable ZIP. This build is unsigned, so SmartScreen may warn about the publisher. Check the download against SHA256SUMS.txt before running it. On Windows 11, press Shift+F10 for the classic menu.
+
+### Added
+
+- Choose the order of the files before they become one PDF. Select several pictures or PDFs, open **Custom…** and go to **Combine**. Every file shows a small picture and its number of pages. Drag a row or use its arrows. **Combine into PDF** and **Merge PDFs** in the menu still start at once, sorted by name.
+- `fliq combine-pdf --keep-order` uses the files in the order you list them.
+- **JPEG background** in Settings fills the transparent areas of pictures saved as JPEG. White stays the default. `fliq convert --background "#203040"` sets it for one job.
+- Your own image profiles can have a file size limit, such as 500 KB. fliQ starts with the quality of the profile, then lowers the quality and finally the dimensions. The notification shows the size before and after.
+- BMP and TIFF files have **Custom…** in the menu.
+
+### Changed
+
+- Compressing a video in Performance mode on an NVIDIA graphics card also decodes it there. Five test videos from 720p to 4K took 23 to 38% of the previous time on an RTX 4060, and the files had the same size and quality. Videos that the card cannot decode are compressed as before.
+- Fitting a photo into a file size takes 12 to 50% less time. fliQ tries the quality on small parts of the picture first.
+- Saving the pages of a PDF as pictures takes about 40% less time, and so does compressing a scanned PDF. Pages and pictures are saved on several processor cores at once.
+- Large photos need less memory: about 30% less when compressing a JPEG and 10 to 25% less when converting or resizing. Turning a CSV file into an XLSX workbook needs about a third of the memory. The pictures and tables stay the same.
+- Jobs from the Windows 11 menu and the **Custom…** window start without the wait for more files, since both send the whole selection at once.
+- Stable releases no longer need a signature. Until fliQ has a certificate, every release is unsigned.
+- `fliq.exe` and the setup carry complete version details, and so do `fliqw.exe`, `fliq-settings.exe` and `fliq_shell.dll`.
+- The README and the website show that fliQ is listed on [Rustyard](https://rustyard.store/apps/fliq/).
+- Tests cover the order of the files in the window and in the finished PDF, background colors, transparent pictures, profile limits, pictures that are freed in parts while they are saved, large pictures resized in parts, the attempts of a video compression and the start without a command.
+
+### Fixed
+
+- `fliq.exe` and `fliqw.exe` end with code 0 when they start without a command. Before, they ended with 2, which WinGet reported as an error after installing.
+- When a picture does not fit its size limit, the command line says how to go on.
+- A transparent PNG that already has the shape of a social media size gets the chosen fill behind it. Before, its transparent areas could turn black or show a hidden color.
+- **Image color** in the Resize window also fills a transparent PNG that becomes a JPEG to stay below the size limit.
+- Cancelling the compression of a PDF with thousands of parts stops right away.
+
 ## [0.3.0-beta.9] - 2026-12-27
 
 This Windows x64 beta adds a background in the picture's own color to the Resize window. Upgrading from an earlier version keeps your settings, profiles and operation history.

@@ -8,9 +8,10 @@ use image::{DynamicImage, RgbaImage};
 use libwebp_sys::{
     WebPAnimEncoder, WebPAnimEncoderAdd, WebPAnimEncoderAssemble, WebPAnimEncoderDelete,
     WebPAnimEncoderNewInternal, WebPAnimEncoderOptionsInitInternal, WebPConfig, WebPData,
-    WebPDataClear, WebPEncode, WebPEncodingError, WebPGetMuxABIVersion, WebPMemoryWrite,
-    WebPMemoryWriter, WebPMemoryWriterClear, WebPMemoryWriterInit, WebPPicture, WebPPictureFree,
-    WebPPictureImportRGB, WebPPictureImportRGBA, WEBP_MAX_DIMENSION,
+    WebPDataClear, WebPEncCSP, WebPEncode, WebPEncodingError, WebPGetMuxABIVersion,
+    WebPMemoryWrite, WebPMemoryWriter, WebPMemoryWriterClear, WebPMemoryWriterInit, WebPPicture,
+    WebPPictureAlloc, WebPPictureFree, WebPPictureImportRGB, WebPPictureImportRGBA,
+    WEBP_MAX_DIMENSION,
 };
 
 fn pixels(image: &DynamicImage) -> Result<(&[u8], u32, u32, usize)> {
@@ -62,13 +63,89 @@ impl Picture {
         Self::load(raw, width, height, channels, false)
     }
 
-    fn load(raw: &[u8], width: u32, height: u32, channels: usize, argb: bool) -> Result<Self> {
+    /// The same as `import`, but the pixels are freed while they are copied.
+    pub(super) fn consume(image: DynamicImage) -> Result<Self> {
+        let (raw, width, height, channels) = pixels(&image)?;
+        let mut whole = Self::empty(width, height)?;
+        let stride = width as usize * channels;
+        let opaque = channels == 3 || raw.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
+        whole.0.use_argb = 0;
+        whole.0.colorspace = if opaque {
+            WebPEncCSP::WEBP_YUV420
+        } else {
+            WebPEncCSP::WEBP_YUV420A
+        };
+        // SAFETY: the picture is initialized and has a valid size.
+        if unsafe { WebPPictureAlloc(&mut whole.0) } == 0 {
+            return Err(FliqError::Webp(whole.0.error_code));
+        }
+        let mut raw = image.into_bytes();
+        let rows = super::strips::rows(stride);
+        let mut bottom = height as usize;
+        while bottom > 0 {
+            let top = (bottom - 1) / rows * rows;
+            let piece = &raw[top * stride..bottom * stride];
+            let part = Self::load(piece, width, (bottom - top) as u32, channels, false)?;
+            whole.put(&part, top);
+            drop(part);
+            super::strips::cut(&mut raw, top, stride);
+            bottom = top;
+        }
+        Ok(whole)
+    }
+
+    /// Copies the planes of a part of the picture that starts at the even row
+    /// `top`.
+    fn put(&mut self, part: &Self, top: usize) {
+        let (to, from) = (&self.0, &part.0);
+        let (width, height) = (from.width as usize, from.height as usize);
+        assert!(
+            from.width == to.width && top.is_multiple_of(2) && top + height <= to.height as usize
+        );
+        let full = (width, height, top);
+        let half = (width.div_ceil(2), height.div_ceil(2), top / 2);
+        let planes = [
+            (to.y, to.y_stride, from.y, from.y_stride, full),
+            (to.u, to.uv_stride, from.u, from.uv_stride, half),
+            (to.v, to.uv_stride, from.v, from.uv_stride, half),
+            (to.a, to.a_stride, from.a, from.a_stride, full),
+        ];
+        for (to, to_stride, from, from_stride, (width, height, top)) in planes {
+            if to.is_null() {
+                continue;
+            }
+            for y in 0..height {
+                // SAFETY: libwebp allocated both planes for these sizes, and
+                // the part lies inside the whole picture, checked above.
+                unsafe {
+                    let to = to.add((top + y) * to_stride as usize);
+                    if from.is_null() {
+                        // This part has no transparent pixel.
+                        to.write_bytes(255, width);
+                    } else {
+                        let from = from.add(y * from_stride as usize);
+                        std::ptr::copy_nonoverlapping(from, to, width);
+                    }
+                }
+            }
+        }
+    }
+
+    fn empty(width: u32, height: u32) -> Result<Self> {
         let max = WEBP_MAX_DIMENSION;
         if width == 0 || height == 0 || width > max || height > max {
             return Err(FliqError::Webp(
                 WebPEncodingError::VP8_ENC_ERROR_BAD_DIMENSION,
             ));
         }
+        let mut picture = Self(WebPPicture::new().map_err(|()| FliqError::InvalidDimensions)?);
+        picture.0.width = width as i32;
+        picture.0.height = height as i32;
+        Ok(picture)
+    }
+
+    fn load(raw: &[u8], width: u32, height: u32, channels: usize, argb: bool) -> Result<Self> {
+        let mut picture = Self::empty(width, height)?;
         let stride = width as usize * channels;
         // An ImageBuffer may own more bytes than its dimensions need.
         assert!(raw.len() >= stride * height as usize);
@@ -77,10 +154,7 @@ impl Picture {
         } else {
             WebPPictureImportRGBA
         };
-        let mut picture = Self(WebPPicture::new().map_err(|()| FliqError::InvalidDimensions)?);
         picture.0.use_argb = argb.into();
-        picture.0.width = width as i32;
-        picture.0.height = height as i32;
         // SAFETY: the slice holds height rows of stride bytes, checked above,
         // and libwebp copies the pixels into planes that it allocates.
         if unsafe { import(&mut picture.0, raw.as_ptr(), stride as i32) } == 0 {
@@ -242,6 +316,28 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn freeing_the_pixels_early_changes_nothing() {
+        // Several pieces, with an odd last row and an odd last column.
+        let (w, h) = (1601, 1203);
+        let opaque_top = DynamicImage::ImageRgba8(RgbaImage::from_fn(w, h, |x, y| {
+            let a = if y < 900 { 255 } else { (x / 8) as u8 };
+            image::Rgba([x as u8, y as u8, (x * y / 64) as u8, a])
+        }));
+        let opaque = DynamicImage::ImageRgba8(sample(w, h, false).into_rgba8());
+        for image in [
+            sample(w, h, false),
+            sample(w, h, true),
+            sample(31, 17, true),
+            sample(1, 1, false),
+            opaque_top,
+            opaque,
+        ] {
+            let expected = Picture::import(&image).unwrap().encode(80).unwrap();
+            assert!(Picture::consume(image).unwrap().encode(80).unwrap() == expected);
         }
     }
 

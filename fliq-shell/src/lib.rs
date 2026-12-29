@@ -183,6 +183,9 @@ fn launch(verb: &Verb, files: &[PathBuf]) -> std::io::Result<()> {
     let args = verb.args(files);
     let mut child = Command::new(&exe);
     child.creation_flags(0x08000000);
+    // Unlike the classic menu, this one sends the whole selection at once, so
+    // the worker need not wait for more files.
+    child.env("FLIQ_SELECTION_COMPLETE", "1");
     // Leave space for quoting and the executable. Large selections use one
     // bounded stdin message rather than splitting a batch into processes.
     let units = std::iter::once(exe.as_os_str())

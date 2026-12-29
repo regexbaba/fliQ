@@ -66,6 +66,16 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   await page.locator('a[href="#conversion"]').click();
   await page.locator("#profile-add").click();
   const profile = page.locator(".profile-row");
+  const background = page.locator("#jpeg-background");
+  assert.equal(await background.inputValue(), "#ffffff");
+  await background.fill("#123456");
+  assert.equal(await page.locator("#jpeg-background-value").textContent(), "#123456");
+  await page.locator("#jpeg-background-reset").click();
+  assert.equal(await background.inputValue(), "#ffffff");
+  await background.fill("#123456");
+  const limit = profile.locator('[name="limit_kb"]');
+  assert.equal(await limit.inputValue(), "");
+  await limit.fill("500");
   await profile.locator('[name="name"]').fill("Çeşme & Web");
   await profile.locator('[name="format"]').selectOption("png");
   assert.ok(await profile.locator('[name="quality"]').isDisabled());
@@ -73,6 +83,10 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   await page.locator("#save-btn").click();
   assert.deepEqual(await page.evaluate(() => window.writes), []);
   await profile.locator('[name="width"]').fill("640");
+  await limit.fill("1000001");
+  await page.locator("#save-btn").click();
+  assert.deepEqual(await page.evaluate(() => window.writes), []);
+  await limit.fill("500");
   await page.locator("#jpeg-quality").press("ArrowLeft");
   await page.locator('a[href="#menu"]').click();
   await row("png").waitFor();
@@ -148,7 +162,7 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   assert.equal(await page.evaluate(() => window.reregistered), 1);
   assert.match(writes[0].profiles[0].id, /^custom-[a-f0-9]{12}$/);
   assert.deepEqual(writes[0].profiles, [{ id: writes[0].profiles[0].id, name: "Çeşme & Web",
-    width: 640, height: 1080, format: "png", quality: 100 }]);
+    width: 640, height: 1080, format: "png", quality: 100, limit_kb: 500 }]);
   await page.locator('a[href="#conversion"]').click();
   await profile.locator("button").click();
   await page.locator("#save-btn").click();
@@ -163,8 +177,30 @@ test("settings keep drafts during drag, locale preview and usage reset", async (
   assert.deepEqual(writes[0].formats.webp, ["ico", "jpg", "png", "pdf"]);
   assert.equal(writes[0].language, "tr");
   assert.equal(writes[0].jpeg_quality, 89);
+  assert.equal(writes[0].jpeg_background, "#123456");
   assert.equal(writes[0].notifications, false);
   assert.deepEqual(errors, []);
+});
+
+test("profile fields fit at 720 px in both languages", async t => {
+  const browser = await chromium.launch({ channel: process.env.FLIQ_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  for (const language of ["en", "tr"]) {
+    const page = await browser.newPage({ viewport: { width: 720, height: 700 } });
+    const locale = require("node:fs").readFileSync(resolve(__dirname, "../assets/locales", language, "main.ftl"), "utf8");
+    const strings = Object.fromEntries([...locale.matchAll(/^(ui-profile-[\w-]+) = (.+)$/gm)].map(m => [m[1], m[2]]));
+    await page.addInitScript(state => {
+      window.__TAURI__ = { core: { invoke: async command => command === "get_state" ? state : [] } };
+    }, { defaults: map, strings, config: { language }, platform: "windows" });
+    await page.goto(UI_URL);
+    await page.locator('a[href="#conversion"]').click();
+    await page.locator("#profile-add").click();
+    const row = page.locator(".profile-row");
+    assert.equal(await row.locator('[data-i18n="ui-profile-limit"]').textContent(), strings["ui-profile-limit"]);
+    assert.ok(await row.evaluate(r => r.scrollWidth <= r.clientWidth &&
+      [...r.querySelectorAll("input, select, button")].every(e => e.getBoundingClientRect().right <= innerWidth)));
+    await page.close();
+  }
 });
 
 test("keyboard focus survives rebuilt lists, and high contrast and large text stay usable", async t => {

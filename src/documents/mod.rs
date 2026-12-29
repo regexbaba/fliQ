@@ -5,6 +5,8 @@ pub(crate) mod password;
 mod pdf;
 pub(crate) mod shrink;
 pub(crate) mod text;
+#[cfg(windows)]
+pub(crate) use pdf::first_page;
 pub(crate) use pdf::staged_pages;
 mod sheets;
 
@@ -88,10 +90,13 @@ fn picture(path: &Path) -> Result<raster::Decoded> {
 
 /// Sort by file name the way file managers list it, so page 2 precedes page 10.
 pub(crate) fn sort_by_name(files: &mut [PathBuf]) {
-    files.sort_by_cached_key(|path| {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        (natural_key(&name.to_lowercase()), path.clone())
-    });
+    files.sort_by_cached_key(|path| name_key(path));
+}
+
+/// What [`sort_by_name`] compares.
+pub(crate) fn name_key(path: &Path) -> impl Ord {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    (natural_key(&name.to_lowercase()), path.to_owned())
 }
 
 /// Digit runs compare by value. The digits stay as text, so any length works.
@@ -112,9 +117,28 @@ fn natural_key(name: &str) -> Vec<(bool, usize, String)> {
 
 pub(crate) fn combine(mut files: Vec<PathBuf>) -> Result<PathBuf> {
     sort_by_name(&mut files);
+    combine_in_order(files)
+}
+
+/// The first file gives the PDF its name.
+pub(crate) fn combine_in_order(files: Vec<PathBuf>) -> Result<PathBuf> {
     let first = files.first().ok_or(FliqError::UnsupportedFormat)?;
     let suffix = if files.len() > 1 { "-combined" } else { "" };
     crate::output::write_variant_with(first, Format::Pdf, suffix, |file| pdf::write(&files, file))
+}
+
+/// How many pages a file adds to a joined PDF.
+#[cfg(windows)]
+pub(crate) fn page_count(path: &Path) -> Result<usize> {
+    match detect(path)? {
+        // Reads the page tree alone, without the PDF engine.
+        Format::Pdf => lopdf::Document::load_metadata(path)
+            .map(|found| found.page_count as usize)
+            .map_err(|e| FliqError::document(Code::PdfFailed, e.to_string())),
+        Format::Tiff => Ok(crate::convert::tiff::pages(path)?.len()),
+        f if f.is_picture() => Ok(1),
+        _ => Err(FliqError::UnsupportedFormat),
+    }
 }
 
 pub(crate) fn convert(

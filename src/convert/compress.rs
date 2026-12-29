@@ -39,7 +39,10 @@ pub(super) fn compress(input: &Path, opts: &ImageOptions) -> Result<PathBuf> {
             encoder.set_size(rgb.width() as usize, rgb.height() as usize);
             encoder.set_quality(f32::from(opts.jpeg_quality));
             let mut writer = encoder.start_compress(Vec::new())?;
-            writer.write_scanlines(&rgb)?;
+            let stride = rgb.width() as usize * 3;
+            for piece in super::strips::split(rgb.into_raw(), stride) {
+                writer.write_scanlines(&piece)?;
+            }
             let bytes = writer.finish()?;
             if let Some(data) = profile {
                 // mozjpeg 0.10 numbers ICC segments from zero instead of one.

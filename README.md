@@ -7,6 +7,8 @@
 
 # fliQ
 
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/fliq/)
+
 **Convert, resize and shrink files from the right-click menu of Windows.** Right-click a file, choose **fliQ** and pick what you need. The result appears next to the original, which stays as it was.
 
 Pictures, videos, music, PDFs, documents and spreadsheets work the same way, one file or hundreds at once. Everything happens on your computer. fliQ is free, open source and written in Rust.
@@ -28,7 +30,7 @@ Pictures, videos, music, PDFs, documents and spreadsheets work the same way, one
 - Convert between JPEG, PNG, WebP, GIF, BMP, TIFF and ICO. Open HEIC, AVIF and SVG.
 - Compress a picture, or fit it into a file size such as 500 KB.
 - Remove the location and other metadata without touching the pixels.
-- Combine pictures into one PDF.
+- Combine pictures into one PDF, in the order you choose.
 
 **Prepare pictures and videos for social media**
 
@@ -43,7 +45,7 @@ Pictures, videos, music, PDFs, documents and spreadsheets work the same way, one
 
 **PDF and documents**
 
-- Merge, split and compress PDFs, pull out pages, or save the pages as pictures.
+- Merge PDFs in the order you choose, split and compress them, pull out pages, or save the pages as pictures.
 - Add a password, or remove one that you know.
 - Save the text of a PDF, a scan or a photo as a text file.
 - Convert Word, PowerPoint, Excel, OpenDocument, Markdown and CSV files.
@@ -63,28 +65,28 @@ Select several pictures to give all of them the same settings. For the size you 
 
 ## Set other options for one job
 
-**fliQ → Custom…** opens the same window with everything that fits the selected files: social media formats, size, file size, PDF pages, passwords or text. File size limits for WhatsApp, Discord and mail are ready to pick. Your saved settings stay as they are.
+**fliQ → Custom…** opens the same window with everything that fits the selected files: social media formats, size, file size, PDF pages, passwords, text or the order of the files in one PDF. File size limits for WhatsApp, Discord and mail are ready to pick. Your saved settings stay as they are.
 
 ![The Custom window with the picture formats 9:16, 4:5, 3:4, 2:3, 1:1, 16:9, 4:3 and 3:2, their sizes, and a preview of the photo](assets/custom-window.png)
 
 ## Install
 
-**Public beta v0.3.0-beta.9** for Windows 10 and 11 x64. The [stable v0.1.0 release](https://github.com/regexbaba/fliQ/releases/tag/v0.1.0) converts pictures only.
+**fliQ v0.3.0** for Windows 10 and 11 x64.
 
 ### Installer
 
-Download [fliq-0.3.0-beta.9-setup-x64.exe](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.9/fliq-0.3.0-beta.9-setup-x64.exe) and run it. It installs for your user, without administrator rights. To upgrade, run a newer installer. Your settings and history stay.
+Download [fliq-0.3.0-setup-x64.exe](https://github.com/regexbaba/fliQ/releases/download/v0.3.0/fliq-0.3.0-setup-x64.exe) and run it. It installs for your user, without administrator rights. To upgrade, run a newer installer. Your settings and history stay.
 
 ### Portable ZIP
 
-Extract [the portable ZIP](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.9/fliq-0.3.0-beta.9-portable-x64.zip) to a permanent folder and run `.\fliq.exe register` there to add the menu. Run `.\fliq.exe unregister` before you move or delete the folder.
+Extract [the portable ZIP](https://github.com/regexbaba/fliQ/releases/download/v0.3.0/fliq-0.3.0-portable-x64.zip) to a permanent folder and run `.\fliq.exe register` there to add the menu. Run `.\fliq.exe unregister` before you move or delete the folder.
 
 ### If Windows shows a warning
 
-Version 0.3.0-beta.9 is unsigned, so Microsoft Defender SmartScreen may warn about an unknown publisher. Download only from the [GitHub release](https://github.com/regexbaba/fliQ/releases/tag/v0.3.0-beta.9). Compare the output below with [SHA256SUMS.txt](https://github.com/regexbaba/fliQ/releases/download/v0.3.0-beta.9/SHA256SUMS.txt), and stop if it differs.
+Version 0.3.0 is unsigned, so Microsoft Defender SmartScreen may warn about an unknown publisher. Download only from the [GitHub release](https://github.com/regexbaba/fliQ/releases/tag/v0.3.0). Compare the output below with [SHA256SUMS.txt](https://github.com/regexbaba/fliQ/releases/download/v0.3.0/SHA256SUMS.txt), and stop if it differs.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\fliq-0.3.0-beta.9-setup-x64.exe
+Get-FileHash -Algorithm SHA256 .\fliq-0.3.0-setup-x64.exe
 ```
 
 ### Extra tools
@@ -131,7 +133,7 @@ The menu offers these conversions. The command line also accepts every pair of P
 | --- | --- | --- | --- |
 | AVI | .avi | MP4 | Extract audio, Compress video, Fit video to size, Custom |
 | AVIF | .avif | JPEG, PNG, WebP, PDF | Resize, Resize window, Fit file size, Combine into PDF, Extract text, Custom |
-| BMP | .bmp | PNG, JPEG, WebP, PDF | Combine into PDF, Extract text |
+| BMP | .bmp | PNG, JPEG, WebP, PDF | Combine into PDF, Extract text, Custom |
 | CSV | .csv | XLSX | — |
 | DOCX | .docx | PDF | — |
 | FLAC | .flac | MP3, M4A, WAV, OGG | — |
@@ -151,7 +153,7 @@ The menu offers these conversions. The command line also accepts every pair of P
 | PNG | .png | JPEG, WebP, ICO, PDF | Compress, Resize, Resize window, Fit file size, Remove metadata, Combine into PDF, Extract text, Custom |
 | PPTX | .pptx | PDF | — |
 | SVG | .svg | PNG, JPEG, ICO, PDF | Combine into PDF |
-| TIFF | .tiff, .tif | PNG, JPEG, WebP, PDF | Combine into PDF, Extract text |
+| TIFF | .tiff, .tif | PNG, JPEG, WebP, PDF | Combine into PDF, Extract text, Custom |
 | WAV | .wav | MP3, M4A, FLAC, OGG | — |
 | WebM | .webm | MP4, MP3 | Extract audio, Compress video, Fit video to size, Custom |
 | WebP | .webp | PNG, JPEG, GIF, ICO, PDF | Compress, Resize, Resize window, Fit file size, Remove metadata, Combine into PDF, Extract text, Custom |
@@ -227,7 +229,7 @@ English and Turkish are welcome. Reports are public, so remove private informati
 
 ## Code signing policy
 
-Current releases are unsigned. Stable releases after v0.1.0 require a production signature, and the release workflow stops without one. fliQ intends to apply to the [SignPath Foundation](https://signpath.org/), which provides free code signing for open source projects. No certificate has been issued, so treat any copy that claims a fliQ signature as untrusted until this section says otherwise.
+Current releases are unsigned. fliQ intends to apply to the [SignPath Foundation](https://signpath.org/), which provides free code signing for open source projects. No certificate has been issued, so treat any copy that claims a fliQ signature as untrusted until this section says otherwise.
 
 - **What will be signed**: only binaries that GitHub Actions builds from a tagged commit in this repository. Bundled third-party files keep their own signatures.
 - **Roles**: [regexbaba](https://github.com/regexbaba) maintains the source, reviews outside contributions and approves each release.
@@ -245,7 +247,7 @@ cargo test --workspace
 
 The conversion engine, command line, menu extension (`fliq_shell.dll`) and the back end of the settings app are written in Rust. The settings window itself is plain HTML, CSS and JavaScript in Tauri.
 
-To package a release, build the release workspace and run `.\scripts\package.ps1 -Tag v0.3.0-beta.9 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'` with the tag matching Cargo.toml and CHANGELOG.md. For a development install with a Start menu shortcut, run `.\scripts\dev-install.ps1`, and `.\scripts\dev-uninstall.ps1` to remove it. `.\scripts\make-icon.ps1` builds the Windows icon from the original mark. See [CONTRIBUTING.md](https://github.com/regexbaba/fliQ/blob/main/CONTRIBUTING.md) for the checks and [signing a release](https://github.com/regexbaba/fliQ/blob/main/docs/guide.md#signing-a-windows-release) for certificates.
+To package a release, build the release workspace and run `.\scripts\package.ps1 -Tag v0.3.0 -Compiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'` with the tag matching Cargo.toml and CHANGELOG.md. For a development install with a Start menu shortcut, run `.\scripts\dev-install.ps1`, and `.\scripts\dev-uninstall.ps1` to remove it. `.\scripts\make-icon.ps1` builds the Windows icon from the original mark. See [CONTRIBUTING.md](https://github.com/regexbaba/fliQ/blob/main/CONTRIBUTING.md) for the checks and [signing a release](https://github.com/regexbaba/fliQ/blob/main/docs/guide.md#signing-a-windows-release) for certificates.
 
 [MIT license](LICENSE)
 

@@ -119,6 +119,22 @@ fn candidates(listing: &str, mode: PerformanceMode) -> impl Iterator<Item = &'st
         .filter(move |name| has_encoder(listing, name))
 }
 
+/// NVENC first gets its frames from NVDEC when `gpu` allows it, and from the
+/// software decoder if that attempt fails.
+fn attempts<'a>(
+    encoders: impl Iterator<Item = &'a str>,
+    gpu: impl Fn() -> bool,
+) -> Vec<(&'a str, bool)> {
+    let mut list = Vec::new();
+    for encoder in encoders {
+        if encoder == "h264_nvenc" && gpu() {
+            list.push((encoder, true));
+        }
+        list.push((encoder, false));
+    }
+    list
+}
+
 pub(crate) fn compress(
     input: &Path,
     opts: &ImageOptions,
@@ -182,7 +198,9 @@ pub(crate) fn compress(
     // The encoder list describes compiled support. A device may still be absent
     // or busy. Retry only encoder failures, never cancellation or I/O errors.
     let mut last = FliqError::media(Code::NoEncoder, "No H.264 encoder available");
-    for encoder in candidates(listing, opts.performance_mode) {
+    // Changing the shape or the colors needs the frames in system memory.
+    let gpu = || frame.is_none() && super::decodes_on_gpu(pack, &absolute, &info);
+    for (encoder, gpu) in attempts(candidates(listing, opts.performance_mode), gpu) {
         if let Err(err) = super::check_frame_size(encoder, pixels) {
             super::remember_failure(&mut last, err)?;
             continue;
@@ -204,12 +222,16 @@ pub(crate) fn compress(
         let mut skipped = false;
         let output = write_media_variant(input, Format::Mp4, &suffix, |temp| {
             for attempt in 0..=RETRIES {
-                let mut cmd = super::media_command(pack, &absolute, &threads, "1", &[]);
+                let hwaccel: &[&str] = if gpu { &super::CUDA_DECODE } else { &[] };
+                let mut cmd = super::media_command(pack, &absolute, &threads, "1", hwaccel);
                 if let Some(dir) = &table {
                     cmd.current_dir(dir.path());
                 }
                 let mut args = video_args(encoder, &preset, kbps, frame.as_ref());
                 super::plan::tune_video(&mut args, encoder, pixels, false);
+                if gpu {
+                    args = super::plan::keep_frames_on_gpu(&args);
+                }
                 cmd.args(["-threads", &threads]).args(args).arg(temp);
                 let span = if cap.is_some() { RETRIES + 1 } else { 1 };
                 execute(&mut cmd, info.duration, |percent| {
@@ -347,6 +369,44 @@ mod tests {
             candidates(listing, PerformanceMode::Balanced).collect::<Vec<_>>(),
             ["libopenh264"]
         );
+    }
+
+    #[test]
+    fn frames_stay_on_the_gpu_only_for_nvenc_and_the_old_attempts_follow() {
+        let all = ["h264_nvenc", "h264_qsv", "libx264"];
+        assert_eq!(
+            attempts(all.into_iter(), || true),
+            [
+                ("h264_nvenc", true),
+                ("h264_nvenc", false),
+                ("h264_qsv", false),
+                ("libx264", false)
+            ]
+        );
+        assert_eq!(attempts(all.into_iter(), || false).len(), 3);
+        // Looking at the input takes time, so nothing asks without NVENC.
+        let rest = attempts(all[1..].iter().copied(), || unreachable!());
+        assert_eq!(rest.len(), 2);
+
+        for pixels in [1920 * 1080, 3840 * 2160] {
+            let p = preset(VideoQuality::Balanced);
+            let mut cpu = video_args("h264_nvenc", &p, Some(4000), None);
+            super::super::plan::tune_video(&mut cpu, "h264_nvenc", pixels, false);
+            let gpu = super::super::plan::keep_frames_on_gpu(&cpu);
+            assert!(gpu.windows(2).any(|w| w == ["-vf", "format=cuda"]));
+            assert!(!gpu.iter().any(|a| a == "-pix_fmt" || a.contains("pad=")));
+            // Everything that decides about quality and size stays the same.
+            let rest = |args: &[String]| {
+                let mut args = args.to_vec();
+                for flag in ["-vf", "-pix_fmt"] {
+                    if let Some(at) = args.iter().position(|a| a == flag) {
+                        args.drain(at..at + 2);
+                    }
+                }
+                args
+            };
+            assert_eq!(rest(&gpu), rest(&cpu));
+        }
     }
 
     #[test]

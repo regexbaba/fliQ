@@ -17,7 +17,10 @@ use std::{
     fs::{self, File},
     io::{BufWriter, Write},
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex, PoisonError,
+    },
 };
 
 const PDF_HEADER: &[u8] = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n";
@@ -222,7 +225,8 @@ fn jpeg(data: &[u8]) -> Option<PageImage> {
     let profile = decoder.icc_profile().ok().flatten().and_then(icc::keep);
     drop(decoder);
     let mut rest = data.strip_prefix(b"\xff\xd8")?;
-    let mut bytes = vec![0xff, 0xd8];
+    let mut bytes = Vec::with_capacity(data.len());
+    bytes.extend_from_slice(b"\xff\xd8");
     let mut components: &[[u8; 3]] = &[];
     let mut progressive = false;
     let mut covered = [0_u64; 3];
@@ -644,21 +648,38 @@ pub(super) fn pdf_error(error: PdfiumError) -> FliqError {
 // this lock. Failures are never stored, so a cancelled download can retry.
 static ENGINE: Mutex<Option<Pdfium>> = Mutex::new(None);
 
+#[cfg(windows)]
 pub(super) fn with_pdfium<T>(windowed: bool, work: impl FnOnce(&Pdfium) -> Result<T>) -> Result<T> {
+    with_library(|| crate::ffmpeg::manager::pdfium_path(windowed), work)
+}
+
+#[cfg(windows)]
+fn with_library<T>(
+    find: impl FnOnce() -> Result<std::path::PathBuf>,
+    work: impl FnOnce(&Pdfium) -> Result<T>,
+) -> Result<T> {
     let mut engine = ENGINE.lock().unwrap_or_else(PoisonError::into_inner);
-    #[cfg(windows)]
     if engine.is_none() {
-        let path = crate::ffmpeg::manager::pdfium_path(windowed)?;
         *engine = Some(
-            Pdfium::bind_to_library(path)
+            Pdfium::bind_to_library(find()?)
                 .map(Pdfium::new)
                 .map_err(pdf_error)?,
         );
     }
-    // Other systems use a PDFium installed by the package manager.
-    #[cfg(not(windows))]
+    let pdfium = engine
+        .as_ref()
+        .ok_or_else(|| FliqError::document(Code::PdfEngineLoad, "PDFium: library not loaded"))?;
+    work(pdfium)
+}
+
+// Other systems use a PDFium installed by the package manager.
+#[cfg(not(windows))]
+pub(super) fn with_pdfium<T>(
+    _windowed: bool,
+    work: impl FnOnce(&Pdfium) -> Result<T>,
+) -> Result<T> {
+    let mut engine = ENGINE.lock().unwrap_or_else(PoisonError::into_inner);
     if engine.is_none() {
-        let _ = windowed;
         *engine = Some(
             Pdfium::bind_to_system_library()
                 .map(Pdfium::new)
@@ -673,6 +694,90 @@ pub(super) fn with_pdfium<T>(windowed: bool, work: impl FnOnce(&Pdfium) -> Resul
     work(pdfium)
 }
 
+/// A small picture of the first page, `side` pixels at most. Never downloads
+/// the engine, since a preview is not worth asking for that.
+#[cfg(windows)]
+pub(crate) fn first_page(input: &Path, side: u16) -> Result<image::RgbaImage> {
+    with_library(crate::ffmpeg::manager::pdfium_present, |pdfium| {
+        let pdf = pdfium.load_pdf_from_file(input, None).map_err(pdf_error)?;
+        let page = pdf.pages().get(0).map_err(pdf_error)?;
+        let (w, h) = (page.width().value, page.height().value);
+        if !(w >= 1.0 && h >= 1.0) {
+            return Err(FliqError::InvalidDimensions);
+        }
+        let scale = f32::from(side) / w.max(h);
+        let size = |v: f32| (v * scale).round().max(1.0) as u32;
+        let mut pixels = image::RgbaImage::new(size(w), size(h));
+        let config = PdfRenderConfig::new()
+            .set_target_size(pixels.width() as i32, pixels.height() as i32)
+            .set_reverse_byte_order(true);
+        let (width, height) = (pixels.width() as i32, pixels.height() as i32);
+        {
+            let mut bitmap =
+                PdfBitmap::from_bytes(width, height, PdfBitmapFormat::BGRA, pixels.as_mut())
+                    .map_err(pdf_error)?;
+            page.render_into_bitmap_with_config(&mut bitmap, &config)
+                .map_err(pdf_error)?;
+        }
+        Ok(pixels)
+    })
+}
+
+/// Encode pages on other threads while the calling thread draws the next one.
+/// `draw` hands each page over and stops when that returns false.
+fn encode_pages(
+    threads: usize,
+    save: impl Fn(&Path, image::RgbaImage) -> Result<()> + Sync,
+    draw: impl FnOnce(&mut dyn FnMut(PathBuf, image::RgbaImage) -> Result<bool>) -> Result<()>,
+) -> Result<()> {
+    // Larger pages are saved before the next one, so that they do not add up.
+    const LARGE: usize = 8_000_000;
+    if threads == 0 {
+        return draw(&mut |path, page| save(&path, page).map(|()| true));
+    }
+    let failed = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        // A page waits here only until a thread is free for it.
+        let (sender, receiver) = mpsc::sync_channel::<(PathBuf, image::RgbaImage)>(0);
+        let receiver = Arc::new(Mutex::new(receiver));
+        let encoders: Vec<_> = (0..threads)
+            .map(|_| {
+                let (receiver, save, failed) = (receiver.clone(), &save, &failed);
+                scope.spawn(move || loop {
+                    let next = receiver
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .recv();
+                    let Ok((path, page)) = next else {
+                        return Ok(());
+                    };
+                    if let Err(error) = save(&path, page) {
+                        failed.store(true, Ordering::Relaxed);
+                        return Err(error);
+                    }
+                })
+            })
+            .collect();
+        // Sending fails once every thread has ended.
+        drop(receiver);
+        let drawn = draw(&mut |path, page| {
+            if page.width() as usize * page.height() as usize > LARGE {
+                save(&path, page)?;
+            } else if sender.send((path, page)).is_err() {
+                return Ok(false);
+            }
+            Ok(!failed.load(Ordering::Relaxed))
+        });
+        drop(sender);
+        let saved = encoders.into_iter().try_for_each(|thread| {
+            thread
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        });
+        drawn.and(saved)
+    })
+}
+
 fn render(
     input: &Path,
     to: Format,
@@ -680,6 +785,16 @@ fn render(
     windowed: bool,
     stage: &Path,
 ) -> Result<()> {
+    let paper;
+    let opts = if opts.jpeg_background == [255; 3] {
+        opts
+    } else {
+        paper = ImageOptions {
+            jpeg_background: [255; 3],
+            ..opts.clone()
+        };
+        &paper
+    };
     with_pdfium(windowed, |pdfium| {
         let pdf = pdfium.load_pdf_from_file(input, None).map_err(pdf_error)?;
         let pages = pdf.pages();
@@ -689,45 +804,53 @@ fn render(
         let config = PdfRenderConfig::new()
             .scale_page_by_factor(2.0)
             .set_reverse_byte_order(true);
-        for index in 0..pages.len() {
-            check_cancelled()?;
-            let page = pages.get(index).map_err(pdf_error)?;
-            let (w, h) = (page.width().value * 2., page.height().value * 2.);
-            if !(1.0..=32767.0).contains(&w)
-                || !(1.0..=32767.0).contains(&h)
-                || w * h > 64_000_000.0
-            {
-                return Err(FliqError::InvalidDimensions);
-            }
-            // Match PdfRenderConfig rounding. Four bytes per pixel already
-            // satisfy PDFium's stride alignment. Render straight into the
-            // image buffer instead of copying a second page-sized bitmap.
-            let (width, height) = (w.round() as u32, h.round() as u32);
-            if width * height > 64_000_000 {
-                return Err(FliqError::InvalidDimensions);
-            }
-            let mut pixels = image::RgbaImage::new(width, height);
-            {
-                let mut bitmap = PdfBitmap::from_bytes(
-                    width as i32,
-                    height as i32,
-                    PdfBitmapFormat::BGRA,
-                    pixels.as_mut(),
-                )
-                .map_err(pdf_error)?;
-                page.render_into_bitmap_with_config(&mut bitmap, &config)
-                    .map_err(pdf_error)?;
-            }
-            let path = stage.join(format!("page-{:03}.{}", index + 1, to.extension()));
+        let save = |path: &Path, page| {
+            let mut file = File::create_new(path)?;
             encode(
-                image::DynamicImage::ImageRgba8(pixels),
+                image::DynamicImage::ImageRgba8(page),
                 None,
                 to,
                 opts,
-                &mut File::create_new(path)?,
-            )?;
-        }
-        Ok(())
+                &mut file,
+            )
+        };
+        encode_pages(crate::resources::page_encoders(opts), save, |hand_over| {
+            for index in 0..pages.len() {
+                check_cancelled()?;
+                let page = pages.get(index).map_err(pdf_error)?;
+                let (w, h) = (page.width().value * 2., page.height().value * 2.);
+                if !(1.0..=32767.0).contains(&w)
+                    || !(1.0..=32767.0).contains(&h)
+                    || w * h > 64_000_000.0
+                {
+                    return Err(FliqError::InvalidDimensions);
+                }
+                // Match PdfRenderConfig rounding. Four bytes per pixel already
+                // satisfy PDFium's stride alignment. Render straight into the
+                // image buffer instead of copying a second page-sized bitmap.
+                let (width, height) = (w.round() as u32, h.round() as u32);
+                if width * height > 64_000_000 {
+                    return Err(FliqError::InvalidDimensions);
+                }
+                let mut pixels = image::RgbaImage::new(width, height);
+                {
+                    let mut bitmap = PdfBitmap::from_bytes(
+                        width as i32,
+                        height as i32,
+                        PdfBitmapFormat::BGRA,
+                        pixels.as_mut(),
+                    )
+                    .map_err(pdf_error)?;
+                    page.render_into_bitmap_with_config(&mut bitmap, &config)
+                        .map_err(pdf_error)?;
+                }
+                let path = stage.join(format!("page-{:03}.{}", index + 1, to.extension()));
+                if !hand_over(path, pixels)? {
+                    break;
+                }
+            }
+            Ok(())
+        })
     })
 }
 
@@ -1329,6 +1452,62 @@ mod tests {
         assert_eq!(parse_int_entry(&objects[4], "/Height"), 2);
         let content = extract_stream(&objects[5]);
         assert_eq!(parse_cm_matrix(content), [842., 0.0, 0.0, height, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn pages_are_saved_by_every_number_of_threads_and_the_first_error_stops() {
+        for threads in [0, 1, 3] {
+            let saved = Mutex::new(vec![]);
+            let save = |path: &Path, page: RgbaImage| {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                saved.lock().unwrap().push((path.to_owned(), page.width()));
+                Ok(())
+            };
+            encode_pages(threads, save, |hand_over| {
+                for i in 1..=20 {
+                    assert!(hand_over(format!("{i:02}").into(), RgbaImage::new(i, 1))?);
+                }
+                Ok(())
+            })
+            .unwrap();
+            let mut saved = saved.into_inner().unwrap();
+            saved.sort();
+            let expected: Vec<_> = (1..=20).map(|i| (format!("{i:02}").into(), i)).collect();
+            assert_eq!(saved, expected);
+
+            // An error in a page ends the job, and no thread waits forever.
+            let drawn = std::cell::Cell::new(0);
+            let result = encode_pages(
+                threads,
+                |_, page| match page.width() {
+                    3 => Err(FliqError::InvalidDimensions),
+                    _ => Ok(()),
+                },
+                |hand_over| {
+                    for i in 1..=1000 {
+                        drawn.set(i);
+                        std::thread::sleep(std::time::Duration::from_micros(200));
+                        if !hand_over(PathBuf::new(), RgbaImage::new(i, 1))? {
+                            break;
+                        }
+                    }
+                    Ok(())
+                },
+            );
+            assert!(matches!(result, Err(FliqError::InvalidDimensions)));
+            assert!(drawn.get() < 500, "{threads} {}", drawn.get());
+
+            // So does an error while drawing.
+            let result = encode_pages(
+                threads,
+                |_, _| Ok(()),
+                |hand_over| {
+                    hand_over(PathBuf::new(), RgbaImage::new(1, 1))?;
+                    Err(FliqError::Cancelled)
+                },
+            );
+            assert!(matches!(result, Err(FliqError::Cancelled)));
+        }
     }
 
     #[test]
