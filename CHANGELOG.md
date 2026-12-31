@@ -4,6 +4,10 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Added
+
+- Added a toggleable New Year's winter theme to the fliQ website: a standalone vector Santa hat perched on public fliQ logos with hover tilt and zero layout shift, a full-viewport Canvas 2D multi-layer snowfall overlay controlled by a frameless snowflake icon toggle with `localStorage` persistence and `prefers-reduced-motion` support, and heading snowdrifts measured via `Range.getClientRects()` with cursor and touch brush clearing plus unit tests.
+
 ## [0.3.0] - 2026-12-29
 
 This Windows x64 release brings everything from the 0.3.0 betas to the stable version: pictures, video, audio, PDFs, tables and documents, the Resize window and profiles. Upgrading from an earlier version keeps your settings, profiles and operation history.
