@@ -6,6 +6,7 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ### Added
 
+- Added a roadmap to the fliQ website in English and Turkish: what is being worked on now, what comes next and which ideas are open, with a link to suggest a feature. It has its own address (`/en/roadmap`) and is part of `llms.txt`. Added tests.
 - Added a toggleable New Year's winter theme to the fliQ website: a standalone vector Santa hat perched on public fliQ logos with hover tilt and zero layout shift, a full-viewport Canvas 2D multi-layer snowfall overlay controlled by a frameless snowflake icon toggle with `localStorage` persistence and `prefers-reduced-motion` support, and heading snowdrifts measured via `Range.getClientRects()` with cursor and touch brush clearing plus unit tests.
 
 ## [0.3.0] - 2026-12-29
