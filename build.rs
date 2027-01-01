@@ -26,7 +26,10 @@ fn main() -> io::Result<()> {
             .set("OriginalFilename", &format!("{binary}.exe"))
             .set("InternalName", binary)
             .set("CompanyName", "fliQ contributors")
-            .set("LegalCopyright", "Copyright (c) 2026-2027 fliQ contributors")
+            .set(
+                "LegalCopyright",
+                "Copyright (c) 2026-2027 fliQ contributors",
+            )
             .set("FileVersion", env!("CARGO_PKG_VERSION"))
             .set("ProductVersion", env!("CARGO_PKG_VERSION"))
             .compile_for(binary)?;

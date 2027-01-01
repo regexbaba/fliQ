@@ -13,7 +13,10 @@ fn main() -> io::Result<()> {
         .set("OriginalFilename", "fliq_shell.dll")
         .set("InternalName", "fliq_shell")
         .set("CompanyName", "fliQ contributors")
-        .set("LegalCopyright", "Copyright (c) 2026-2027 fliQ contributors")
+        .set(
+            "LegalCopyright",
+            "Copyright (c) 2026-2027 fliQ contributors",
+        )
         .set("FileVersion", env!("CARGO_PKG_VERSION"))
         .set("ProductVersion", env!("CARGO_PKG_VERSION"))
         .compile()
