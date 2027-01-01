@@ -1,3 +1,4 @@
+use super::staged_pages;
 use crate::{
     error::{Code, FliqError, Result},
     formats::Format,
@@ -6,7 +7,7 @@ use crate::{
 use std::{
     env,
     fs::{self, File},
-    io,
+    io::{self, Write as _},
     path::{Path, PathBuf},
 };
 #[cfg(windows)]
@@ -276,16 +277,101 @@ function Link(link)
 end
 "#;
 
-fn pandoc_args(dir: &Path) -> Result<Vec<String>> {
+// Pictures stored in a Word document go to the MEDIA folder. Only those: a
+// linked picture stays a link, so neither Pandoc nor a later reader of the
+// Markdown loads it unasked. The wrappers Word adds would become HTML. Pandoc
+// takes the title lines for metadata, which the Markdown would leave out.
+const WORD_FILTER: &str = r#"
+local saved, count = {}, 0
+function Image(image)
+    local _, bytes = pandoc.mediabag.lookup(image.src)
+    if not bytes then
+        if image.src:lower():match("^https?://") then
+            return pandoc.Link(#image.caption > 0 and image.caption or image.src, image.src)
+        end
+        return image.caption
+    end
+    if not saved[image.src] then
+        count = count + 1
+        local ext = (image.src:match("%.(%w+)$") or "png"):lower()
+        local name = ("image%d.%s"):format(count, ext)
+        local file = assert(io.open("MEDIA/" .. name, "wb"))
+        assert(file:write(bytes))
+        assert(file:close())
+        saved[image.src] = name
+    end
+    return pandoc.Image(image.caption, "MEDIA/" .. saved[image.src])
+end
+function Link(link)
+    local target = link.target:lower()
+    if not (target:match("^https?://") or target:match("^mailto:") or target:match("^#")) then
+        return link.content
+    end
+end
+function Figure(figure) return figure.content .. figure.caption.long end
+function Span(span) return span.content end
+function Div(div) return div.content end
+function Pandoc(doc)
+    local top = pandoc.Blocks({})
+    for _, key in ipairs({"title", "subtitle", "author", "date", "abstract"}) do
+        local value = doc.meta[key] or {}
+        for _, item in ipairs(pandoc.utils.type(value) == "List" and value or {value}) do
+            if pandoc.utils.type(item) == "Blocks" then
+                top:extend(item)
+            elseif #item > 0 then
+                top:insert(key == "title" and pandoc.Header(1, item) or pandoc.Para(item))
+            end
+        end
+    end
+    return pandoc.Pandoc(top .. doc.blocks)
+end
+"#;
+
+fn pandoc_args(dir: &Path, filter: &str) -> Result<Vec<String>> {
     fs::create_dir(dir.join("data"))?;
-    fs::write(dir.join("safe.lua"), FILTER)?;
+    fs::write(dir.join("safe.lua"), filter)?;
     Ok(vec![
         "--sandbox".into(),
         "--data-dir=data".into(),
         "--lua-filter=safe.lua".into(),
-        "--from=markdown-raw_tex-raw_attribute-raw_html-yaml_metadata_block-tex_math_dollars-latex_macros".into(),
-        "--standalone".into(),
     ])
+}
+
+/// The name as part of a link, in Markdown and in the HTML of complex tables.
+fn link_name(name: &str) -> String {
+    use std::fmt::Write;
+    let mut link = String::new();
+    for c in name.chars() {
+        if c.is_alphanumeric() || "-_.~".contains(c) {
+            link.push(c);
+        } else {
+            for b in c.encode_utf8(&mut [0; 4]).bytes() {
+                let _ = write!(link, "%{b:02X}");
+            }
+        }
+    }
+    link
+}
+
+/// Save the Markdown and, if the document has pictures, their folder beside it.
+/// `media` is the folder's provisional name in the links.
+fn publish_markdown(input: &Path, text: &str, dir: &Path, media: &str) -> Result<PathBuf> {
+    let save = |text: &str| write_atomic(input, Format::Md, |f| Ok(f.write_all(text.as_bytes())?));
+    let pictures = fs::read_dir(dir.join(media))?.collect::<io::Result<Vec<_>>>()?;
+    if pictures.is_empty() {
+        return save(text);
+    }
+    // The folder comes first, since its final name belongs in the text.
+    let folder = staged_pages(input, "-media", |stage| {
+        for picture in &pictures {
+            fs::copy(picture.path(), stage.join(picture.file_name()))?;
+        }
+        Ok(())
+    })?;
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    save(&text.replace(&format!("{media}/"), &format!("{}/", link_name(&name)))).inspect_err(|_| {
+        let _ = fs::remove_dir_all(&folder);
+    })
 }
 
 pub(super) fn convert(input: &Path, source: Format, to: Format) -> Result<PathBuf> {
@@ -302,9 +388,22 @@ pub(super) fn convert(input: &Path, source: Format, to: Format) -> Result<PathBu
     let dir = temp.path();
     let original = format!("input.{}", source.extension());
     let output = format!("input.{}", to.extension());
-    let (name, exe, args) = if source == Format::Md {
+    // Random, so that it cannot also be part of the text.
+    let media = dir.file_name().unwrap_or_default().to_string_lossy();
+    let (name, exe, args) = if to == Format::Md {
         let exe = locate(&[("pandoc.exe", "Pandoc")], PANDOC)?;
-        let mut args = pandoc_args(dir)?;
+        fs::create_dir(dir.join(&*media))?;
+        let mut args = pandoc_args(dir, &WORD_FILTER.replace("MEDIA", &media))?;
+        args.extend(["--from=docx", "--to=gfm", "--wrap=none"].map(String::from));
+        args.extend(["--output".to_string(), output.clone(), original.clone()]);
+        ("Pandoc", exe, args)
+    } else if source == Format::Md {
+        let exe = locate(&[("pandoc.exe", "Pandoc")], PANDOC)?;
+        let mut args = pandoc_args(dir, FILTER)?;
+        args.extend([
+            "--from=markdown-raw_tex-raw_attribute-raw_html-yaml_metadata_block-tex_math_dollars-latex_macros".into(),
+            "--standalone".into(),
+        ]);
         if to == Format::Pdf {
             // A full path lets Pandoc use engines found through App Paths or
             // install folders that are not on PATH.
@@ -349,12 +448,22 @@ pub(super) fn convert(input: &Path, source: Format, to: Format) -> Result<PathBu
             format!("{name} produced no output: {e}"),
         )
     })?;
+    let empty = || {
+        FliqError::document(
+            Code::HelperNoOutput,
+            format!("{name} produced an empty file"),
+        )
+    };
+    if to == Format::Md {
+        let text = io::read_to_string(result)?;
+        if text.trim().is_empty() {
+            return Err(empty());
+        }
+        return publish_markdown(input, &text, dir, &media);
+    }
     write_atomic(input, to, |file| {
         if io::copy(&mut result, file)? == 0 {
-            return Err(FliqError::document(
-                Code::HelperNoOutput,
-                format!("{name} produced an empty file"),
-            ));
+            return Err(empty());
         }
         Ok(())
     })
@@ -366,7 +475,7 @@ mod tests {
     #[test]
     fn pandoc_uses_private_filter_and_data() {
         let tmp = tempfile::tempdir().unwrap();
-        let args = pandoc_args(tmp.path()).unwrap();
+        let args = pandoc_args(tmp.path(), FILTER).unwrap();
         assert!(args.iter().any(|a| a == "--sandbox"));
         assert!(args.iter().any(|a| a == "--lua-filter=safe.lua"));
         assert_eq!(
@@ -374,6 +483,48 @@ mod tests {
             FILTER
         );
         assert!(tmp.path().join("data").is_dir());
+    }
+    #[test]
+    fn markdown_links_to_the_folder_that_was_saved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let input = tmp.path().join("Gezi (son) %1.docx");
+        let work = tmp.path().join("work");
+        fs::create_dir_all(work.join("fliq-x")).unwrap();
+        let text = "![a](fliq-x/image1.png) media/image1.png\n";
+
+        // Without pictures there is no folder.
+        let plain = publish_markdown(&input, "text\n", &work, "fliq-x").unwrap();
+        assert_eq!(plain, tmp.path().join("Gezi (son) %1.md"));
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 2);
+
+        fs::write(work.join("fliq-x/image1.png"), b"picture").unwrap();
+        let taken = tmp.path().join("Gezi (son) %1-media");
+        fs::create_dir(&taken).unwrap();
+        let second = publish_markdown(&input, text, &work, "fliq-x").unwrap();
+        assert_eq!(second, tmp.path().join("Gezi (son) %1 (1).md"));
+        assert_eq!(
+            fs::read_to_string(second).unwrap(),
+            "![a](Gezi%20%28son%29%20%251-media%20%281%29/image1.png) media/image1.png\n"
+        );
+        let folder = tmp.path().join("Gezi (son) %1-media (1)");
+        assert_eq!(fs::read(folder.join("image1.png")).unwrap(), b"picture");
+        assert_eq!(fs::read_dir(taken).unwrap().count(), 0);
+        assert_eq!(link_name("Şehir & köy"), "Şehir%20%26%20köy");
+    }
+    #[test]
+    fn pictures_do_not_stay_behind_without_their_markdown() {
+        let tmp = tempfile::tempdir().unwrap();
+        let input = tmp.path().join("a.docx");
+        let work = tempfile::tempdir().unwrap();
+        fs::create_dir(work.path().join("fliq-x")).unwrap();
+        fs::write(work.path().join("fliq-x/image1.png"), b"picture").unwrap();
+        File::create_new(tmp.path().join("a.md")).unwrap();
+        for i in 1..=999 {
+            File::create_new(tmp.path().join(format!("a ({i}).md"))).unwrap();
+        }
+        let result = publish_markdown(&input, "text", work.path(), "fliq-x");
+        assert!(matches!(result, Err(FliqError::OutputNamesExhausted)));
+        assert!(!tmp.path().join("a-media").exists());
     }
     #[test]
     fn profile_paths_are_encoded() {

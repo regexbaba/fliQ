@@ -193,6 +193,7 @@ For Explorer jobs with notifications enabled, choose **Cancel** on the progress 
 ## Documents, HEIC, AVIF and SVG
 
 - **Markdown** uses [Pandoc](https://pandoc.org/installing.html) with Lua support for HTML, DOCX and PDF. PDF export also needs a PDF engine such as Typst. fliQ uses Pandoc's sandbox and replaces image references with their descriptions before export. Raw markup and YAML metadata are disabled to prevent documents from supplying renderer instructions.
+- **Word to Markdown** uses Pandoc too and writes GitHub Flavored Markdown. The title, headings, lists, tables, links, footnotes and formulas are kept. Colors, fonts, comments, headers, footers and the page layout are not. Tracked changes are saved as accepted. Tables that Markdown cannot express become HTML tables. Pictures go unchanged into a `<stem>-media\` folder beside the Markdown file, so move the two together. Pictures that the document only links to on the web stay links and are not downloaded. **Undo** removes the Markdown file and leaves the picture folder.
 - **Office documents** use [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/) in headless mode for DOCX, ODT, PPTX and XLSX to PDF. Each conversion uses a separate profile.
 - Install external tools separately. If a tool is missing, fliQ provides its download link. External conversions run in a private temporary directory with a 120-second timeout. fliQ publishes the completed file beside the original. To exercise both tools with long paths and real files, put Pandoc on PATH, install a PDF engine and LibreOffice, then run `cargo test -p fliq --test external_documents -- --ignored`.
 - **PDF tools** use the same PDFium runtime as rendering. Merge at least two PDFs in CLI argument order, by file name from Explorer, or in your own order with **Custom… → Combine**. Split writes one file per page under `<stem>-split`. Extract copies pages in the requested order, including repeats. Enter a comma-separated selection such as `3,1-2` in Settings or pass `--pages`. Page numbering starts at 1. The default selection is the first page. The output limit is 65,535 pages. These tools copy PDF pages without rasterizing them. Document-level bookmarks, signatures and interactive forms may not carry over. Check the output before sharing.
@@ -210,6 +211,7 @@ For Explorer jobs with notifications enabled, choose **Cancel** on the progress 
 ```powershell
 .\fliq.exe convert notes.md --to html
 .\fliq.exe convert report.docx --to pdf
+.\fliq.exe convert report.docx --to md
 .\fliq.exe convert manual.pdf --to png
 .\fliq.exe convert data.csv --to xlsx
 .\fliq.exe convert logo.svg --to png

@@ -54,6 +54,9 @@ def validate(path, target):
     elif target == "html":
         if b"<" not in path.read_bytes():
             raise ValueError("missing markup")
+    elif target == "md":
+        if not path.read_text("utf8").strip():
+            raise ValueError("missing text")
     elif target != "csv":
         with Image.open(path) as image:
             image.load()

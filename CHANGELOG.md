@@ -6,6 +6,8 @@ Project changes to fliQ are documented here using [Keep a Changelog](https://kee
 
 ### Added
 
+- Convert Word documents (DOCX) to Markdown from the right-click menu or with `fliq convert report.docx --to md`. Headings, lists, tables, links, footnotes and formulas are kept. Pictures go unchanged into a `-media` folder beside the new file. This uses [Pandoc](https://pandoc.org/installing.html), like the conversions from Markdown. Pictures that a document only links to on the web stay links and are never downloaded.
+- Tests cover the folder names and links of the Markdown, cleaning up after a failed save, and, with a real Pandoc, pictures, tables, long paths and linked pictures that must not be loaded.
 - Added a roadmap to the fliQ website in English and Turkish: what is being worked on now, what comes next and which ideas are open, with a link to suggest a feature. It has its own address (`/en/roadmap`) and is part of `llms.txt`. Added tests.
 - Added a toggleable New Year's winter theme to the fliQ website: a standalone vector Santa hat perched on public fliQ logos with hover tilt and zero layout shift, a full-viewport Canvas 2D multi-layer snowfall overlay controlled by a frameless snowflake icon toggle with `localStorage` persistence and `prefers-reduced-motion` support, and heading snowdrifts measured via `Range.getClientRects()` with cursor and touch brush clearing plus unit tests.
 

@@ -19,7 +19,7 @@
     "ogg": { "targets": ["mp3", "m4a", "wav", "flac"], "actions": [] },
     "mp3": { "targets": ["m4a", "wav", "ogg"], "actions": [] },
     "md": { "targets": ["html", "pdf", "docx"], "actions": [] },
-    "docx": { "targets": ["pdf"], "actions": [] },
+    "docx": { "targets": ["pdf", "md"], "actions": [] },
     "odt": { "targets": ["pdf"], "actions": [] },
     "pptx": { "targets": ["pdf"], "actions": [] },
     "xlsx": { "targets": ["pdf", "csv", "json"], "actions": [] },

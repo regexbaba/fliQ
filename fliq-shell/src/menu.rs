@@ -889,7 +889,11 @@ format="png"
                 Verb::Convert("docx".into()),
             ]
         );
-        for file in ["report.docx", "draft.odt", "slides.pptx"] {
+        assert_eq!(
+            common(&[PathBuf::from("report.docx")]),
+            vec![Verb::Convert("pdf".into()), Verb::Convert("md".into())]
+        );
+        for file in ["draft.odt", "slides.pptx"] {
             assert_eq!(
                 common(&[PathBuf::from(file)]),
                 vec![Verb::Convert("pdf".into())]

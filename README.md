@@ -99,7 +99,7 @@ Most pictures, spreadsheets and SVG drawings need nothing else. The other files 
 | Everything that opens a PDF | PDFium | fliQ offers a download of about 4 MB |
 | HEIC photos | HEIF Image Extensions | [Microsoft Store](https://apps.microsoft.com/detail/9pmmsr1cgpwg) |
 | Word, PowerPoint, Excel and OpenDocument to PDF | LibreOffice | [libreoffice.org](https://www.libreoffice.org/download/download-libreoffice/) |
-| Markdown | Pandoc, and for PDF an engine such as Typst | [pandoc.org](https://pandoc.org/installing.html) |
+| Markdown, also from Word | Pandoc, and for PDF an engine such as Typst | [pandoc.org](https://pandoc.org/installing.html) |
 
 fliQ asks before it downloads anything and checks each download against a built-in SHA-256 hash.
 
@@ -135,7 +135,7 @@ The menu offers these conversions. The command line also accepts every pair of P
 | AVIF | .avif | JPEG, PNG, WebP, PDF | Resize, Resize window, Fit file size, Combine into PDF, Extract text, Custom |
 | BMP | .bmp | PNG, JPEG, WebP, PDF | Combine into PDF, Extract text, Custom |
 | CSV | .csv | XLSX | — |
-| DOCX | .docx | PDF | — |
+| DOCX | .docx | PDF, Markdown | — |
 | FLAC | .flac | MP3, M4A, WAV, OGG | — |
 | GIF | .gif | PNG, JPEG, WebP, PDF | Combine into PDF |
 | HEIC | .heic, .heif | JPEG, PNG, WebP, PDF | Resize, Resize window, Fit file size, Combine into PDF, Extract text, Custom |

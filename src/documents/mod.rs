@@ -150,7 +150,7 @@ pub(crate) fn convert(
 ) -> Result<PathBuf> {
     use Format::*;
     match (source, to) {
-        (Md, Html | Pdf | Docx) | (Docx | Odt | Pptx | Xlsx, Pdf) => {
+        (Md, Html | Pdf | Docx) | (Docx, Md) | (Docx | Odt | Pptx | Xlsx, Pdf) => {
             external::convert(input, source, to)
         }
         (Csv, Xlsx) | (Xlsx, Csv | Json) => sheets::convert(input, source, to),
