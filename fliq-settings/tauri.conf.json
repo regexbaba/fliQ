@@ -30,7 +30,7 @@
   "bundle": {
     "active": false,
     "publisher": "fliQ contributors",
-    "copyright": "Copyright (c) 2026 fliQ contributors",
+    "copyright": "Copyright (c) 2026-2027 fliQ contributors",
     "icon": ["../assets/fliq.ico"]
   }
 }

@@ -73,7 +73,7 @@ Upstream-Contact: fliQ contributors <https://github.com/regexbaba/fliQ>
 Source: https://github.com/regexbaba/fliQ
 
 Files: *
-Copyright: 2026 fliQ contributors
+Copyright: 2026-2027 fliQ contributors
 License: MIT
 
 License: MIT
